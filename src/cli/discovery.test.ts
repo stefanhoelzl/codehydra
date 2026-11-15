@@ -7,7 +7,12 @@ import { join } from "node:path";
 import {
   chooseConnection,
   DiscoveryError,
+  inheritsConnection,
+  LAUNCH_FILE,
+  READY_FILE,
   readConnection,
+  readLaunchInfo,
+  readReady,
   resolveDataDir,
   SESSION_FILE,
   type DiscoveryFs,
@@ -143,5 +148,54 @@ describe("chooseConnection", () => {
       token: "token-43000",
       dataDir: "/self",
     });
+  });
+});
+
+describe("readLaunchInfo", () => {
+  it("reads the executable and root override the instance published", () => {
+    const launch = { executable: "/opt/CodeHydra/codehydra", rootOverride: "/tmp/root" };
+    const fs = fakeFs({ [join("/data", LAUNCH_FILE)]: JSON.stringify(launch) });
+
+    expect(readLaunchInfo("/data", fs)).toEqual(launch);
+  });
+
+  it("is nothing to start without a launch file", () => {
+    expect(readLaunchInfo("/data", fakeFs({}))).toEqual({ executable: null, rootOverride: null });
+  });
+});
+
+describe("readReady", () => {
+  const ready = (pid: number) => ({ [join("/data", READY_FILE)]: JSON.stringify({ pid }) });
+  const session = (pid: number) => ({
+    [join("/data", SESSION_FILE)]: JSON.stringify({ port: 1, token: "t", pid }),
+  });
+
+  it("is true once the running launch said so", () => {
+    expect(readReady("/data", fakeFs({ ...ready(7), ...session(7) }))).toBe(true);
+  });
+
+  it("is false while the app is still starting", () => {
+    expect(readReady("/data", fakeFs(session(7)))).toBe(false);
+  });
+
+  it("is false for a ready file another launch left behind", () => {
+    expect(readReady("/data", fakeFs({ ...ready(6), ...session(7) }))).toBe(false);
+  });
+
+  it("is false when nothing is published", () => {
+    expect(readReady("/data", fakeFs({}))).toBe(false);
+  });
+});
+
+describe("inheritsConnection", () => {
+  it("is true for an inherited port and token", () => {
+    expect(inheritsConnection({ _CH_API_PORT: "43000", _CH_API_TOKEN: "t" })).toBe(true);
+  });
+
+  it("is false when a data directory is named, or nothing is inherited", () => {
+    expect(
+      inheritsConnection({ _CH_API_PORT: "43000", _CH_API_TOKEN: "t", _CH_DATA_DIR: "/d" })
+    ).toBe(false);
+    expect(inheritsConnection({})).toBe(false);
   });
 });

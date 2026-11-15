@@ -2,7 +2,7 @@
  * CliModule — everything the `ch` binary needs in order to find and talk to this
  * CodeHydra instance.
  *
- * Three jobs, none of which belongs anywhere else:
+ * Four jobs, none of which belongs anywhere else:
  *
  * 1. Declare the CLI's scripts, so script-module keeps them in the bin directory
  *    alongside `code` and the agent wrappers.
@@ -11,6 +11,10 @@
  * 3. Publish the port and that secret in `session.json`, which is how `ch` finds
  *    its instance — it resolves its own path to the data directory and reads
  *    them there, needing no environment variables at all.
+ * 4. Publish what autostart needs: in `launch.json` what starts this instance
+ *    (kept after shutdown — that is when `ch` needs it), and in `ready.json`
+ *    that startup is over, so a `ch` that started the app waits until the
+ *    caller's workspace is there to be found.
  *
  * `ch` is agent-agnostic, so hanging it off an agent provider would be wrong,
  * and ide-server-module owns the bin directory but has nothing to do with the
@@ -24,6 +28,7 @@ import type { HookOutput } from "../intents/lib/operation";
 import { ANY_VALUE } from "../intents/lib/operation";
 import { APP_START_OPERATION_ID } from "../intents/app-start";
 import { APP_SHUTDOWN_OPERATION_ID } from "../intents/app-shutdown";
+import { EVENT_APP_STARTED } from "../intents/app-ready";
 import type { ConfigureResult, RequiredScript } from "../intents/app-start";
 import type { StateService } from "../boundaries/platform/state-service";
 import type { FileSystemBoundary } from "../boundaries/platform/filesystem";
@@ -31,9 +36,9 @@ import { storeNumber, storeString } from "../boundaries/platform/store-definitio
 import type { Logger } from "../boundaries/platform/logging-types";
 import { FileSystemError } from "../shared/errors/service-errors";
 import { getErrorMessage } from "../shared/error-utils";
-import { defineHooks } from "../intents/declarations";
+import { defineEvents, defineHooks } from "../intents/declarations";
 import { Path } from "../utils/path/path";
-import type { SessionFile } from "../cli/discovery";
+import type { LaunchInfo, ReadyFile, SessionFile } from "../cli/discovery";
 
 /**
  * Capability announcing that the CLI's port and token have been published.
@@ -60,11 +65,33 @@ export const CLI_SCRIPTS = [
   "ch.cjs",
 ] as const;
 
+/**
+ * The file that starts this packaged app again.
+ *
+ * An AppImage's own executable lives in a mount (`APPDIR`) that is gone once it
+ * exits, so there it is the AppImage file. Both variables are inherited by
+ * everything an AppImage starts, so they only count when this executable is
+ * inside that mount — otherwise they name some other app.
+ */
+export function launchExecutable(
+  execPath: string,
+  env: { readonly APPIMAGE?: string | undefined; readonly APPDIR?: string | undefined }
+): string {
+  if (!env.APPIMAGE || !env.APPDIR) return execPath;
+  return new Path(execPath).isChildOf(new Path(env.APPDIR)) ? env.APPIMAGE : execPath;
+}
+
 export interface CliModuleDeps {
   readonly stateService: StateService;
   readonly fileSystem: FileSystemBoundary;
   /** `<dataRoot>/session.json` (`SESSION_FILE`), where `ch` looks for this instance. */
   readonly sessionPath: Path;
+  /** `<dataRoot>/ready.json` (`READY_FILE`), there once startup is over. */
+  readonly readyPath: Path;
+  /** `<dataRoot>/launch.json` (`LAUNCH_FILE`), what `ch` starts when nothing is running. */
+  readonly launchPath: Path;
+  /** How to start this instance; its executable is null when `ch` must not (unpackaged). */
+  readonly launch: LaunchInfo;
   /** This app's process id, recorded so `ch` can tell a crashed launch's file from a live one. */
   readonly pid: number;
   readonly logger: Logger;
@@ -83,7 +110,8 @@ export interface CliModuleHandle {
 }
 
 export function createCliModule(deps: CliModuleDeps): CliModuleHandle {
-  const { stateService, fileSystem, sessionPath, pid, logger } = deps;
+  const { stateService, fileSystem, sessionPath, readyPath, launchPath, launch, pid, logger } =
+    deps;
 
   // Where the connection lived before session.json. Still registered, read-only,
   // only so a state.json written by an earlier release can be stripped of them.
@@ -104,25 +132,38 @@ export function createCliModule(deps: CliModuleDeps): CliModuleHandle {
   let token: string | null = null;
 
   /**
-   * Publish the connection in one write: beside the file, then renamed over it,
-   * so a reader sees no file or a whole one — never a port without its token.
-   * After a clean shutdown there is no file to rename over, so no reader can
-   * be holding it open.
+   * Publish a file in one write: beside it, then renamed over it, so a reader
+   * sees no file or a whole one — never a port without its token.
    */
-  async function publish(session: SessionFile): Promise<void> {
-    const tempPath = new Path(sessionPath.dirname, `${sessionPath.basename}.tmp`);
-    await fileSystem.writeFile(tempPath, JSON.stringify(session, null, 2));
-    await fileSystem.rename(tempPath, sessionPath);
+  async function publish(path: Path, content: SessionFile | ReadyFile | LaunchInfo): Promise<void> {
+    const tempPath = new Path(path.dirname, `${path.basename}.tmp`);
+    await fileSystem.writeFile(tempPath, JSON.stringify(content, null, 2));
+    await fileSystem.rename(tempPath, path);
   }
 
-  /** Withdraw the published connection; nothing to withdraw is not a failure. */
-  async function withdraw(): Promise<void> {
+  /** Withdraw a published file; nothing to withdraw is not a failure. */
+  async function withdraw(path: Path): Promise<void> {
     try {
-      await fileSystem.unlink(sessionPath);
+      await fileSystem.unlink(path);
     } catch (error) {
       if (error instanceof FileSystemError && error.fsCode === "ENOENT") return;
       throw error;
     }
+  }
+
+  /**
+   * Publish what starts this instance: checked every start, so an update or a
+   * move is picked up, but written only when it changed, so that usually
+   * nothing is renamed over a file a `ch` may be reading.
+   */
+  async function publishLaunch(): Promise<void> {
+    let current: string | null = null;
+    try {
+      current = await fileSystem.readFile(launchPath);
+    } catch (error) {
+      if (!(error instanceof FileSystemError && error.fsCode === "ENOENT")) throw error;
+    }
+    if (current !== JSON.stringify(launch, null, 2)) await publish(launchPath, launch);
   }
 
   return {
@@ -162,13 +203,24 @@ export function createCliModule(deps: CliModuleDeps): CliModuleHandle {
               // hook, and `requires` above is what orders us after it.
               const apiPort = (ctx.capabilities?.apiPort as number | null | undefined) ?? null;
 
+              // Before the session: a reader that sees this launch's session
+              // must not still see the ready file of one that crashed.
+              try {
+                await withdraw(readyPath);
+                await publishLaunch();
+              } catch (error) {
+                logger.warn("Could not publish CLI launch details", {
+                  error: getErrorMessage(error),
+                });
+              }
+
               if (apiPort === null) {
                 // The API server failed to start. Removing a file a crashed
                 // launch left behind is what stops `ch` from attempting a
                 // stale port and reporting a confusing connection error
                 // instead of "not running".
                 try {
-                  await withdraw();
+                  await withdraw(sessionPath);
                 } catch (error) {
                   logger.warn("Could not remove a stale session file", {
                     error: getErrorMessage(error),
@@ -183,7 +235,9 @@ export function createCliModule(deps: CliModuleDeps): CliModuleHandle {
               token = randomBytes(32).toString("hex");
 
               try {
-                await publish({ port: apiPort, token, pid });
+                // After a clean shutdown there is no file to rename over, so no
+                // reader can be holding it open.
+                await publish(sessionPath, { port: apiPort, token, pid });
                 logger.debug("Published CLI connection details", { port: apiPort });
               } catch (error) {
                 // Not fatal: the app runs fine, only `ch` cannot find it.
@@ -208,8 +262,24 @@ export function createCliModule(deps: CliModuleDeps): CliModuleHandle {
               // Best-effort, like every other stop handler: the dispatcher logs a
               // failure, and `ch` still checks the recorded pid.
               token = null;
-              await withdraw();
+              await withdraw(sessionPath);
+              await withdraw(readyPath);
             },
+          },
+        },
+      }),
+      events: defineEvents({
+        [EVENT_APP_STARTED]: {
+          handler: async (): Promise<void> => {
+            // Every saved project is open, so a `ch` waiting on a start it
+            // caused finds the caller's workspace. No token: there is no API
+            // server, or the app is already shutting down.
+            if (token === null) return;
+            try {
+              await publish(readyPath, { pid });
+            } catch (error) {
+              logger.warn("Could not publish CLI readiness", { error: getErrorMessage(error) });
+            }
           },
         },
       }),

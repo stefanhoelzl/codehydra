@@ -188,7 +188,7 @@ function processTable(): ProcessEntry[] {
  * longer exists (Windows), and the tree is unrecoverable. That is also why
  * `taskkill /T` after the fact is no substitute: it walks from a root that is gone.
  */
-function processTree(root: number): ProcessEntry[] {
+export function processTree(root: number): ProcessEntry[] {
   const table = processTable();
   const byPid = new Map(table.map((entry) => [entry.pid, entry]));
   const childrenOf = new Map<number, ProcessEntry[]>();
@@ -274,7 +274,7 @@ const LEFTOVER_GRACE_MS = 2_000;
  * the data root from deleting it. So a kill is not done when it is sent —
  * termination is asynchronous there, and the handles go only once the process has.
  */
-async function killLeftovers(captured: readonly ProcessEntry[]): Promise<ProcessEntry[]> {
+export async function killLeftovers(captured: readonly ProcessEntry[]): Promise<ProcessEntry[]> {
   let leftovers = stillRunning(captured);
   const graceEnd = Date.now() + LEFTOVER_GRACE_MS;
   while (leftovers.length > 0 && Date.now() < graceEnd) {

@@ -181,8 +181,10 @@ import { createBadgeModule } from "./modules/badge-module";
 import { createOsNotificationModule } from "./modules/os-notification-module";
 import { createPowerModule } from "./modules/power-module";
 import { createFrameWatchdogModule } from "./modules/frame-watchdog-module";
-import { createCliModule } from "./modules/cli-module";
-import { SESSION_FILE } from "./cli/discovery";
+import { createCliModule, launchExecutable } from "./modules/cli-module";
+import { createCliGlobalModule } from "./modules/cli-global/module";
+import { GlobalCliInstaller } from "./modules/cli-global/installer";
+import { LAUNCH_FILE, READY_FILE, SESSION_FILE } from "./cli/discovery";
 import { createRegistry } from "./api/entries";
 import { createDeletionWaiter } from "./api/deletion-waiter";
 import { createElectronLifecycleModule } from "./modules/electron-lifecycle-module";
@@ -570,6 +572,26 @@ const inputPriorityModule = createInputPriorityModule({
   platform: platformInfo.platform,
   appPid: process.pid,
 });
+// `ch` in every shell (the cli.install-global setting). Built before the
+// presentation module, whose first-run question can turn it on.
+const cliGlobalModule = createCliGlobalModule({
+  config: configService,
+  state: stateService,
+  installer: new GlobalCliInstaller({
+    platform: platformInfo.platform,
+    homeDir: platformInfo.homeDir,
+    binDir: pathProvider.dataPath("bin"),
+    windowsDir: pathProvider.dataPath("cli-global"),
+    pathEnv: process.env.PATH ?? "",
+    fileSystem: fileSystemLayer,
+    processRunner,
+  }),
+  // A dev build or a relocated root would point every shell at a throwaway
+  // instance.
+  allowed: buildInfo.isPackaged && !process.env._CHDEV_ROOT_DIR,
+  dispatcher,
+  logger: loggingService.createLogger("cli"),
+});
 const presentationModule = createPresentationModule({
   processMonitor: processMonitorModule,
   loggingService,
@@ -579,6 +601,7 @@ const presentationModule = createPresentationModule({
   pathProvider,
   dispatcher,
   sidebarWidthConfig,
+  installGlobalCli: cliGlobalModule.installGlobal,
   configService,
   stateService,
   // Built further down; read only once a project is open.
@@ -655,6 +678,14 @@ const cliModule = createCliModule({
   stateService,
   fileSystem: fileSystemLayer,
   sessionPath: pathProvider.dataPath(SESSION_FILE),
+  readyPath: pathProvider.dataPath(READY_FILE),
+  launchPath: pathProvider.dataPath(LAUNCH_FILE),
+  // What `ch` starts when this instance is not running. Only a packaged build
+  // is one executable.
+  launch: {
+    executable: buildInfo.isPackaged ? launchExecutable(process.execPath, process.env) : null,
+    rootOverride: process.env._CHDEV_ROOT_DIR || null,
+  },
   pid: process.pid,
   logger: loggingService.createLogger("cli"),
 });
@@ -1206,6 +1237,7 @@ dispatcher.registerModule(errorNotificationModule);
 dispatcher.registerModule(hibernationModule);
 dispatcher.registerModule(presentationModule);
 dispatcher.registerModule(cliModule.module);
+dispatcher.registerModule(cliGlobalModule.module);
 
 // Load config (sync — reads config.json, env vars, CLI args)
 try {

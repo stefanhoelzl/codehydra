@@ -9,13 +9,21 @@
 import { getErrorMessage } from "../shared/error-utils";
 import { readFileSync, realpathSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
+import { homedir } from "node:os";
 
 import { runClaudeWrapper } from "../modules/agent-module/claude/wrapper";
 import { runOpencodeWrapper } from "../modules/agent-module/opencode/wrapper";
+import { readFormat } from "./args";
+import { connectOrStart, probeRunning, renderRunningText } from "./autostart";
 import { connect } from "./client";
 import {
   chooseConnection,
   DiscoveryError,
+  inheritsConnection,
+  readLaunchInfo,
+  readReady,
+  resolveDataDir,
+  type Connection,
   type DiscoveryFs,
   type IsProcessAlive,
 } from "./discovery";
@@ -85,6 +93,34 @@ function runCommand(command: string, args: readonly string[]): Promise<number> {
   });
 }
 
+/**
+ * Start CodeHydra detached from this process: it outlives `ch`, and closing the
+ * shell `ch` ran in does not take it down. Resolves once the process exists,
+ * rejects when it cannot be spawned at all (uninstalled, moved).
+ *
+ * The app clears every inherited `_CH_*` at startup, so the caller's
+ * environment is passed on as it is — except `_CHDEV_ROOT_DIR`, which picks the
+ * instance and so must be exactly the one the instance ran under.
+ */
+function launchApp(executable: string, rootOverride: string | null): Promise<void> {
+  const env = { ...process.env };
+  delete env["_CHDEV_ROOT_DIR"];
+  if (rootOverride !== null) env["_CHDEV_ROOT_DIR"] = rootOverride;
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, [], {
+      detached: true,
+      stdio: "ignore",
+      cwd: homedir(),
+      env,
+    });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
 /** All of standard input, as text — for a field given as `-`. */
 async function readAllStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -118,8 +154,8 @@ async function main(): Promise<number> {
   }
 
   /** See chooseConnection: `_CH_DATA_DIR`, then port + token, then session.json. */
-  const connection = () =>
-    chooseConnection(process.argv[1] ?? __filename, process.env, fs, isProcessAlive);
+  const selfPath = process.argv[1] ?? __filename;
+  const connection = () => chooseConnection(selfPath, process.env, fs, isProcessAlive);
 
   /**
    * Open a connection. It says only where `ch` was run — the app resolves that
@@ -133,7 +169,44 @@ async function main(): Promise<number> {
    * the right answer for `ch mcp` (see connectMcp), whose agent config passes
    * it explicitly and which has no meaningful working directory.
    */
-  const openConnection = () => connect({ connection: connection(), cwd: process.cwd() });
+  const dataDir = () => resolveDataDir(selfPath, fs, process.env._CH_DATA_DIR || undefined);
+  const autostart = {
+    connection,
+    connect: (target: Connection) => connect({ connection: target, cwd: process.cwd() }),
+    launchInfo: () => readLaunchInfo(dataDir(), fs),
+    isReady: () => readReady(dataDir(), fs),
+  };
+
+  /**
+   * Connect, starting CodeHydra first when it is not running (see autostart.ts).
+   * Only a person at a terminal is told; a script reads stdout and the exit code.
+   */
+  const openConnection = () =>
+    connectOrStart({
+      ...autostart,
+      canStart: !inheritsConnection(process.env),
+      launch: launchApp,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: () => Date.now(),
+      ...(process.stderr.isTTY === true && {
+        onStarting: () => process.stderr.write("Starting CodeHydra…\n"),
+      }),
+    });
+
+  // `running` is the one command that must never start the app: it is how a
+  // script asks whether it is up.
+  if (argv[0] === "running") {
+    let json: boolean;
+    try {
+      json = useJson(readFormat(argv), process.stdout.isTTY === true);
+    } catch (error) {
+      process.stderr.write(`${getErrorMessage(error)}\n`);
+      return EXIT.USAGE;
+    }
+    const status = await probeRunning(autostart);
+    process.stdout.write(`${json ? JSON.stringify(status) : renderRunningText(status)}\n`);
+    return status.running ? EXIT.OK : EXIT.UNREACHABLE;
+  }
 
   if (argv[0] === "lock" && argv[1] === "run") {
     return lockRun({

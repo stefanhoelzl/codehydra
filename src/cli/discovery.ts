@@ -37,6 +37,33 @@ export interface SessionFile {
   readonly pid: number;
 }
 
+/**
+ * Written beside {@link SESSION_FILE} once the instance has restored its
+ * projects, deleted at shutdown. A file of its own so that session.json is
+ * never rewritten, and nothing is renamed over a file a polling `ch` holds open.
+ */
+export const READY_FILE = "ready.json";
+
+/** What {@link READY_FILE} holds. */
+export interface ReadyFile {
+  /** The launch that is ready; matches the session's. */
+  readonly pid: number;
+}
+
+/**
+ * How to start this instance, for autostart. Outlives the instance — that is
+ * when `ch` needs it — and is rewritten only when its content changes.
+ */
+export const LAUNCH_FILE = "launch.json";
+
+/** What {@link LAUNCH_FILE} holds. */
+export interface LaunchInfo {
+  /** The executable to launch; null when `ch` must not start this instance. */
+  readonly executable: string | null;
+  /** `_CHDEV_ROOT_DIR` to launch it with; null for the default data root. */
+  readonly rootOverride: string | null;
+}
+
 export interface DiscoveryFs {
   readFileSync(path: string, encoding: "utf-8"): string;
   realpathSync(path: string): string;
@@ -91,6 +118,16 @@ export interface ConnectionEnv {
 }
 
 /**
+ * Whether the connection comes from an inherited port and token rather than a
+ * data directory — the case `chooseConnection` takes them in.
+ */
+export function inheritsConnection(env: ConnectionEnv): boolean {
+  if (env._CH_DATA_DIR) return false;
+  const port = Number(env._CH_API_PORT);
+  return Number.isInteger(port) && port > 0 && Boolean(env._CH_API_TOKEN);
+}
+
+/**
  * Pick the connection: `_CH_DATA_DIR`, then `_CH_API_PORT` +
  * `_CH_API_TOKEN`, then the data directory this copy of `ch` belongs to.
  *
@@ -107,16 +144,47 @@ export function chooseConnection(
   fs: DiscoveryFs,
   isAlive: IsProcessAlive
 ): Connection {
-  const override = env._CH_DATA_DIR || undefined;
-  const dataDir = resolveDataDir(selfPath, fs, override);
-  if (override === undefined) {
-    const port = Number(env._CH_API_PORT);
-    const token = env._CH_API_TOKEN;
-    if (Number.isInteger(port) && port > 0 && token) {
-      return { port, token, dataDir };
-    }
+  const dataDir = resolveDataDir(selfPath, fs, env._CH_DATA_DIR || undefined);
+  if (inheritsConnection(env)) {
+    return { port: Number(env._CH_API_PORT), token: env._CH_API_TOKEN ?? "", dataDir };
   }
   return readConnection(dataDir, fs, isAlive);
+}
+
+/** A JSON object in the data directory; null when there is none to read. */
+function readObject(path: string, fs: DiscoveryFs): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(path, "utf-8"));
+    return parsed !== null && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What starts the instance, from {@link LAUNCH_FILE}; nulls when it published nothing. */
+export function readLaunchInfo(dataDir: string, fs: DiscoveryFs): LaunchInfo {
+  const launch = readObject(join(dataDir, LAUNCH_FILE), fs);
+  const text = (value: unknown): string | null =>
+    typeof value === "string" && value.length > 0 ? value : null;
+  return {
+    executable: text(launch?.["executable"]),
+    rootOverride: text(launch?.["rootOverride"]),
+  };
+}
+
+/**
+ * Whether the instance has finished starting: {@link READY_FILE} is there, and
+ * from the launch that published the session.
+ *
+ * READY_FILE first: it is missing while an instance starts, so a `ch` polling
+ * this leaves session.json alone until it has been written.
+ */
+export function readReady(dataDir: string, fs: DiscoveryFs): boolean {
+  const pid = readObject(join(dataDir, READY_FILE), fs)?.["pid"];
+  if (typeof pid !== "number") return false;
+  return readObject(join(dataDir, SESSION_FILE), fs)?.["pid"] === pid;
 }
 
 /**
