@@ -165,6 +165,8 @@ export async function resetDataState(options: { keepConfig: boolean }): Promise<
     "projects",
     "state.json",
     "session.json",
+    "ready.json",
+    "launch.json",
     join("vscode", "user-data"),
     join("home", "plugins"),
   ];

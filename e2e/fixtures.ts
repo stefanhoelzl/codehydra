@@ -136,7 +136,7 @@ export async function launchCommand(options: LaunchAppOptions = {}): Promise<{
  * unpinned, the app prefers an `opencode` on PATH, which can be either major,
  * and a lane would pass on the wrong wire.
  */
-function openCodeVersionPin(): Record<string, string> {
+export function openCodeVersionPin(): Record<string, string> {
   let project: string;
   try {
     project = test.info().project.name;
@@ -165,7 +165,7 @@ function openCodeVersionPin(): Record<string, string> {
  * 1.x lane cannot start a server at all ("Database is not empty and has no
  * session table"). Under ROOT_DIR, so a run never sees an earlier run's.
  */
-function openCodeDatabase(): Record<string, string> {
+export function openCodeDatabase(): Record<string, string> {
   let project: string;
   try {
     project = test.info().project.name;

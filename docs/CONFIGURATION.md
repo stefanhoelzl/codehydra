@@ -120,6 +120,10 @@ Default `ctrl+enter,ctrl+shift+a,shift+enter,shift+space` · `api-server-module.
 
 Default `true` · `input-priority/input-priority-module.ts`. Windows only. Runs every process a keystroke in a workspace terminal passes through at above-normal priority: the UI renderer, the IDE server, its ptyHost, every ConPTY `OpenConsole`, the terminals' shells and the agent TUIs (`input-path.ts`). Under heavy load (agents running builds on every core) each of them otherwise waits behind that load on every key, and typing lags by seconds. What a shell or agent starts stays at normal priority (Windows does not pass a raised priority on). A process snapshot every 5 s (`ProcessRunner.listProcesses`) finds new terminals; raising is one way (`ProcessRunner.increasePriority`), so turning it off applies after a restart.
 
+#### `cli.install-global`
+
+Default `false` · `cli-global/module.ts`. Makes `ch` available in every shell (`cli-global/installer.ts`): Windows adds `<dataRoot>/cli-global` (only `ch.cmd` + `ch`, forwarding to `<dataRoot>/bin`) to the user PATH via PowerShell (raw `HKCU\Environment` value, then a dummy user variable to broadcast the change); Linux writes a forwarding script to `~/.local/bin/ch` (notification hint when that folder is not on PATH); macOS to `/usr/local/bin/ch`, through `osascript … with administrator privileges` when not writable. Forwarding scripts, not symlinks: the `ch` wrapper finds `ch.cjs` beside itself. Only files carrying the installer's marker are replaced or removed. Applied once startup is over (`app:started`), by comparing it with the state key `cli.global-applied`: when they differ it installs or uninstalls (the only time the admin prompt may show) and notifies; a failure reverts the setting and shows an error notification, so the prompt does not return every start. Both on: repaired without the admin prompt; a failed repair keeps the value and shows a warning notification. Both off: nothing runs. The first-run checkbox in the agent picker takes effect in the same start. Does nothing unless packaged and without `_CHDEV_ROOT_DIR`. Restart.
+
 #### `telemetry.enabled`
 
 Default `true`, computed `false` in dev/unpackaged · `src/main.ts`. Enable telemetry; read by `telemetry-module` (passive events) and `error-report-module` (crash reports). Live.
@@ -212,6 +216,10 @@ The `state` module (`src/modules/state-module.ts`) loads `state.json` in the `ap
 
 `cli-module.ts`. Where `ch` found the running instance before `session.json` (see Session file). Registered `deprecated: true` only so the `app:start` `migrations` hook can strip them from an earlier release's `state.json`; `api.token` keeps `redact: true`.
 
+#### `cli.global-applied`
+
+`cli-global/module.ts`. The `cli.install-global` value last applied, default `false`; tells a setting the user changed from one that only needs repairing.
+
 #### `paths.workspaces`
 
 `workspaces-root/module.ts`. The workspaces root: worktrees (`<root>/projects/<name>-<path-hash>/workspaces/`) and managed clones (`<root>/remotes/`), e.g. a Windows Dev Drive; `null` = the data root. Not a setting (it was one; see the deprecated config key). Written only at a migration's switch, resolved (`FileSystemBoundary.realpath`): git names worktrees by their real path, so an unresolved symlinked root would fail the `isChildOf(workspacesDir)` ownership test. Shown read-only in settings (`SettingsExtraRow`); **Change…** checks the folder (empty, writable, not inside a project, data or bundles root), confirms, requests, relaunches. Every reader goes through `WorkspacesRoot` (read per call).
@@ -235,6 +243,13 @@ The `state` module (`src/modules/state-module.ts`) loads `state.json` in the `ap
 ## Session file (session.json)
 
 `<dataRoot>/session.json` is how `ch` finds the running instance from outside CodeHydra (inside, `_CH_API_PORT` + `_CH_API_TOKEN` come from the environment): `{ "port", "token", "pid" }`. `cli-module.ts` writes it once in `app:start` `start` (to `session.json.tmp`, renamed over the file), and deletes it in `app:shutdown` `stop`, or at start when the API server did not bind. Never rewritten while the app runs, so a `ch` reading it cannot make a write fail (see the Windows rename note under Persisted State). `token` is minted fresh each launch, so one that outlived its process cannot authorize a connection to whatever binds the port next. A crash leaves the file behind; `ch` checks `pid` and reports such a file as not running. Not a `StateService` key: `SESSION_FILE` and `SessionFile` live in `src/cli/discovery.ts`, shared by the writer and `ch`.
+
+## Ready and launch files (ready.json, launch.json)
+
+What `ch` needs to start the app, beside the session file and, like it, not `StateService` keys (`READY_FILE`, `LAUNCH_FILE` in `src/cli/discovery.ts`; written by `cli-module.ts`): `ch` polls while it waits, and must never hold `state.json` open.
+
+- `ready.json` — `{ "pid" }`, written on `app:started` (every saved project opened), deleted at `app:start` `start` before the session file is written and in `app:shutdown` `stop`. Ready means its `pid` is the one in `session.json`, so a crashed launch leaves no false "ready". A `ch` that started the app waits for it; `ch running` reports it as `ready`. A `ch` meeting an app that is up but not ready does not wait: that app's own startup (a plugin hook) may be the caller.
+- `launch.json` — `{ "executable", "rootOverride" }`: what `ch` launches when the instance is not running (`process.execPath`, or `$APPIMAGE` when that is inside `$APPDIR` (an AppImage's own executable sits in a mount that is gone after exit; both variables are inherited, so elsewhere they name another app); `null` for an unpackaged build, which `ch` never starts) and the `_CHDEV_ROOT_DIR` to launch it with (`null` = default root). Checked every start, written only when it changed, kept after stop.
 
 ## Redaction
 

@@ -20,20 +20,24 @@ import {
 } from "../boundaries/platform/filesystem.state-mock";
 import type { FileSystemBoundary } from "../boundaries/platform/filesystem";
 import { SILENT_LOGGER } from "../boundaries/platform/logging.test-utils";
-import { createCliModule, CLI_SCRIPTS } from "./cli-module";
+import { createCliModule, CLI_SCRIPTS, launchExecutable } from "./cli-module";
 import { APP_START_OPERATION_ID } from "../intents/app-start";
+import { EVENT_APP_STARTED } from "../intents/app-ready";
 import { APP_SHUTDOWN_OPERATION_ID, INTENT_APP_SHUTDOWN } from "../intents/app-shutdown";
 import { createMinimalOperation } from "../intents/lib/operation.test-utils";
 import type { Operation } from "../intents/lib/operation";
 import { z } from "zod/v4";
 import { testPath } from "../shared/test-fixtures";
 import { Path } from "../utils/path/path";
-import type { SessionFile } from "../cli/discovery";
+import type { LaunchInfo, SessionFile } from "../cli/discovery";
 
 const INTENT_APP_START = "app:start";
 const DATA_ROOT = testPath("app-data");
 const SESSION_PATH = new Path(DATA_ROOT.toString(), "session.json");
+const READY_PATH = new Path(DATA_ROOT.toString(), "ready.json");
+const LAUNCH_PATH = new Path(DATA_ROOT.toString(), "launch.json");
 const PID = 4242;
+const LAUNCH: LaunchInfo = { executable: "/opt/CodeHydra/codehydra", rootOverride: "/tmp/root" };
 
 interface SetupOptions {
   readonly state?: MockStateService;
@@ -56,6 +60,9 @@ function setup(apiPort: number | null, options: SetupOptions = {}) {
     stateService: state,
     fileSystem: options.wrapFs ? options.wrapFs(fileSystem) : fileSystem,
     sessionPath: SESSION_PATH,
+    readyPath: READY_PATH,
+    launchPath: LAUNCH_PATH,
+    launch: LAUNCH,
     pid: PID,
     logger: SILENT_LOGGER,
   });
@@ -99,12 +106,37 @@ function setup(apiPort: number | null, options: SetupOptions = {}) {
     handle,
     start: () => dispatcher.dispatch({ type: INTENT_APP_START, payload: {} }),
     stop: () => dispatcher.dispatch({ type: INTENT_APP_SHUTDOWN, payload: {} }),
+    /** The app announces that startup is over. */
+    started: () =>
+      handle.module.events![EVENT_APP_STARTED]!.handler({ type: EVENT_APP_STARTED, payload: {} }),
   };
 }
 
 async function readSession(fileSystem: FileSystemBoundary): Promise<SessionFile> {
   return JSON.parse(await fileSystem.readFile(SESSION_PATH)) as SessionFile;
 }
+
+describe("launchExecutable", () => {
+  const mount = testPath("mount").toString();
+  const appImage = testPath("CodeHydra.AppImage").toString();
+  const env = { APPIMAGE: appImage, APPDIR: mount };
+
+  it("is the AppImage for an app running from its mount", () => {
+    expect(launchExecutable(`${mount}/codehydra`, env)).toBe(appImage);
+  });
+
+  it("is the app's own executable when APPIMAGE was inherited from another app", () => {
+    const own = testPath("opt/codehydra").toString();
+
+    expect(launchExecutable(own, env)).toBe(own);
+  });
+
+  it("is the app's own executable without an AppImage", () => {
+    const own = testPath("opt/codehydra").toString();
+
+    expect(launchExecutable(own, {})).toBe(own);
+  });
+});
 
 describe("CliModule", () => {
   describe("scripts", () => {
@@ -218,6 +250,71 @@ describe("CliModule", () => {
 
       expect(fileSystem).not.toHaveFile(SESSION_PATH);
       expect(handle.token()).toBeNull();
+    });
+  });
+
+  describe("autostart", () => {
+    it("publishes what starts this instance, and keeps it after shutdown", async () => {
+      const { fileSystem, start, stop } = setup(45123);
+
+      await start();
+      await stop();
+
+      expect(JSON.parse(await fileSystem.readFile(LAUNCH_PATH))).toEqual(LAUNCH);
+    });
+
+    it("does not rewrite launch details that did not change", async () => {
+      const written: string[] = [];
+      const { fileSystem, start } = setup(45123);
+      await start();
+
+      await setup(45123, {
+        fileSystem,
+        wrapFs: (fs) => ({
+          ...fs,
+          writeFile: (path, content, options) => {
+            written.push(path.toString());
+            return fs.writeFile(path, content, options);
+          },
+        }),
+      }).start();
+
+      expect(written.filter((path) => path.startsWith(LAUNCH_PATH.toString()))).toEqual([]);
+    });
+
+    it("is ready only once startup is over, and no longer after shutdown", async () => {
+      const { fileSystem, start, started, stop } = setup(45123);
+
+      await start();
+      expect(fileSystem).not.toHaveFile(READY_PATH);
+
+      await started();
+      expect(JSON.parse(await fileSystem.readFile(READY_PATH))).toEqual({ pid: PID });
+
+      await stop();
+      expect(fileSystem).not.toHaveFile(READY_PATH);
+    });
+
+    it("removes the ready file a crashed launch left behind", async () => {
+      const fileSystem = createFileSystemMock({
+        entries: {
+          [DATA_ROOT.toString()]: directory(),
+          [READY_PATH.toString()]: file(JSON.stringify({ pid: PID })),
+        },
+      });
+
+      await setup(45123, { fileSystem }).start();
+
+      expect(fileSystem).not.toHaveFile(READY_PATH);
+    });
+
+    it("keeps its details out of state.json, which ch must not read", async () => {
+      const { state, start, started } = setup(45123);
+
+      await start();
+      await started();
+
+      expect(Object.keys(state.getEffective()).sort()).toEqual(["api.port", "api.token"]);
     });
   });
 
