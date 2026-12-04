@@ -2558,6 +2558,29 @@ describe("PresentationModule - ui:event routing", () => {
     ]);
   });
 
+  it("shows a workspace missing its secrets with the reason, and a click retries", async () => {
+    const deps = createDeps();
+    const module = await startModule(deps);
+    const workspace = makeWorkspace("main");
+    await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([workspace]) });
+    let retries = 0;
+
+    const unmark = module.markSecretsMissing({
+      workspaceRef: workspace.ref,
+      reason: "exit 1",
+      retry: () => (retries += 1),
+    });
+    await flush();
+    expect(lastSnapshot(deps).sidebar.projects[0]!.workspaces[0]!.secretsMissing).toBe("exit 1");
+
+    emitUiEvent(deps, { kind: "retry-secrets", key: keyOf("main") });
+    expect(retries).toBe(1);
+
+    unmark();
+    await flush();
+    expect(lastSnapshot(deps).sidebar.projects[0]!.workspaces[0]!.secretsMissing).toBeUndefined();
+  });
+
   it("drops hibernate-workspace for a stale key with a warning", async () => {
     const deps = createDeps();
     const dispatched = recordDispatches(deps);

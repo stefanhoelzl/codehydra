@@ -11,7 +11,9 @@
  *    (automations: one per automation; wakeup: one per hibernated workspace
  *    with a wakeup script).
  * 2. Per job, all jobs concurrently, each as soon as the one before it is done:
- *    a. "run"    - the poll module runs the script and judges its exit
+ *    a. "run"    - the poll module fetches the job's secrets, if it has any,
+ *                  runs the script and judges its exit (or skips the job when
+ *                  its secrets are missing)
  *    b. "result" - the job's owner reads what it printed and acts on it; it
  *                  returns the errors a person must hear about (a bad item,
  *                  output that does not parse). Every handler sees every job
@@ -65,6 +67,19 @@ export const pollJobSchema = z
     pluginDir: z.string().optional(),
     /** `CH_WORKSPACE_DIR`. */
     workspaceDir: z.string().optional(),
+    /**
+     * The repository whose password-manager secrets the script gets, fetched
+     * just before it runs, within its timeout (secrets-module). `env` wins a
+     * clash. When they are missing (the manager failed), the job is skipped.
+     */
+    secrets: z
+      .object({
+        projectPath: z.string(),
+        /** Names the job in an error card: `automation "x/y"`. */
+        label: z.string(),
+      })
+      .readonly()
+      .optional(),
     /** How a failure is announced: the card's title, and where to read more. */
     failure: z.object({ title: z.string(), pointer: z.string() }).readonly(),
   })
@@ -73,8 +88,11 @@ export const pollJobSchema = z
 /** How a job's script ran. */
 export const pollRunSchema = z
   .object({
-    /** `not-started`: its shell is missing, or the process could not start. */
-    status: z.enum(["exited", "canceled", "timed-out", "not-started"]),
+    /**
+     * `not-started`: its shell is missing, or the process could not start.
+     * `skipped`: not run because its secrets are missing; not a failure.
+     */
+    status: z.enum(["exited", "canceled", "timed-out", "not-started", "skipped"]),
     exitCode: z.number().nullable(),
     stdout: z.string(),
     stderr: z.string(),

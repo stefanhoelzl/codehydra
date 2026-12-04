@@ -172,7 +172,7 @@ import {
 import { automationManifest, holdsOnlyAutomation } from "./automation-files";
 import { isDue, nextRun } from "./schedule";
 import { settingsEnv } from "./plugin-config";
-import type { SecretsProvider } from "../secrets-module";
+import type { SecretsProvider, SecretsWorkspace } from "../secrets-module";
 import { manifestJsonSchema, type PluginDocument } from "./manifest";
 import { createPluginErrorBook, ERRORS_POINTER, type PluginErrorBook } from "./errors";
 import { createPluginTrust, type PluginTrust, type TrustProject } from "./trust";
@@ -188,7 +188,7 @@ import { createItemSchemas, type ItemSchemas } from "./items";
 import { parseTemplate, renderInput, type TemplateObject } from "./template-render";
 import { safeJsonParse } from "./util";
 import { createAutomations, type AutomationSource } from "./automations";
-import { POLL_TICK_OPERATION_ID, type PollJob } from "../../intents/poll-tick";
+import { POLL_TICK_OPERATION_ID, type PollJob, type PollRun } from "../../intents/poll-tick";
 import type { PollError, PollModule } from "../poll-module";
 import type { AppBoundary } from "../../boundaries/shell/app";
 import { createFailureCards } from "../scripts/failure-cards";
@@ -241,8 +241,8 @@ export interface PluginModuleDeps {
    */
   readonly registry: () => OperationRegistry;
   /**
-   * A repository's secrets, for its workspace's hooks and its own automations
-   * (secrets-module.ts). Absent: none.
+   * A repository's secrets, for its workspaces' hooks (secrets-module.ts; its
+   * automations get theirs from the poll module, see PollJob.secrets). Absent: none.
    */
   readonly secrets?: SecretsProvider;
   /** Which documents apply. Default: this process's platform. */
@@ -474,10 +474,11 @@ interface HookTarget {
   readonly projectPath: string;
   readonly workspaceName: string;
   /**
-   * The occasion its scripts run for (an open's or a deletion's intent): its
-   * scripts share one resolution of the workspace's secrets.
+   * The occasion its scripts run for: they share one resolution of the
+   * workspace's secrets (`share`, an open's or a deletion's intent), and its
+   * panel (`phase`) offers to cancel the password manager.
    */
-  readonly occasion?: object;
+  readonly occasion?: { readonly share: object; readonly phase: SecretsWorkspace["phase"] };
 }
 
 export function createPluginModule(deps: PluginModuleDeps): PluginModule {
@@ -1178,7 +1179,7 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
     const core = coreInput(input);
     const outputs = await runOpenEntry(
       spec.name,
-      targetOf(input, core.workspaceName, input.intent),
+      targetOf(input, core.workspaceName, { share: input.intent, phase: "open" }),
       // The create options it was made with, as workspace:open checked them.
       { ...core, options: input.intent.payload.options ?? {} },
       spec.output
@@ -1203,7 +1204,7 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
     input: HookInput<typeof OPEN_WORKSPACE_OPERATION_ID, "prepare">
   ): Promise<HookOutput<PrepareHookResult>> {
     const core = coreInput(input);
-    const target = targetOf(input, core.workspaceName, input.intent);
+    const target = targetOf(input, core.workspaceName, { share: input.intent, phase: "open" });
     const outputs = await runOpenEntry(
       spec.name,
       target,
@@ -1264,7 +1265,7 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
       projectPath: string;
     },
     workspaceName: string,
-    occasion?: object
+    occasion?: HookTarget["occasion"]
   ): HookTarget {
     return {
       workspaceRef: input.workspaceRef,
@@ -1280,16 +1281,23 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
    * The workspace's secrets for a hook script: one resolution per occasion
    * (the open, the deletion), else one per script.
    */
-  function workspaceSecrets(target: HookTarget): Promise<Record<string, string>> {
-    if (deps.secrets === undefined) return Promise.resolve({});
-    return deps.secrets.env(
+  async function workspaceSecrets(target: HookTarget): Promise<Record<string, string>> {
+    if (deps.secrets === undefined) return {};
+    const { occasion } = target;
+    const result = await deps.secrets.resolve(
       {
         projectPath: target.projectPath,
         cwd: target.workspacePath,
         label: `workspace "${target.workspaceName}"`,
+        workspace: {
+          ref: target.workspaceRef,
+          name: target.workspaceName,
+          phase: occasion?.phase ?? "other",
+        },
       },
-      target.occasion === undefined ? undefined : { share: target.occasion }
+      occasion === undefined ? undefined : { share: occasion.share }
     );
+    return result.env;
   }
 
   /** A target's project, as trust asks about it. */
@@ -1309,7 +1317,7 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
     if (!allowed()) return { result: {} };
 
     const entry = spec.name;
-    const target = targetOf(input, input.workspaceName, intent);
+    const target = targetOf(input, input.workspaceName, { share: intent, phase: "delete" });
 
     // Claim a row on the deletion panel before anything slow happens — the
     // trust dialog included, so a question raised here has something to explain
@@ -1398,7 +1406,7 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
           payload: { workspaceRef: payload.workspaceRef },
         });
         // Its scripts share one resolution of the workspace's secrets.
-        const target = targetOf(resolved, payload.workspaceName, {});
+        const target = targetOf(resolved, payload.workspaceName, { share: {}, phase: "other" });
         const stdin = {
           workspaceName: payload.workspaceName,
           workspacePath: resolved.workspacePath,
@@ -1635,6 +1643,14 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
       ...(Object.keys(owner.env).length > 0 && { env: { ...owner.env } }),
       ...(owner.pluginDir !== undefined && { pluginDir: owner.pluginDir.toString() }),
       failure: { title: "Plugin failed", pointer: ERRORS_POINTER },
+      // A repository's automation gets its secrets, fetched by the poll module
+      // just before it runs; its own settings win a clash.
+      ...(repository !== undefined && {
+        secrets: {
+          projectPath: repository.path,
+          label: `automation "${owner.name}/${source.name}"`,
+        },
+      }),
     };
   }
 
@@ -1651,32 +1667,13 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
         leases.set(id, defaultBranches.acquire(owner.checkout.tree, project));
       }
     }
-    return Promise.all(sources.map(withSecrets));
-  }
-
-  /**
-   * An automation's job, with its repository's secrets resolved for this run
-   * (a user's automation has no repository, so none). Its own settings win
-   * over a secret of the same name.
-   */
-  async function withSecrets(source: PluginAutomation): Promise<PollJob> {
-    const job = automationJob(source);
-    const { repository, owner } = source;
-    if (deps.secrets === undefined || repository === undefined) return job;
-    const secretsEnv = await deps.secrets.env(
-      {
-        projectPath: repository.path,
-        cwd: job.cwd,
-        label: `automation "${owner.name}/${source.name}"`,
-      },
-      { repeatKey: `automation:${source.id}` }
-    );
-    if (Object.keys(secretsEnv).length === 0) return job;
-    return { ...job, env: { ...secretsEnv, ...job.env } };
+    return sources.map(automationJob);
   }
 
   /** When each automation with a schedule last ran since the app started, by id. */
   const lastRuns = new Map<string, number>();
+  /** What `lastRuns` held before this tick made a job due, to undo for a skipped run. */
+  const runBefore = new Map<string, number | undefined>();
 
   /**
    * The automations whose time has come. Kept in memory, so every one runs at the
@@ -1693,6 +1690,7 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
         continue;
       }
       if (isDue(source.schedule, lastRuns.get(source.id), time)) {
+        runBefore.set(source.id, lastRuns.get(source.id));
         lastRuns.set(source.id, time);
         due.push(source);
         continue;
@@ -1711,8 +1709,17 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
   /** Act on what an automation printed; what went wrong is the poll module's to announce. */
   async function automationResult(
     job: PollJob,
-    run: { readonly stdout: string; readonly failure?: string | undefined }
+    run: Pick<PollRun, "status" | "stdout" | "failure">
   ): Promise<readonly string[]> {
+    if (run.status === "skipped") {
+      // Its secrets are missing, so it did not run: still due.
+      if (runBefore.has(job.id)) {
+        const before = runBefore.get(job.id);
+        if (before === undefined) lastRuns.delete(job.id);
+        else lastRuns.set(job.id, before);
+      }
+      return [];
+    }
     if (run.failure !== undefined) return [];
     const source = collected.get(job.id);
     if (source === undefined) return [];

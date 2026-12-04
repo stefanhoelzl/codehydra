@@ -614,9 +614,11 @@ const errorNotificationModule = createErrorNotificationModule({ dispatcher });
 // hooks, automations and wakeup scripts.
 const secretsModule = createSecretsModule({
   config: configService,
+  stateService,
   processRunner,
   gitClient,
   dispatcher,
+  ui: presentationModule,
   logger: loggingService.createLogger("secrets"),
   // Run as Node (ELECTRON_RUN_AS_NODE) to print the environment it was given.
   selfExecutable: process.execPath,
@@ -712,7 +714,6 @@ const wakeupModule = createWakeupModule({
   logger: loggingService.createLogger("plugins"),
   pathProvider,
   pollErrors: (owner) => pollModule.errors(owner),
-  secrets: secretsModule.secrets,
 });
 
 // Every project type's workspace create/delete options. Empty until app:start's
@@ -845,6 +846,8 @@ const pollModule = createPollModule({
   logger: loggingService.createLogger("plugins"),
   runner: scriptRunner,
   appLayer,
+  // A job's repository's secrets, fetched just before its script runs.
+  secrets: secretsModule.secrets,
 });
 const pluginModule = createPluginModule({
   fileSystem: fileSystemLayer,

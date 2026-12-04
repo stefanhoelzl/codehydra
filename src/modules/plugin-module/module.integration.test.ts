@@ -503,6 +503,7 @@ function createTestSetup(options?: SetupOptions): TestSetup {
     logger: createBehavioralLogger(),
     runner,
     appLayer,
+    ...(options?.secrets !== undefined && { secrets: options.secrets }),
   });
   dispatcher.registerOperation(new PollTickOperation());
   dispatcher.registerModule(poll);
@@ -535,7 +536,7 @@ function createTestSetup(options?: SetupOptions): TestSetup {
           prepare: {
             handler: async (ctx: HookContext): Promise<HookOutput<PrepareHookResult>> => {
               const input = ctx as PrepareHookInput;
-              const env = await secrets.env(
+              const { env } = await secrets.resolve(
                 {
                   projectPath: input.projectPath,
                   cwd: input.workspacePath,
@@ -2514,24 +2515,26 @@ describe("ch plugin automation", () => {
 
 // =============================================================================
 
-/** Secrets as the secrets module hands them out: one resolution per share object. */
+/**
+ * Secrets as the secrets module hands them out: one resolution per share
+ * object. `missing` set = the manager fails.
+ */
 function fakeSecrets(env: Record<string, string>): SecretsProvider & {
   readonly calls: Array<{ target: SecretsTarget; options: SecretsResolveOptions | undefined }>;
   resolutions: number;
+  missing: string | undefined;
 } {
   const shared = new WeakSet<object>();
   const fake = {
     calls: [] as Array<{ target: SecretsTarget; options: SecretsResolveOptions | undefined }>,
     resolutions: 0,
-    env: async (
-      target: SecretsTarget,
-      options?: SecretsResolveOptions
-    ): Promise<Record<string, string>> => {
+    missing: undefined as string | undefined,
+    resolve: async (target: SecretsTarget, options?: SecretsResolveOptions) => {
       fake.calls.push({ target, options });
       const share = options?.share;
       if (share === undefined || !shared.has(share)) fake.resolutions += 1;
       if (share !== undefined) shared.add(share);
-      return { ...env };
+      return fake.missing === undefined ? { env: { ...env } } : { env: {}, missing: fake.missing };
     },
   };
   return fake;
@@ -2620,10 +2623,41 @@ describe("secrets", () => {
     expect(setup.envs).toHaveLength(2);
     expect(setup.envs[1]).toMatchObject({ API_TOKEN: "s3cret" });
     expect(secrets.resolutions).toBe(2);
-    expect(secrets.calls[0]!.options?.repeatKey).toBeDefined();
+    expect(secrets.calls[0]!.options?.timeoutMs).toBeGreaterThan(0);
     expect(new Path(secrets.calls[0]!.target.projectPath).equals(new Path(PROJECT_ROOT))).toBe(
       true
     );
+  });
+
+  it("skips a repository's automation while its secrets are missing, and keeps it due", async () => {
+    const secrets = fakeSecrets({ API_TOKEN: "s3cret" });
+    secrets.missing = "exit 1";
+    const setup = repositorySetup(
+      { "github.yaml": "automations:\n  a:\n    schedule: daily\n    script: list\n" },
+      { secrets, outcomes: { list: { stdout: "[]" } } }
+    );
+
+    await setup.tick();
+    expect(setup.ran).toEqual([]);
+    expect(setup.module.api.errors()).toEqual([]);
+
+    secrets.missing = undefined;
+    await setup.tick();
+    expect(setup.ran).toEqual(["list"]);
+    expect(setup.envs[0]).toMatchObject({ API_TOKEN: "s3cret" });
+  });
+
+  it("tells the secrets which workspace and occasion a hook runs for", async () => {
+    const secrets = fakeSecrets({ API_TOKEN: "s3cret" });
+    const setup = createTestSetup({
+      secrets,
+      local: { "a.yaml": hooksManifest({ "before-workspace-opened": "env" }) },
+      outcomes: { env: { stdout: "{}" } },
+    });
+
+    await reopenWorkspace(setup);
+
+    expect(secrets.calls.map((call) => call.target.workspace?.phase)).toContain("open");
   });
 
   it("gives a user's automation none", async () => {

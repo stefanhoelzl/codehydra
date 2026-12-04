@@ -29,6 +29,11 @@
  *
  * Every run writes its own log file, judged after its owner has read it: a run
  * whose output its owner refused is logged with the failures.
+ *
+ * A job naming a repository (`secrets`) gets that repository's password-manager
+ * secrets, fetched just before its script runs and within its timeout. When
+ * they are missing (the manager failed; secrets-module trips its breaker and
+ * says so in one card) the job is skipped: not run, not a failure.
  */
 
 import type { Dispatcher } from "../intents/lib/dispatcher";
@@ -52,6 +57,7 @@ import { Path } from "../utils/path/path";
 import { getErrorMessage } from "../shared/error-utils";
 import { describeStatus, type PendingRun, type ScriptRunner } from "./scripts/script-runner";
 import { ShellUnavailableError } from "./scripts/shells";
+import type { SecretsProvider } from "./secrets-module";
 
 /** Default gap between the end of one tick and the start of the next. */
 const DEFAULT_INTERVAL_SECONDS = 60;
@@ -87,6 +93,8 @@ export interface PollModuleDeps {
   readonly runner: ScriptRunner;
   /** Opens a failed run's log from its card. */
   readonly appLayer: Pick<AppBoundary, "openPath">;
+  /** A job's repository's secrets (`PollJob.secrets`). Absent: jobs run without. */
+  readonly secrets?: SecretsProvider;
   /** Default: `Date.now`. */
   readonly now?: () => number;
 }
@@ -109,6 +117,15 @@ export interface PollModule extends IntentModule {
 function jobKey(job: Pick<PollJob, "owner" | "id">): string {
   return JSON.stringify([job.owner, job.id]);
 }
+
+/** A job not run because its secrets are missing: not a failure. */
+const SKIPPED: PollRun = {
+  status: "skipped",
+  exitCode: null,
+  stdout: "",
+  stderr: "",
+  temporary: false,
+};
 
 function notStarted(failure: string): PollRun {
   return {
@@ -216,6 +233,27 @@ export function createPollModule(deps: PollModuleDeps): PollModule {
   const shutdown = new AbortController();
 
   async function runJob(job: PollJob): Promise<PollRun> {
+    // The secrets are fetched within the job's time, so `poll.timeout` covers
+    // the manager too, and only this job waits on it.
+    const timeoutMs = job.timeoutMs ?? timeout.get() * 1000;
+    const started = now();
+    let env = job.env;
+    if (job.secrets !== undefined && deps.secrets !== undefined) {
+      const secrets = await deps.secrets.resolve(
+        { projectPath: job.secrets.projectPath, cwd: job.cwd, label: job.secrets.label },
+        { timeoutMs }
+      );
+      if (secrets.missing !== undefined) {
+        deps.logger.debug("Poll job skipped: its secrets are missing", {
+          owner: job.owner,
+          id: job.id,
+        });
+        return SKIPPED;
+      }
+      if (Object.keys(secrets.env).length > 0) env = { ...secrets.env, ...job.env };
+    }
+    const remainingMs = Math.max(1, timeoutMs - (now() - started));
+
     let run: PendingRun;
     try {
       run = await deps.runner.run({
@@ -226,11 +264,11 @@ export function createPollModule(deps: PollModuleDeps): PollModule {
         cwd: new Path(job.cwd),
         input: job.input,
         logDir: new Path(job.logDir),
-        ...(job.env !== undefined && { env: job.env }),
+        ...(env !== undefined && { env }),
         ...(job.pluginDir !== undefined && { pluginDir: new Path(job.pluginDir) }),
         ...(job.workspaceDir !== undefined && { workspaceDir: new Path(job.workspaceDir) }),
         signal: shutdown.signal,
-        timeoutMs: job.timeoutMs ?? timeout.get() * 1000,
+        timeoutMs: remainingMs,
       });
     } catch (error) {
       return notStarted(
@@ -260,6 +298,11 @@ export function createPollModule(deps: PollModuleDeps): PollModule {
 
   async function reportJob(job: PollJob, run: PollRun, errors: readonly string[]): Promise<void> {
     const key = jobKey(job);
+    // Not run: nothing to log, and a failure it had stands.
+    if (run.status === "skipped") {
+      reported.add(key);
+      return;
+    }
     const finished = pending.get(key);
     pending.delete(key);
     const failure = run.failure ?? (errors.length > 0 ? errors.join("; ") : undefined);

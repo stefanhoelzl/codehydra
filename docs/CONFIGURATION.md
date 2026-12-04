@@ -94,7 +94,7 @@ Default `30` · `poll-module.ts`. Seconds a poll script (automation, wakeup scri
 
 #### `secrets.command`
 
-Default `null` (no password manager) · `secrets-module.ts`. The password manager's command line that a command is appended to (`op run --env-file .env.tpl --`, …): the secrets it injects reach every workspace's environment, its plugin hooks, a repository's automations and wakeup scripts — fetched anew for each, never cached or persisted. `${NAME}` is expanded by CodeHydra (`CH_GIT_SERVER`, `CH_GIT_PROJECT`: the origin's server and path) and the line is split without a shell (`utils/command-line.ts`); one with an unclosed quote is invalid. Settings control `preset-text`: a select of `SECRETS_PRESETS` plus None and Custom (free text). Applies live (next fetch). `omit: true` — a custom line may carry a token.
+Default `null` (no password manager) · `secrets-module.ts`. The password manager's command line that a command is appended to (`op run --env-file .env.tpl --`, …): the secrets it injects reach every workspace's environment, its plugin hooks, a repository's automations and wakeup scripts — fetched anew for each, never cached or persisted. `${NAME}` is expanded by CodeHydra (`CH_GIT_SERVER`, `CH_GIT_PROJECT`: the origin's server and path) and the line is split without a shell (`utils/command-line.ts`); one with an unclosed quote is invalid. Settings control `string` with suggestions: free text offering `secrets.history` (state). Applies live (next fetch; a new line also resets the failure breaker). `omit: true` — a line may carry a token.
 
 #### `version.claude`
 
@@ -199,6 +199,10 @@ The `state` module (`src/modules/state-module.ts`) loads `state.json` in the `ap
 #### `plugins.state`
 
 `plugin-module/module.ts` (keys: `trust.ts`). `Record<key, boolean>`, key `<type>:<entry>:<name>` (`local:default:x`, `remote:acme:x`) or `project:<projectRef>:<name>`; `true` = enabled, `false` = disabled; absent = local/remote enabled, project `ask`. Older `local:<name>`, `workspace:…` and project-path keys are converted at app:start `migrations`.
+
+#### `secrets.history`
+
+`secrets-module.ts`. The `secrets.command` lines that have run successfully, newest first, at most 10 — the settings field's suggestions. Default `[]`. `redact: true` (a line may carry a token).
 
 #### `sidebar.collapsed-projects`
 
