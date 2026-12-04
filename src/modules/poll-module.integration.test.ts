@@ -31,6 +31,7 @@ import {
 import { createPollModule } from "./poll-module";
 import type { RunJudgement, ScriptRequest, ScriptRunner } from "./scripts/script-runner";
 import { ShellUnavailableError } from "./scripts/shells";
+import type { SecretsProvider, SecretsResult, SecretsTarget } from "./secrets-module";
 import { Path } from "../utils/path/path";
 import { testPath } from "../shared/test-fixtures";
 
@@ -59,7 +60,7 @@ function job(id: string, overrides: Partial<PollJob> = {}): PollJob {
   };
 }
 
-function createSetup(options?: { config?: Record<string, unknown> }) {
+function createSetup(options?: { config?: Record<string, unknown>; secrets?: SecretsProvider }) {
   const dispatcher = createMockDispatcher();
   const cards = createMockNotificationManager();
   cards.register(dispatcher);
@@ -139,6 +140,7 @@ function createSetup(options?: { config?: Record<string, unknown> }) {
         opened.push(path);
       },
     },
+    ...(options?.secrets !== undefined && { secrets: options.secrets }),
   });
   dispatcher.registerOperation(new PollTickOperation());
   dispatcher.registerOperation(new AppShutdownOperation());
@@ -492,5 +494,77 @@ describe("poll module: failures", () => {
     expect(setup.cards.map((card) => card.message)).toEqual([
       "local:test automations.a: exit 75 — see the test",
     ]);
+  });
+});
+
+describe("poll module: secrets", () => {
+  const REPO = { projectPath: testPath("/repo").toString(), label: 'automation "x/a"' };
+
+  it("fetches a job's secrets just before it runs, within its timeout", async () => {
+    const asked: Array<{ target: SecretsTarget; timeoutMs: number | undefined }> = [];
+    const secrets: SecretsProvider = {
+      resolve: async (target, options) => {
+        asked.push({ target, timeoutMs: options?.timeoutMs });
+        // The manager takes 10s of the job's 30s.
+        vi.setSystemTime(Date.now() + 10_000);
+        return { env: { API_TOKEN: "s3cret", A: "vault" } };
+      },
+    };
+    const setup = createSetup({ secrets });
+    setup.setJobs([job("a", { secrets: REPO, env: { A: "own" } }), job("b")]);
+
+    await setup.start();
+
+    expect(asked).toEqual([
+      {
+        target: { projectPath: REPO.projectPath, cwd: job("a").cwd, label: REPO.label },
+        timeoutMs: 30_000,
+      },
+    ]);
+    const a = setup.requests.find((request) => request.script === "a")!;
+    expect(a.env).toEqual({ API_TOKEN: "s3cret", A: "own" });
+    expect(a.timeoutMs).toBe(20_000);
+    expect(setup.requests.find((request) => request.script === "b")!.env).toBeUndefined();
+  });
+
+  it("skips a job whose secrets are missing: not run, not logged, its failure kept", async () => {
+    const manager: { missing?: string } = {};
+    const secrets: SecretsProvider = {
+      resolve: async () =>
+        manager.missing === undefined ? { env: {} } : { env: {}, missing: manager.missing },
+    };
+    const setup = createSetup({ secrets });
+    setup.setJobs([job("a", { secrets: REPO })]);
+    setup.outcomes["a"] = { exitCode: 1 };
+    await setup.start();
+    expect(setup.poll.errors()).toHaveLength(1);
+
+    manager.missing = "exit 1";
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(setup.requests).toHaveLength(1);
+    expect(setup.logs).toHaveLength(1);
+    expect(setup.results[1]).toMatchObject({ id: "a", run: { status: "skipped" } });
+    expect(setup.poll.errors()).toHaveLength(1);
+  });
+
+  it("lets a slow manager hold up only its own job", async () => {
+    let release: (result: SecretsResult) => void = () => {};
+    const secrets: SecretsProvider = {
+      resolve: () =>
+        new Promise<SecretsResult>((resolve) => {
+          release = resolve;
+        }),
+    };
+    const setup = createSetup({ secrets });
+    setup.setJobs([job("a", { secrets: REPO }), job("b")]);
+
+    const ticking = setup.start();
+    await setup.settle();
+
+    expect(setup.requests.map((request) => request.script)).toEqual(["b"]);
+    release({ env: {} });
+    await ticking;
+    expect(setup.requests.map((request) => request.script)).toEqual(["b", "a"]);
   });
 });

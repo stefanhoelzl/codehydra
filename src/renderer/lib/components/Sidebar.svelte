@@ -587,6 +587,9 @@
       case "retry":
         api.emitEvent({ kind: "wake-workspace", key: row.key });
         return;
+      case "retry-secrets":
+        api.emitEvent({ kind: "retry-secrets", key: row.key });
+        return;
     }
   }
 

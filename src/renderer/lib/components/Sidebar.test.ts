@@ -472,6 +472,23 @@ describe("Sidebar", () => {
       ]);
     });
 
+    it("a row missing its secrets shows a key that retries without switching", async () => {
+      const projects = sampleProjects().map((project) => ({
+        ...project,
+        workspaces: project.workspaces.map((workspace) =>
+          workspace.key === "website/dark-mode"
+            ? { ...workspace, secretsMissing: "exit 1: not signed in" }
+            : workspace
+        ),
+      }));
+      const { container } = setup({ projects });
+      const key = row(container, "website/dark-mode").querySelector("button.secrets")!;
+      expect(key.getAttribute("title")).toContain("exit 1: not signed in");
+      expect(row(container, "website/blog-rss").querySelector("button.secrets")).toBeNull();
+      await fireEvent.click(key);
+      expect(events()).toEqual([{ kind: "retry-secrets", key: "website/dark-mode" }]);
+    });
+
     it("the project's + opens the form for that project; trash closes the project", async () => {
       const { container } = setup({ projects: sampleProjects() });
       await fireEvent.click(card(container, "acme-api").querySelector('[data-act="newin"]')!);

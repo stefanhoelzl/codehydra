@@ -3,69 +3,72 @@
  *
  * Password managers ship a CLI that starts a command with the secrets added to
  * its environment: `op run --env-file .env.tpl -- <cmd>`, `doppler run --
- * <cmd>`, … The user picks one in `secrets.command` (a preset or a custom
- * command line). Which secrets apply is the repository's business: the command
- * reads a template file in the worktree, or names the vault by
- * `${CH_GIT_SERVER}` / `${CH_GIT_PROJECT}`, the repository's origin.
+ * <cmd>`, … The user enters that command line in `secrets.command`; the
+ * settings field suggests the lines that worked before (`secrets.history`).
+ * Which secrets apply is the repository's business: the command reads a
+ * template file in the worktree, or names the vault by `${CH_GIT_SERVER}` /
+ * `${CH_GIT_PROJECT}`, the repository's origin.
  *
  * To learn what the manager injects, CodeHydra runs `<command> <itself as
  * Node, printing its environment>` and keeps the variables that differ from
  * what it passed in. The environment is printed base64-encoded, so a manager
  * that conceals secret values in its child's output (1Password does) does not
- * conceal them here.
+ * conceal them here. The manager gets no stdin: a prompt fails at once
+ * instead of waiting for an answer nobody gives.
  *
  * Nothing is cached: every caller resolves afresh — a workspace open (also a
  * wake and the reopen at startup), every automation run, every wakeup-script
  * poll, a deletion's hooks. Callers that run several scripts for one occasion
  * pass a `share` object (the open's intent) and get one resolution between
- * them, dropped with that object.
+ * them, dropped with that object. While a manager runs for a workspace's open
+ * or deletion, the loading or deletion panel offers to cancel it.
  *
  * Without an `origin` remote there is no repository to resolve for: neither
- * the variables nor any secrets, and no error. A failing manager adds nothing
- * and raises an error card; the workspace still opens and the script still
- * runs. A caller that repeats every tick passes a `repeatKey`, so only the
- * first failure in a row is shown.
+ * the variables nor any secrets, and no error. Any failure of the manager —
+ * it exits non-zero, cannot start, times out, is canceled, or prints no
+ * environment — trips a breaker: one error card, and until a retry, a restart
+ * or a new command line the manager is not run again. Meanwhile a workspace
+ * opens without secrets and its sidebar row shows a key symbol; a click runs
+ * the manager again and, when it works, lifts the breaker and reopens that
+ * workspace (hibernate, then wake) with the secrets it just got. The app log
+ * gets only how the manager failed, never its output.
  */
 
 import type { IntentModule } from "../intents/lib/module";
 import type { HookOutput } from "../intents/lib/operation";
 import type { Dispatcher } from "../intents/lib/dispatcher";
 import { OPEN_WORKSPACE_OPERATION_ID, type PrepareHookResult } from "../intents/open-workspace";
-import { defineHooks } from "../intents/declarations";
+import {
+  EVENT_WORKSPACE_HIBERNATED,
+  INTENT_HIBERNATE_WORKSPACE,
+  type HibernateWorkspaceIntent,
+} from "../intents/hibernate-workspace";
+import { INTENT_WAKE_WORKSPACE, type WakeWorkspaceIntent } from "../intents/wake-workspace";
+import { EVENT_WORKSPACE_DELETED } from "../intents/delete-workspace";
+import type { WorkspaceRef } from "../intents/contract";
+import { defineEvents, defineHooks } from "../intents/declarations";
 import type { Config } from "../boundaries/platform/config";
-import { storeCustom, type SettingsOption } from "../boundaries/platform/store-definition";
+import type { StateService } from "../boundaries/platform/state-service";
+import { storeCustom } from "../boundaries/platform/store-definition";
 import type { Logger } from "../boundaries/platform/logging";
-import type { ProcessRunner } from "../boundaries/platform/process";
+import type { ProcessRunner, ProcessResult } from "../boundaries/platform/process";
 import type { IGitClient } from "../boundaries/platform/git-client";
 import { Path } from "../utils/path/path";
 import { CommandLineError, splitCommandLine } from "../utils/command-line";
 import { gitServerProject } from "../utils/url-utils";
 import { getErrorMessage } from "../shared/error-utils";
-import { notify } from "./presentation/notification-card";
+import { NotificationCard } from "./presentation/notification-card";
+import type { UiPresenter } from "./presentation/presentation-module";
 
 /** The repository's server (host, with a non-default port), e.g. `github.com`. */
 export const GIT_SERVER_ENV_VAR = "CH_GIT_SERVER";
 /** The repository's path on its server, e.g. `org/repo`. */
 export const GIT_PROJECT_ENV_VAR = "CH_GIT_PROJECT";
 
-/**
- * The password managers offered in the settings dialog. Each value is the
- * command line the command to run is appended to.
- */
-export const SECRETS_PRESETS: readonly SettingsOption[] = [
-  { label: "1Password", value: "op run --env-file .env.tpl --" },
-  { label: "Bitwarden Secrets Manager", value: "bws run --" },
-  { label: "Doppler", value: "doppler run --" },
-  { label: "Infisical", value: "infisical run --" },
-  { label: "Keeper Secrets Manager", value: "ksm exec --" },
-  {
-    label: "Heylogin",
-    value: `uvx heyl --project heyl://\${${GIT_SERVER_ENV_VAR}}/\${${GIT_PROJECT_ENV_VAR}}`,
-  },
-];
-
 /** How long a manager may take, unlock prompts included. */
 export const SECRETS_TIMEOUT_MS = 120_000;
+/** How many command lines that worked the settings field suggests. */
+export const SECRETS_HISTORY_SIZE = 10;
 
 /** Frames the printed environment, so other output around it is ignored. */
 const ENV_MARK = "<<CH-ENV>>";
@@ -79,6 +82,20 @@ const RUN_AS_NODE_ENV_VAR = "ELECTRON_RUN_AS_NODE";
 const RESERVED_ENV_PREFIX = "_CH_";
 /** Most of a manager's error output a card shows. */
 const MAX_REASON_LENGTH = 600;
+/** How long a killed manager gets to go (graceful, then forced). */
+const KILL_TIMEOUT_MS = 1000;
+
+/** The workspace a resolution is for, when it is one. */
+export interface SecretsWorkspace {
+  readonly ref: WorkspaceRef;
+  readonly name: string;
+  /**
+   * What is happening to it: its loading panel (open) or deletion panel
+   * (delete) offers to cancel the manager. An open without the secrets marks
+   * the workspace's row.
+   */
+  readonly phase: "open" | "delete" | "other";
+}
 
 /** What a resolution is for. */
 export interface SecretsTarget {
@@ -88,30 +105,44 @@ export interface SecretsTarget {
   readonly cwd: string;
   /** Names the target in an error card: `workspace "feature-x"`. */
   readonly label: string;
+  readonly workspace?: SecretsWorkspace;
 }
 
 export interface SecretsResolveOptions {
   /** Callers passing the same object share one resolution while it lives. */
   readonly share?: object;
-  /** Identifies a caller that repeats (a poll job): only its first failure in a row is shown. */
-  readonly repeatKey?: string;
+  /** Longest the manager may take. Default: SECRETS_TIMEOUT_MS. */
+  readonly timeoutMs?: number;
+}
+
+/** A resolution's outcome. */
+export interface SecretsResult {
+  /**
+   * `CH_GIT_SERVER`, `CH_GIT_PROJECT` and the secrets the manager injected.
+   * Empty without an `origin`; only the two variables without a command.
+   */
+  readonly env: Record<string, string>;
+  /**
+   * Why the manager's secrets are not in `env` although they should be: it
+   * failed now, or earlier (the breaker). Absent when nothing is missing.
+   */
+  readonly missing?: string;
 }
 
 /** The secrets (and repository variables) for something about to run. */
 export interface SecretsProvider {
-  /**
-   * `CH_GIT_SERVER`, `CH_GIT_PROJECT` and the secrets the configured manager
-   * injects, for `target`. Empty without an `origin`. Never throws: a failing
-   * manager contributes nothing and is reported by an error card.
-   */
-  env(target: SecretsTarget, options?: SecretsResolveOptions): Promise<Record<string, string>>;
+  /** Resolve for `target`. Never throws: a failure is in `missing`. */
+  resolve(target: SecretsTarget, options?: SecretsResolveOptions): Promise<SecretsResult>;
 }
 
 export interface SecretsModuleDeps {
   readonly config: Config;
+  readonly stateService: Pick<StateService, "register">;
   readonly processRunner: ProcessRunner;
   readonly gitClient: Pick<IGitClient, "getGitConfig">;
   readonly dispatcher: Pick<Dispatcher, "dispatch">;
+  /** Cancel while a workspace's manager runs; the row symbol. Absent: neither. */
+  readonly ui?: Pick<UiPresenter, "trackRunningHook" | "markSecretsMissing">;
   readonly logger: Logger;
   /** CodeHydra's own executable, run as Node to print the environment. */
   readonly selfExecutable: string;
@@ -142,6 +173,17 @@ function validCommand(value: unknown): string | null | undefined {
   }
 }
 
+/** A list of distinct command lines, at most SECRETS_HISTORY_SIZE. */
+function validHistory(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const lines: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return undefined;
+    if (item.trim() !== "" && !lines.includes(item)) lines.push(item);
+  }
+  return lines.slice(0, SECRETS_HISTORY_SIZE);
+}
+
 /** The environment framed by ENV_MARK in `stdout`; undefined when absent or unreadable. */
 function parsePrintedEnv(stdout: string): Record<string, string> | undefined {
   const end = stdout.lastIndexOf(ENV_MARK);
@@ -169,16 +211,54 @@ function errorExcerpt(stderr: string): string {
   return text.length <= MAX_REASON_LENGTH ? text : `…${text.slice(-MAX_REASON_LENGTH)}`;
 }
 
-/** A failed resolution: why, worded for a card. */
+/**
+ * A failed run of the manager: `message` says why, for a card (it may quote
+ * the manager's output); `status` says how, for the log (never its output).
+ */
 class SecretsFailure extends Error {
   override readonly name = "SecretsFailure";
+  constructor(
+    message: string,
+    readonly status: string
+  ) {
+    super(message);
+  }
+}
+
+/** The breaker: the manager failed for this command line and is not run again. */
+interface Tripped {
+  readonly line: string;
+  readonly reason: string;
+}
+
+/** A workspace that opened without its secrets. */
+interface Missing {
+  readonly target: SecretsTarget & { readonly workspace: SecretsWorkspace };
+  readonly unmark: () => void;
 }
 
 export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
   const platform = deps.platform ?? process.platform;
   const baseEnv = deps.baseEnv ?? ((): NodeJS.ProcessEnv => process.env);
-  const timeoutMs = deps.timeoutMs ?? SECRETS_TIMEOUT_MS;
+  const defaultTimeoutMs = deps.timeoutMs ?? SECRETS_TIMEOUT_MS;
   const logger = deps.logger;
+
+  const history = deps.stateService.register("secrets.history", {
+    default: [] as readonly string[],
+    description: "Password manager command lines that worked, newest first (settings suggestions)",
+    // A command line may carry a token.
+    redact: true,
+    ...storeCustom<readonly string[]>({
+      parse: (raw) => {
+        try {
+          return validHistory(JSON.parse(raw));
+        } catch {
+          return undefined;
+        }
+      },
+      validate: validHistory,
+    }),
+  });
 
   const command = deps.config.register("secrets.command", {
     default: null,
@@ -187,20 +267,33 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
       "line the command to run is appended to (e.g. `op run --env-file .env.tpl --`). " +
       "${CH_GIT_SERVER} and ${CH_GIT_PROJECT} name the repository's origin",
     applies: "live",
-    // A custom command line may carry a token: kept out of diagnostics, edited in the clear.
+    // A command line may carry a token: kept out of diagnostics, edited in the clear.
     omit: true,
     ...storeCustom<string | null>({
       parse: (raw) => validCommand(raw),
       validate: validCommand,
       validValues: "<command line>",
-      settingsControl: { kind: "preset-text", presets: SECRETS_PRESETS },
+      settingsControl: { kind: "string", suggestions: () => history.get() },
     }),
   });
 
+  /** The error card: one at a time, closed when a retry starts. */
+  const card = new NotificationCard(deps.dispatcher);
   /** Resolutions in flight or done, per share object. */
-  const shared = new WeakMap<object, Promise<Record<string, string>>>();
-  /** Repeat keys whose last resolution failed (and was shown). */
-  const failing = new Set<string>();
+  const shared = new WeakMap<object, Promise<SecretsResult>>();
+  /** Set by a failure, cleared by a retry that works; a new command line ignores it. */
+  let tripped: Tripped | undefined;
+  /** Open workspaces without their secrets, each marked in the sidebar. */
+  const missing = new Map<WorkspaceRef, Missing>();
+  /** Workspaces whose retry is running. */
+  const retrying = new Set<WorkspaceRef>();
+  /**
+   * Secrets a retry got, for the reopen it started: taken by that open's
+   * resolution, dropped if the reopen does not happen.
+   */
+  const handoffs = new Map<WorkspaceRef, Record<string, string>>();
+  /** Workspaces a retry hibernated, to be woken when the hibernation is done. */
+  const reopening = new Set<WorkspaceRef>();
 
   /** The repository's server and project, from its origin; undefined without one. */
   async function repositoryVariables(
@@ -229,46 +322,107 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
     return platform === "win32" ? name.toUpperCase() : name;
   }
 
+  /**
+   * Wait for the manager, at most `timeoutMs`, or until `signal` aborts; a
+   * manager still running then is killed.
+   */
+  async function waitForManager(
+    proc: ReturnType<ProcessRunner["run"]>,
+    timeoutMs: number,
+    signal: AbortSignal
+  ): Promise<ProcessResult | "timed out" | "canceled"> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    const outcome = await Promise.race([
+      proc.wait(),
+      new Promise<"timed out">((resolve) => {
+        timer = setTimeout(() => resolve("timed out"), timeoutMs);
+      }),
+      new Promise<"canceled">((resolve) => {
+        onAbort = (): void => resolve("canceled");
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+    clearTimeout(timer);
+    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+    if (typeof outcome === "string") await proc.kill(KILL_TIMEOUT_MS, KILL_TIMEOUT_MS);
+    return outcome;
+  }
+
   /** Run the manager; the variables it injected. Throws SecretsFailure. */
   async function runManager(
     line: string,
-    cwd: string,
-    variables: Record<string, string>
+    target: SecretsTarget,
+    variables: Record<string, string>,
+    timeoutMs: number
   ): Promise<Record<string, string>> {
     const env: NodeJS.ProcessEnv = { ...baseEnv(), ...variables, [RUN_AS_NODE_ENV_VAR]: "1" };
     let args: string[];
     try {
       args = splitCommandLine(line, { ...env });
     } catch (error) {
-      throw new SecretsFailure(getErrorMessage(error));
+      throw new SecretsFailure(getErrorMessage(error), "invalid command line");
     }
     const [executable, ...rest] = args;
-    if (executable === undefined) throw new SecretsFailure("the command line is empty");
+    if (executable === undefined) {
+      throw new SecretsFailure("the command line is empty", "empty command line");
+    }
 
     const proc = deps.processRunner.run(
       executable,
       [...rest, deps.selfExecutable, "-e", PRINT_ENV_SCRIPT],
-      // The command line is the user's and its output is the secrets: never logged.
-      { cwd, env, redactBy: `secrets manager (${executable})` }
+      // The command line is the user's and its output is the secrets: never
+      // logged. Empty input closes stdin, so a prompt fails instead of waiting.
+      { cwd: target.cwd, env, input: "", redactBy: `secrets manager (${executable})` }
     );
-    const result = await proc.wait(timeoutMs);
-    if (result.running === true) {
-      await proc.kill(1000, 1000);
-      throw new SecretsFailure(`${executable} did not finish within ${timeoutMs / 1000}s`);
+
+    const controller = new AbortController();
+    const workspace = target.workspace;
+    const untrack =
+      deps.ui !== undefined && workspace !== undefined && workspace.phase !== "other"
+        ? deps.ui.trackRunningHook({
+            workspaceRef: workspace.ref,
+            workspaceName: workspace.name,
+            entry: `password manager (${executable})`,
+            phase: workspace.phase,
+            cancel: () => controller.abort(),
+          })
+        : undefined;
+    let result: Awaited<ReturnType<typeof waitForManager>>;
+    try {
+      result = await waitForManager(proc, timeoutMs, controller.signal);
+    } finally {
+      untrack?.();
     }
+
+    if (result === "timed out") {
+      throw new SecretsFailure(
+        `${executable} did not finish within ${Math.round(timeoutMs / 1000)}s`,
+        "timed out"
+      );
+    }
+    if (result === "canceled") throw new SecretsFailure("canceled", "canceled");
     if (result.spawnError !== undefined) {
-      throw new SecretsFailure(`could not start ${executable} (${result.spawnError})`);
+      throw new SecretsFailure(
+        `could not start ${executable} (${result.spawnError})`,
+        `could not start (${result.spawnError})`
+      );
     }
     if (result.exitCode !== 0) {
       const excerpt = errorExcerpt(result.stderr);
       const status =
         result.exitCode === null ? `${executable} was killed` : `exit ${result.exitCode}`;
-      throw new SecretsFailure(excerpt === "" ? status : `${status}: ${excerpt}`);
+      throw new SecretsFailure(
+        excerpt === "" ? status : `${status}: ${excerpt}`,
+        result.exitCode === null ? "killed" : `exit ${result.exitCode}`
+      );
     }
     const printed = parsePrintedEnv(result.stdout);
     if (printed === undefined) {
       throw new SecretsFailure(
-        `${executable} did not run the command it was given (no environment came back)`
+        `${executable} did not run the command it was given (no environment came back)`,
+        "no environment came back"
       );
     }
 
@@ -284,49 +438,169 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
     return injected;
   }
 
-  async function resolve(
+  /** Put a command line that worked first in the settings suggestions. */
+  function remember(line: string): void {
+    const previous = history.get();
+    if (previous[0] === line) return;
+    const next = [line, ...previous.filter((entry) => entry !== line)].slice(
+      0,
+      SECRETS_HISTORY_SIZE
+    );
+    history.set(next).catch((error: unknown) => {
+      logger.warn("Could not remember the password manager command", {
+        error: getErrorMessage(error),
+      });
+    });
+  }
+
+  /** The manager failed: log how, and trip the breaker (one card per trip). */
+  function failed(line: string, target: SecretsTarget, failure: SecretsFailure): void {
+    logger.warn("Secrets could not be loaded", { for: target.label, status: failure.status });
+    if (tripped?.line === line) return;
+    tripped = { line, reason: failure.message };
+    card.show({
+      type: "error",
+      title: `Secrets for ${target.label} could not be loaded`,
+      message:
+        `${failure.message}\n\nUntil it works again, workspaces open without secrets ` +
+        "(the key symbol on a workspace loads them again) and repository automations " +
+        "and wakeup scripts are skipped.",
+      dismissible: true,
+    });
+  }
+
+  async function resolveNow(
     target: SecretsTarget,
-    repeatKey: string | undefined
-  ): Promise<Record<string, string>> {
+    options: SecretsResolveOptions | undefined
+  ): Promise<SecretsResult> {
     const variables = await repositoryVariables(target.projectPath);
-    if (variables === undefined) return {};
+    if (variables === undefined) return { env: {} };
     const line = command.get();
-    if (line === null) return variables;
+    if (line === null) return { env: variables };
+
+    const workspace = target.workspace;
+    if (workspace?.phase === "open") {
+      const handed = handoffs.get(workspace.ref);
+      if (handed !== undefined) {
+        handoffs.delete(workspace.ref);
+        return { env: { ...variables, ...handed } };
+      }
+    }
+    if (tripped?.line === line) return { env: variables, missing: tripped.reason };
 
     try {
-      const secrets = await runManager(line, target.cwd, variables);
-      if (repeatKey !== undefined) failing.delete(repeatKey);
+      const secrets = await runManager(
+        line,
+        target,
+        variables,
+        options?.timeoutMs ?? defaultTimeoutMs
+      );
+      remember(line);
       logger.debug("Secrets loaded", { for: target.label, count: Object.keys(secrets).length });
-      return { ...variables, ...secrets };
+      return { env: { ...variables, ...secrets } };
     } catch (error) {
-      const reason = getErrorMessage(error);
-      logger.warn("Secrets could not be loaded", { for: target.label, reason });
-      const repeated = repeatKey !== undefined && failing.has(repeatKey);
-      if (repeatKey !== undefined) failing.add(repeatKey);
-      if (!repeated) {
-        notify(deps.dispatcher, {
-          type: "error",
-          title: `Secrets for ${target.label} could not be loaded`,
-          message: reason,
-          dismissible: true,
-        });
-      }
-      return variables;
+      if (!(error instanceof SecretsFailure)) throw error;
+      failed(line, target, error);
+      return { env: variables, missing: error.message };
     }
   }
 
   const secrets: SecretsProvider = {
-    env(target, options) {
+    resolve(target, options) {
       const share = options?.share;
-      if (share === undefined) return resolve(target, options?.repeatKey);
+      if (share === undefined) return resolveNow(target, options);
       let pending = shared.get(share);
       if (pending === undefined) {
-        pending = resolve(target, options?.repeatKey);
+        pending = resolveNow(target, options);
         shared.set(share, pending);
       }
-      return pending.then((env) => ({ ...env }));
+      return pending.then((result) => ({ ...result, env: { ...result.env } }));
     },
   };
+
+  /** Show (or update) a workspace's row as missing its secrets. */
+  function markMissing(target: Missing["target"], reason: string): void {
+    const ref = target.workspace.ref;
+    const previous = missing.get(ref);
+    const unmark =
+      deps.ui?.markSecretsMissing({
+        workspaceRef: ref,
+        reason,
+        retry: () => {
+          retry(ref).catch((error: unknown) => {
+            logger.warn("Retrying the secrets failed", { error: getErrorMessage(error) });
+          });
+        },
+      }) ?? ((): void => undefined);
+    missing.set(ref, { target, unmark });
+    previous?.unmark();
+  }
+
+  function unmarkMissing(ref: WorkspaceRef): void {
+    missing.get(ref)?.unmark();
+    missing.delete(ref);
+  }
+
+  /**
+   * The row symbol was clicked: run the manager for the workspace, whatever
+   * the breaker says. When it works, lift the breaker and reopen the
+   * workspace, handing it the secrets just got.
+   */
+  async function retry(ref: WorkspaceRef): Promise<void> {
+    const entry = missing.get(ref);
+    if (entry === undefined || retrying.has(ref)) return;
+    retrying.add(ref);
+    // The user acted on the failure: its card has done its job.
+    card.close();
+    try {
+      const { target } = entry;
+      const variables = await repositoryVariables(target.projectPath);
+      const line = command.get();
+      if (variables === undefined || line === null) {
+        // Nothing to load any more: the workspace lacks nothing.
+        unmarkMissing(ref);
+        return;
+      }
+      let secretsEnv: Record<string, string>;
+      try {
+        secretsEnv = await runManager(line, target, variables, defaultTimeoutMs);
+      } catch (error) {
+        if (!(error instanceof SecretsFailure)) throw error;
+        logger.warn("Secrets could not be loaded", { for: target.label, status: error.status });
+        tripped = { line, reason: error.message };
+        card.show({
+          type: "error",
+          title: `Secrets for ${target.label} could not be loaded`,
+          message: error.message,
+          dismissible: true,
+        });
+        markMissing(target, error.message);
+        return;
+      }
+      remember(line);
+      tripped = undefined;
+      logger.info("Secrets loaded on retry: reopening the workspace", { for: target.label });
+      handoffs.set(ref, secretsEnv);
+      reopening.add(ref);
+      unmarkMissing(ref);
+      try {
+        await deps.dispatcher.dispatch<HibernateWorkspaceIntent>({
+          type: INTENT_HIBERNATE_WORKSPACE,
+          payload: { workspaceRef: ref },
+        });
+      } catch (error) {
+        handoffs.delete(ref);
+        reopening.delete(ref);
+        logger.warn("Could not reopen the workspace for its secrets", {
+          for: target.label,
+          error: getErrorMessage(error),
+        });
+        markMissing(target, "the workspace could not be reopened");
+      }
+    } finally {
+      retrying.delete(ref);
+    }
+  }
 
   const module: IntentModule = {
     name: "secrets",
@@ -334,16 +608,49 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
       [OPEN_WORKSPACE_OPERATION_ID]: {
         prepare: {
           handler: async (ctx): Promise<HookOutput<PrepareHookResult>> => {
-            const env = await secrets.env(
-              {
-                projectPath: ctx.projectPath,
-                cwd: ctx.workspacePath,
-                label: `workspace "${ctx.workspaceName}"`,
-              },
-              { share: ctx.intent }
-            );
+            const target = {
+              projectPath: ctx.projectPath,
+              cwd: ctx.workspacePath,
+              label: `workspace "${ctx.workspaceName}"`,
+              workspace: { ref: ctx.workspaceRef, name: ctx.workspaceName, phase: "open" as const },
+            };
+            const result = await secrets.resolve(target, { share: ctx.intent });
+            if (result.missing === undefined) unmarkMissing(ctx.workspaceRef);
+            else markMissing(target, result.missing);
+            const env = result.env;
             return { result: Object.keys(env).length > 0 ? { env } : {} };
           },
+        },
+      },
+    }),
+    events: defineEvents({
+      [EVENT_WORKSPACE_HIBERNATED]: {
+        handler: async (event): Promise<void> => {
+          const ref = event.payload.workspaceRef;
+          unmarkMissing(ref);
+          if (!reopening.delete(ref)) {
+            handoffs.delete(ref);
+            return;
+          }
+          try {
+            await deps.dispatcher.dispatch<WakeWorkspaceIntent>({
+              type: INTENT_WAKE_WORKSPACE,
+              payload: { workspaceRef: ref, stealFocus: true, source: "ui-ipc" },
+            });
+          } catch (error) {
+            handoffs.delete(ref);
+            logger.warn("Could not wake the workspace reopened for its secrets", {
+              error: getErrorMessage(error),
+            });
+          }
+        },
+      },
+      [EVENT_WORKSPACE_DELETED]: {
+        handler: async (event): Promise<void> => {
+          const ref = event.payload.workspaceRef;
+          unmarkMissing(ref);
+          handoffs.delete(ref);
+          reopening.delete(ref);
         },
       },
     }),

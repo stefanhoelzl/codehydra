@@ -569,29 +569,21 @@ describe("SettingsModule — contributed rows", () => {
   });
 });
 
-describe("SettingsModule — preset-text", () => {
-  const PRESETS = [
-    { label: "1Password", value: "op run --env-file .env.tpl --" },
-    { label: "Doppler", value: "doppler run --" },
-  ];
-  type DropdownField = Extract<
-    Extract<DialogSection, { type: "setting-row" }>["fields"][number],
-    { type: "dropdown" }
-  >;
-
-  function presetSetup(stored: string | null): {
+describe("SettingsModule — text with suggestions", () => {
+  function suggestionSetup(history: string[]): {
+    openSettings: () => void;
     config: Config;
     dialogs: ReturnType<typeof createMockDialogManager>;
-    field: () => DropdownField;
   } {
-    const config = createMockConfig({ defaults: { "secrets.command": stored } });
+    const config = createMockConfig();
     config.register("secrets.command", {
       default: null,
       applies: "live",
       ...storeCustom<string | null>({
         parse: (s) => (s === "" ? null : s),
-        validate: (v) => (v === null ? null : typeof v === "string" ? v : undefined),
-        settingsControl: { kind: "preset-text", presets: PRESETS },
+        validate: (v) =>
+          v === null ? null : typeof v === "string" ? (v.trim() === "" ? null : v) : undefined,
+        settingsControl: { kind: "string", suggestions: () => history },
       }),
     });
     const dialogs = createMockDialogManager();
@@ -603,77 +595,35 @@ describe("SettingsModule — preset-text", () => {
       extras: () => [],
       logger: createMockLogger(),
     });
-    openSettings();
-    const field = (): DropdownField => {
-      const row = rowByLabel(dialogs.lastHandle!.config, "command")!;
-      const first = row.fields[0]!;
-      if (first.type !== "dropdown") throw new Error("not a dropdown");
-      return first;
-    };
-    return { config, dialogs, field };
+    return { openSettings, config, dialogs };
   }
 
-  it("offers None, the presets and Custom in a select", () => {
-    const { field } = presetSetup(null);
+  it("renders free text offering what was used before, read when the dialog opens", () => {
+    const history: string[] = [];
+    const { openSettings, dialogs } = suggestionSetup(history);
+    history.push("op run --env-file .env.tpl --", "doppler run --");
+    openSettings();
 
-    expect(field().freeText).toBeUndefined();
-    expect(field().searchable).toBe(false);
-    expect(field().value).toBe("");
-    expect(field().suggestions[0]!.items.map((item) => item.label)).toEqual([
-      "None",
-      "1Password",
-      "Doppler",
-      "Custom…",
+    const field = rowByLabel(dialogs.lastHandle!.config, "command")!.fields[0]!;
+    if (field.type !== "dropdown") throw new Error(`expected a dropdown, got ${field.type}`);
+    expect(field.freeText).toBe(true);
+    expect(field.value).toBe("");
+    expect(field.suggestions.flatMap((group) => group.items.map((item) => item.value))).toEqual([
+      "op run --env-file .env.tpl --",
+      "doppler run --",
     ]);
   });
 
-  it("turns editable on Custom, seeded with the preset selected before", async () => {
-    const { config, dialogs, field } = presetSetup(null);
-    const handle = dialogs.lastHandle!;
-
-    handle.emitChange(field().id, { [field().id]: PRESETS[1]!.value });
-    handle.emitChange(field().id, { [field().id]: "::custom" });
-
-    expect(field().freeText).toBe(true);
-    expect(field().value).toBe("doppler run --");
-    // It replaces the focused select, so it takes the focus.
-    expect(field().autofocus).toBe(true);
-    const customId = field().id;
-    expect(customId).not.toBe("secrets.command");
-
-    handle.emitAction("save", { [customId]: "doppler run --project api --" });
+  it("saves what was typed, and an empty field as unset", async () => {
+    const { openSettings, dialogs, config } = suggestionSetup([]);
+    openSettings();
+    dialogs.lastHandle!.emitAction("save", { "secrets.command": "bws run --" });
     await flush();
-    expect(config.getEffective()["secrets.command"]).toBe("doppler run --project api --");
-  });
+    expect(config.getEffective()["secrets.command"]).toBe("bws run --");
 
-  it("opens a command that names no preset as Custom", () => {
-    const { field } = presetSetup("vault-run --");
-
-    expect(field().freeText).toBe(true);
-    expect(field().value).toBe("vault-run --");
-    // Opening the dialog does not move the focus to it.
-    expect(field().autofocus).toBeUndefined();
-  });
-
-  it("goes back to the select when a preset is picked from Custom's suggestions", async () => {
-    const { config, dialogs, field } = presetSetup("vault-run --");
-    const handle = dialogs.lastHandle!;
-
-    handle.emitChange(field().id, { [field().id]: `::preset:${PRESETS[0]!.value}` });
-
-    expect(field().freeText).toBeUndefined();
-    expect(field().value).toBe(PRESETS[0]!.value);
-    handle.emitAction("save", { [field().id]: PRESETS[0]!.value });
+    openSettings();
+    dialogs.lastHandle!.emitAction("save", { "secrets.command": "" });
     await flush();
-    expect(config.getEffective()["secrets.command"]).toBe(PRESETS[0]!.value);
-  });
-
-  it("saves None as no command", async () => {
-    const { config, dialogs, field } = presetSetup(PRESETS[0]!.value);
-
-    dialogs.lastHandle!.emitAction("save", { [field().id]: "" });
-    await flush();
-
     expect(config.getEffective()["secrets.command"]).toBeNull();
   });
 });
