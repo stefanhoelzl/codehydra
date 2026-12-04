@@ -220,24 +220,40 @@ export function createSettingsModule(deps: SettingsModuleDeps): {
   ): SettingRowField[] {
     const { key, def, control } = entry;
     const masked = def.redact === true;
+    const inputField = (): SettingRowField[] => [
+      {
+        type: "input",
+        id: key,
+        // Controlled value (not initialValue) so a reset/rebuild can push the
+        // default back into the field; typing between pushes is preserved.
+        value: asString(current),
+        changeEvent: true,
+        ...(masked && { masked: true }),
+        ...(error !== undefined && { error }),
+      },
+    ];
     switch (control.kind) {
       case "boolean":
         return [{ type: "checkbox", id: key, value: current === true, changeEvent: true }];
-      case "number":
       case "string":
+        if (control.suggestions !== undefined) {
+          const items = control.suggestions().map((value) => ({ value, label: value }));
+          return [
+            {
+              type: "dropdown",
+              id: key,
+              freeText: true,
+              changeEvent: true,
+              suggestions: items.length > 0 ? [{ items }] : [],
+              value: asString(current),
+              ...(error !== undefined && { error }),
+            },
+          ];
+        }
+        return inputField();
+      case "number":
       case "folder":
-        return [
-          {
-            type: "input",
-            id: key,
-            // Controlled value (not initialValue) so a reset/rebuild can push the
-            // default back into the field; typing between pushes is preserved.
-            value: asString(current),
-            changeEvent: true,
-            ...(masked && { masked: true }),
-            ...(error !== undefined && { error }),
-          },
-        ];
+        return inputField();
       case "text":
         return [
           {

@@ -92,6 +92,10 @@ Default `60` · `poll-module.ts`. Seconds between the **end** of one poll (`poll
 
 Default `30` · `poll-module.ts`. Seconds a poll script (automation, wakeup script) may run before it is killed; a job may set its own. Minimum 1.
 
+#### `secrets.command`
+
+Default `null` (no password manager) · `secrets-module.ts`. The password manager's command line that a command is appended to (`op run --env-file .env.tpl --`, …): the secrets it injects reach every workspace's environment, its plugin hooks, a repository's automations and wakeup scripts — fetched anew for each, never cached or persisted. `${NAME}` is expanded by CodeHydra (`CH_GIT_SERVER`, `CH_GIT_PROJECT`: the origin's server and path) and the line is split without a shell (`utils/command-line.ts`); one with an unclosed quote is invalid. Settings control `string` with suggestions: free text offering `secrets.history` (state). Applies live (next fetch; a new line also resets the failure breaker). `omit: true` — a line may carry a token.
+
 #### `version.claude`
 
 Default `null` · `src/main.ts`. `null` = the `claude` on PATH, else a download of the latest `stable`; set = that version (exact, or `latest`/`stable` re-resolved each start), downloaded and used even over a system install. Any string; a bad one fails on the setup screen.
@@ -200,6 +204,10 @@ The `state` module (`src/modules/state-module.ts`) loads `state.json` in the `ap
 
 `plugin-module/module.ts` (keys: `trust.ts`). `Record<key, boolean>`, key `<type>:<entry>:<name>` (`local:default:x`, `remote:acme:x`) or `project:<projectRef>:<name>`; `true` = enabled, `false` = disabled; absent = local/remote enabled, project `ask`. Older `local:<name>`, `workspace:…` and project-path keys are converted at app:start `migrations`.
 
+#### `secrets.history`
+
+`secrets-module.ts`. The `secrets.command` lines that have run successfully, newest first, at most 10 — the settings field's suggestions. Default `[]`. `redact: true` (a line may carry a token).
+
 #### `sidebar.collapsed-projects`
 
 `presentation-module.ts`. Refs of the projects whose sidebar card is collapsed to its header (a click on the header bar, or Alt+X, C). Default `[]`. A ref stays listed after its project closes, so the choice survives a reopen. Keyboard navigation (Alt+X arrows and digits) skips the workspaces of a collapsed project. Replaces `sidebar.hidden-hibernated-projects` (hibernated workspaces are now folded away by default and shown by the project's moon button or Alt+X, T — not persisted), which is dropped without migration: an old value is logged and skipped.
@@ -297,6 +305,7 @@ The `LoggerName` union in `src/boundaries/platform/logging-types.ts` is the sour
 | `agent-resolver`  | Agent selection                                                                                    |
 | `binary-download` | Binary downloads and resolution                                                                    |
 | `plugins`         | PluginModule (hooks, automations), PollModule, WakeupModule, the shared script runner              |
+| `secrets`         | SecretsModule (a password manager's secrets, `secrets.command`)                                    |
 | `api`             | IPC handlers, ApiServerModule, view/agent/workspace intent modules                                 |
 | `lifecycle`       | App lifecycle API                                                                                  |
 | `cli`             | CliModule (`ch` scripts, published connection details)                                             |

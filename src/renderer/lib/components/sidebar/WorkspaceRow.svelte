@@ -100,8 +100,14 @@
     hibernate: "Hibernate",
     remove: "Remove workspace",
     retry: "Retry",
+    "retry-secrets": "Load secrets again",
   };
-  const ACTION_ICON = { hibernate: "moon", remove: "trash", retry: "refresh" } as const;
+  const ACTION_ICON = {
+    hibernate: "moon",
+    remove: "trash",
+    retry: "refresh",
+    "retry-secrets": "key-off",
+  } as const;
   // The process summary's spelled-out form is the row's tooltip.
   const tip = $derived(
     automated && row.hibernated && row.wakeupScript !== undefined
@@ -117,6 +123,7 @@
   class:auto={automated}
   class:active={row.active}
   class:sel={selected}
+  class:has-key={row.secretsMissing !== undefined}
   data-key={row.key}
   title={tip}
   aria-current={row.active ? "true" : undefined}
@@ -162,6 +169,20 @@
         >
       {/if}
       <span class="enter"><kbd>↵</kbd></span>
+      {#if row.secretsMissing !== undefined}
+        <button
+          type="button"
+          class="secrets"
+          title={`Secrets not loaded: ${row.secretsMissing} · click to retry`}
+          aria-label="Secrets not loaded - load them again"
+          onclick={(event) => {
+            event.stopPropagation();
+            onAction("retry-secrets", row);
+          }}
+        >
+          <SidebarIcon name="key-off" />
+        </button>
+      {/if}
     </span>
     {#if pendingText !== null}
       <span class="sub" title={row.status === "open-failed" ? row.openError : undefined}>
@@ -359,6 +380,10 @@
   .ws:hover .hover-acts {
     display: flex;
   }
+  /* The secrets key stays visible at the line's end; the actions sit left of it. */
+  .ws.has-key .hover-acts {
+    right: 32px;
+  }
   .ws:hover .meta,
   .ws:hover .enter {
     visibility: hidden;
@@ -436,6 +461,21 @@
   .failed-icon {
     color: var(--ch-sb-danger);
     display: grid;
+  }
+  /* The secrets-missing key: a small warning-coloured button beside the title. */
+  .secrets {
+    flex: none;
+    display: grid;
+    place-items: center;
+    padding: 1px 2px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--ch-sb-warn);
+    cursor: pointer;
+  }
+  .secrets:hover {
+    background: var(--ch-sb-s2);
   }
   .tagp {
     font-size: 10px;

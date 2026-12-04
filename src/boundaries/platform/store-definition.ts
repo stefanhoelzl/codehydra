@@ -46,7 +46,14 @@ export interface SettingsOption {
  */
 export type SettingsControl =
   | { readonly kind: "boolean" }
-  | { readonly kind: "string" }
+  | {
+      readonly kind: "string";
+      /**
+       * Values offered below the field while typing, read each time the dialog
+       * is built (e.g. what was used before). The field stays free text.
+       */
+      readonly suggestions?: () => readonly string[];
+    }
   /** An absolute folder path: a text field plus a native "Browse…" folder picker. */
   | { readonly kind: "folder" }
   | {

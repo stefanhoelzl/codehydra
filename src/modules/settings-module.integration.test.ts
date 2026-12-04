@@ -568,3 +568,62 @@ describe("SettingsModule — contributed rows", () => {
     expect(keys).not.toContain("extra:storage.moved");
   });
 });
+
+describe("SettingsModule — text with suggestions", () => {
+  function suggestionSetup(history: string[]): {
+    openSettings: () => void;
+    config: Config;
+    dialogs: ReturnType<typeof createMockDialogManager>;
+  } {
+    const config = createMockConfig();
+    config.register("secrets.command", {
+      default: null,
+      applies: "live",
+      ...storeCustom<string | null>({
+        parse: (s) => (s === "" ? null : s),
+        validate: (v) =>
+          v === null ? null : typeof v === "string" ? (v.trim() === "" ? null : v) : undefined,
+        settingsControl: { kind: "string", suggestions: () => history },
+      }),
+    });
+    const dialogs = createMockDialogManager();
+    const { openSettings } = createSettingsModule({
+      ui: dialogs.ui as unknown as UiPresenter,
+      config,
+      app: createAppBoundaryMock({ platform: "linux" }),
+      dialog: createBehavioralDialogBoundary(),
+      extras: () => [],
+      logger: createMockLogger(),
+    });
+    return { openSettings, config, dialogs };
+  }
+
+  it("renders free text offering what was used before, read when the dialog opens", () => {
+    const history: string[] = [];
+    const { openSettings, dialogs } = suggestionSetup(history);
+    history.push("op run --env-file .env.tpl --", "doppler run --");
+    openSettings();
+
+    const field = rowByLabel(dialogs.lastHandle!.config, "command")!.fields[0]!;
+    if (field.type !== "dropdown") throw new Error(`expected a dropdown, got ${field.type}`);
+    expect(field.freeText).toBe(true);
+    expect(field.value).toBe("");
+    expect(field.suggestions.flatMap((group) => group.items.map((item) => item.value))).toEqual([
+      "op run --env-file .env.tpl --",
+      "doppler run --",
+    ]);
+  });
+
+  it("saves what was typed, and an empty field as unset", async () => {
+    const { openSettings, dialogs, config } = suggestionSetup([]);
+    openSettings();
+    dialogs.lastHandle!.emitAction("save", { "secrets.command": "bws run --" });
+    await flush();
+    expect(config.getEffective()["secrets.command"]).toBe("bws run --");
+
+    openSettings();
+    dialogs.lastHandle!.emitAction("save", { "secrets.command": "" });
+    await flush();
+    expect(config.getEffective()["secrets.command"]).toBeNull();
+  });
+});

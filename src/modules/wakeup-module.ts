@@ -203,7 +203,7 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
         if (workspace.metadata[HIBERNATED_METADATA_KEY] !== "true") continue;
         const wakeup = decodeWakeup(workspace.metadata[WAKEUP_METADATA_KEY]);
         if (wakeup === undefined) continue;
-        jobs.push({
+        const job: PollJob = {
           owner: WAKEUP_OWNER,
           id: workspace.ref,
           source: "wakeup",
@@ -216,7 +216,10 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
           ...(Object.keys(wakeup.env).length > 0 && { env: { ...wakeup.env } }),
           workspaceDir: workspace.path,
           failure: { title: "Wakeup script failed", pointer: "see ch ws wakeup show" },
-        });
+          // Fetched for this one run by the poll module, never stored with the script.
+          secrets: { projectPath: project.path, label: `the wakeup script of "${workspace.name}"` },
+        };
+        jobs.push(job);
       }
     }
     return jobs;
@@ -225,6 +228,8 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
   /** Act on what a wakeup script printed. Returns what went wrong, for the poll module. */
   async function handle(job: PollJob, run: PollRun): Promise<readonly string[]> {
     const workspaceRef = workspaceRefSchema.parse(job.id);
+    // Its secrets are missing: it did not run, and the workspace sleeps on.
+    if (run.status === "skipped") return [];
     if (run.failure !== undefined) {
       record(workspaceRef, "failed", run.failure);
       return [];

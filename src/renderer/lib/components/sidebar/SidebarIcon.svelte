@@ -32,7 +32,8 @@
     | "processes"
     | "level-total"
     | "level-breakdown"
-    | "level-tree";
+    | "level-tree"
+    | "key-off";
 </script>
 
 <script lang="ts">
@@ -44,6 +45,8 @@
   }
 
   const { name, class: className = "", size }: Props = $props();
+  /** Unique per instance: the id of a mask an icon cuts itself with. */
+  const maskId = $props.id();
 </script>
 
 <svg
@@ -132,6 +135,20 @@
   {:else if name === "level-tree"}
     <!-- A root with nested children: the process tree. -->
     <path d="M3 3h4M4.5 3v9.5h3M4.5 8h3M9.5 8h4M9.5 12.5h4" />
+  {:else if name === "key-off"}
+    <!-- A diagonal key, struck through: the password manager's secrets are
+         missing. The slash cuts a gap into the key (a mask, so it reads on any
+         row background). -->
+    <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">
+      <rect width="16" height="16" fill="white" />
+      <path d="M13.5 2.5 2.5 13.5" stroke="black" stroke-width="3.4" />
+    </mask>
+    <g mask="url(#{maskId})">
+      <circle cx="5" cy="5" r="2.6" /><path
+        d="M6.9 6.9 13 13M10.6 10.6l-1.7 1.7M12.3 12.3l-1.4 1.4"
+      />
+    </g>
+    <path d="M13.5 2.5 2.5 13.5" />
   {/if}
 </svg>
 

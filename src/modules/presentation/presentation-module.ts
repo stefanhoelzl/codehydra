@@ -245,6 +245,15 @@ export interface PresentationModuleDeps {
 
 export type { RunningHook } from "./running-hooks";
 
+/** A workspace that opened without the password manager's secrets (see UiPresenter.markSecretsMissing). */
+export interface SecretsMissingMarker {
+  readonly workspaceRef: WorkspaceRef;
+  /** Why, shown in the row symbol's tooltip. */
+  readonly reason: string;
+  /** The symbol was clicked: load the secrets again. */
+  retry(): void;
+}
+
 /**
  * The UI presenter: an IntentModule that also exposes the imperative dialog
  * command surface for any module to inject. It is the sole owner of ui:state
@@ -282,6 +291,12 @@ export interface UiPresenter extends IntentModule {
   trackRunningHook(hook: RunningHook): () => void;
   /** Cancel every running plugin hook of a workspace (the deletion panel's Cancel). */
   cancelRunningHooks(workspaceRef: WorkspaceRef): void;
+  /**
+   * Show a workspace's row with a key symbol until the returned function is
+   * called: it opened without the password manager's secrets. A click calls
+   * `retry`. A later marker for the same workspace replaces this one.
+   */
+  markSecretsMissing(marker: SecretsMissingMarker): () => void;
 }
 
 /**
@@ -731,6 +746,8 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
   // shortcut navigation. Each gets the model and scheduleUpdate.
   // ---------------------------------------------------------------------------
 
+  /** Workspaces whose secrets are missing, per ref (see markSecretsMissing). */
+  const secretsMarkers = new Map<WorkspaceRef, SecretsMissingMarker>();
   const runningHooks = createRunningHooks({
     notifications,
     scheduleUpdate,
@@ -837,6 +854,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
 
   function buildRow(workspace: WorkspaceModel): UiWorkspaceRow {
     const progress = deletions.get(workspace.ref);
+    const secretsMissing = secretsMarkers.get(workspace.ref)?.reason;
     const agent = toAgentStatus(agents.statuses.get(workspace.ref));
     // A workspace still being created has its ref already, so the first
     // hook-trust question (raised during after-worktree-created) marks its
@@ -864,6 +882,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
       tags: [...workspace.tags],
       active: workspace.ref === model.activeRef,
       ...(workspace.openError !== undefined && { openError: workspace.openError }),
+      ...(secretsMissing !== undefined && { secretsMissing }),
       // Derive the render-ready row view from the full tracked progress.
       ...(progress && { deletionProgress: toUiDeletionProgress(progress) }),
       ...(processes !== undefined && {
@@ -1310,6 +1329,12 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
           type: INTENT_WAKE_WORKSPACE,
           payload: { workspaceRef: workspace.ref, source: "ui-ipc" },
         });
+        return;
+      }
+      case "retry-secrets": {
+        const workspace = existingWorkspace(event.kind, event.key);
+        if (!workspace) return;
+        secretsMarkers.get(workspace.ref)?.retry();
         return;
       }
       case "hibernate-workspace": {
@@ -1956,6 +1981,15 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
     reloadFrame,
     trackRunningHook: (hook) => runningHooks.track(hook),
     cancelRunningHooks: (workspaceRef) => runningHooks.cancelFor(workspaceRef),
+    markSecretsMissing: (marker) => {
+      secretsMarkers.set(marker.workspaceRef, marker);
+      scheduleUpdate();
+      return () => {
+        if (secretsMarkers.get(marker.workspaceRef) !== marker) return;
+        secretsMarkers.delete(marker.workspaceRef);
+        scheduleUpdate();
+      };
+    },
     events,
     interceptors: [
       suppressBackgroundFocus,

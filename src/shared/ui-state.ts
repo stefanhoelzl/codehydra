@@ -192,6 +192,12 @@ export interface UiWorkspaceRowFields {
   readonly active: boolean;
   /** Why the open failed; present while `status` is `open-failed`. */
   readonly openError?: string;
+  /**
+   * Why the password manager's secrets are missing: the workspace opened
+   * without them. The row shows a key symbol; a click echoes the key as
+   * `retry-secrets`.
+   */
+  readonly secretsMissing?: string;
   /** Present while `status` is `deleting`/`delete-failed`; absent otherwise. */
   readonly deletionProgress?: UiDeletionProgress;
   /**
