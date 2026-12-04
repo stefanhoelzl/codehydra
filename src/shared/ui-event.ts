@@ -45,6 +45,9 @@ export const uiEventSchema = z.discriminatedUnion("kind", [
   // Hibernate a workspace (sidebar row hover button). No confirmation, like
   // the Alt+X H shortcut.
   z.object({ kind: z.literal("hibernate-workspace"), key: z.string() }),
+  // Load the password manager's secrets again for a workspace that opened
+  // without them (the row's key symbol, present while `secretsMissing` is).
+  z.object({ kind: z.literal("retry-secrets"), key: z.string() }),
   // Requests the remove flow (confirmation dialog opens main-side).
   z.object({ kind: z.literal("remove-workspace"), key: z.string() }),
   // projectId is backend-minted and merely echoed back by the renderer.

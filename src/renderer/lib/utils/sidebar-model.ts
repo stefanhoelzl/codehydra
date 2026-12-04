@@ -25,7 +25,7 @@ export interface SidebarView {
 }
 
 /** A row's hover actions. */
-export type RowAction = "hibernate" | "remove" | "retry";
+export type RowAction = "hibernate" | "remove" | "retry" | "retry-secrets";
 
 /** The three groups a project's rows fall into, in display order. */
 export type RowGroup = "hibernated" | "automated" | "awake";

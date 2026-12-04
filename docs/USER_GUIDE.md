@@ -463,7 +463,7 @@ ch ws hibernate --wakeup 'gh pr checks 12 >/dev/null && echo "{\"action\":\"wake
   `ch ws …` acts on that workspace), `CH_WORKSPACE_DIR` and its own variables
   set — plus the repository's
   [secrets](#secrets-from-a-password-manager), fetched for that run (its own
-  variables win) — and `{"workspace": <ref>, "project": <ref>, "workspacePath": …}` on
+  variables win; while they cannot be loaded, the script is skipped) — and `{"workspace": <ref>, "project": <ref>, "workspacePath": …}` on
   stdin. `plugins.enabled` does not stop it.
 - **What it prints** — nothing, or `{"action":"keep"}`, keeps the workspace
   asleep. `{"action":"wake","message":"…"}` wakes it in place (you stay where
@@ -845,27 +845,24 @@ they stay listed, now on any branch.
 ### Secrets from a password manager
 
 A repository's secrets — API tokens, database passwords — can come from your
-password manager instead of a file. Pick it under **secrets → command** in the
-settings dialog (key `secrets.command`):
+password manager instead of a file. Enter its command line under
+**secrets → command** in the settings dialog (key `secrets.command`); empty
+means none. The field suggests the command lines that have worked before.
 
-| Entry                     | Command line                                                      |
-| ------------------------- | ----------------------------------------------------------------- |
-| None (default)            | —                                                                 |
-| 1Password                 | `op run --env-file .env.tpl --`                                   |
-| Bitwarden Secrets Manager | `bws run --`                                                      |
-| Doppler                   | `doppler run --`                                                  |
-| Infisical                 | `infisical run --`                                                |
-| Keeper Secrets Manager    | `ksm exec --`                                                     |
-| Heylogin                  | `uvx heyl --project heyl://${CH_GIT_SERVER}/${CH_GIT_PROJECT}`    |
-| Custom…                   | your own; the field turns editable, starting from the entry above |
+Every such tool starts a command with the secrets added to its environment, so
+the setting is the part before that command, for example:
 
-The setting is the command line; a command line that is no preset shows as
-**Custom**, and picking a preset from Custom's suggestions goes back to the
-list. Every such tool starts a command with the secrets added to its
-environment, so the setting is the part before that command. Which secrets
-apply is the repository's business: the command reads a file in the worktree
-(1Password's `.env.tpl`, with `op://` references), or names the vault by the
-repository:
+| Password manager | Command line                                                   |
+| ---------------- | -------------------------------------------------------------- |
+| 1Password        | `op run --env-file .env.tpl --`                                |
+| Doppler          | `doppler run --`                                               |
+| Infisical        | `infisical run --`                                             |
+| Heylogin         | `uvx heyl run --project ${CH_GIT_SERVER}/${CH_GIT_PROJECT} --` |
+
+The tool must run the command it is handed as it is, not through a shell:
+Bitwarden's `bws run` does not work. Which secrets apply is the repository's
+business: the command reads a file in the worktree (1Password's `.env.tpl`,
+with `op://` references), or names the vault by the repository:
 
 - `CH_GIT_SERVER` — the server of the repository's `origin`, e.g. `github.com`
   (with a port when it is not the default);
@@ -876,6 +873,12 @@ line is replaced by CodeHydra itself, the same on every system, and so is the
 quoting: the line is split at spaces, `"…"` or `'…'` keep spaces together, and
 a backslash is literal (inside `"…"`, `\"` is a quote). No shell runs it.
 
+The tool gets no input: a prompt (a login, an extra password) fails at once
+instead of waiting for an answer, so unlock your password manager beforehand
+or let it unlock through its desktop app. While it runs for a workspace that
+is opening, the loading panel offers **Cancel**; for a workspace being
+removed, the deletion panel does.
+
 **When secrets are fetched** — every time they are needed, never kept:
 
 - when a workspace opens: on creation, when CodeHydra starts or a project is
@@ -883,8 +886,10 @@ a backslash is literal (inside `"…"`, `\"` is a quote). No shell runs it.
   workspace's environment — the agent and every command it runs, and the
   editor's terminals, as a [`before-workspace-opened`](#before-workspace-opened)
   `env` does — and that open's plugin hooks;
-- for every run of a [repository's automation](#repository-automations), in its
-  default branch's checkout, and every poll of a [wakeup script](#wakeup-scripts);
+- just before every run of a [repository's automation](#repository-automations),
+  in its default branch's checkout, and every poll of a
+  [wakeup script](#wakeup-scripts). The fetch counts towards that run's
+  `poll.timeout`; other scripts do not wait for it;
 - once for a deletion's `before-worktree-deleted` hooks, and once for the
   `on-workspace-opened` hooks after each open.
 
@@ -897,15 +902,27 @@ a `before-workspace-opened` `env` cannot replace one (it is dropped, with a
 warning in the log).
 
 A repository with no `origin` remote (or one that is a local path) gets
-neither the variables nor secrets, and nothing runs. With **None**, the
+neither the variables nor secrets, and nothing runs. With no command, the
 variables are still set.
 
 **When it fails** — the tool exits with an error, cannot be started, does not
-run the command it was handed, or takes over 2 minutes (time enough for an
-unlock prompt) — the workspace opens, or the script runs, without secrets, and
-a **Secrets for … could not be loaded** notification shows the tool's error.
-For automations and wakeup scripts, which run every poll, only the first
-failure in a row is shown.
+run the command it was handed, takes over 2 minutes, or you cancel it — a
+**Secrets for … could not be loaded** notification shows the tool's error, and
+CodeHydra stops asking it, so one broken password manager does not hold up
+every workspace that opens after it:
+
+- workspaces open without secrets, and their sidebar row shows a crossed-out
+  key at the end of its first line (its tooltip says why). Click it to try
+  again — the notification closes — and when the secrets load, the
+  workspace is reopened with them — hibernated and woken, so its agent and
+  terminals start over — and new workspaces get secrets again;
+- repository automations and wakeup scripts are skipped — not run, and not
+  reported as failing — until the secrets load again. An automation with a
+  `schedule` stays due, and runs at the first poll after that.
+
+The tool is asked again after a successful retry, after a restart, or when the
+setting changes. The log records only how the tool failed (its exit code),
+never what it printed.
 
 A change of the setting applies to the next fetch: an open workspace keeps its
 environment until it is reopened (hibernate and wake it, or restart).

@@ -246,13 +246,13 @@ function createSetup(options?: { secrets?: SecretsProvider }) {
     logger: createBehavioralLogger(),
     runner,
     appLayer: { openPath: async () => {} },
+    ...(options?.secrets !== undefined && { secrets: options.secrets }),
   });
   const wakeup = createWakeupModule({
     dispatcher,
     logger: createBehavioralLogger(),
     pathProvider: createMockPathProvider(),
     pollErrors: (owner) => poll.errors(owner),
-    ...(options?.secrets !== undefined && { secrets: options.secrets }),
   });
   dispatcher.registerOperation(new PollTickOperation());
   dispatcher.registerModule(poll);
@@ -582,9 +582,9 @@ describe("wakeup scripts: secrets", () => {
   it("resolves the repository's secrets for every poll, and stores none", async () => {
     const targets: SecretsTarget[] = [];
     const secrets: SecretsProvider = {
-      env: async (target) => {
+      resolve: async (target) => {
         targets.push(target);
-        return { API_TOKEN: "s3cret", A: "from-vault" };
+        return { env: { API_TOKEN: "s3cret", A: "from-vault" } };
       },
     };
     const setup = createSetup({ secrets });
@@ -600,5 +600,22 @@ describe("wakeup scripts: secrets", () => {
     expect(targets).toHaveLength(2);
     expect(new Path(targets[0]!.cwd).equals(new Path(ws.path))).toBe(true);
     expect(JSON.stringify(setup.get(ws.ref).metadata)).not.toContain("s3cret");
+  });
+
+  it("skips the script while the secrets are missing: no run, no failure", async () => {
+    const secrets: SecretsProvider = {
+      resolve: async () => ({ env: {}, missing: "exit 1" }),
+    };
+    const setup = createSetup({ secrets });
+    const ws = setup.add("pr-12");
+    await setup.call("workspace.hibernate", ws.ref, { wakeup: "check" });
+
+    await setup.start();
+    await setup.tick();
+
+    expect(setup.requests).toHaveLength(0);
+    expect(setup.get(ws.ref).metadata["hibernated"]).toBe("true");
+    const shown = (await setup.call("workspace.wakeup.show", ws.ref)) as { lastRun?: unknown };
+    expect(shown.lastRun).toBeUndefined();
   });
 });

@@ -46,7 +46,14 @@ export interface SettingsOption {
  */
 export type SettingsControl =
   | { readonly kind: "boolean" }
-  | { readonly kind: "string" }
+  | {
+      readonly kind: "string";
+      /**
+       * Values offered below the field while typing, read each time the dialog
+       * is built (e.g. what was used before). The field stays free text.
+       */
+      readonly suggestions?: () => readonly string[];
+    }
   /** An absolute folder path: a text field plus a native "Browse…" folder picker. */
   | { readonly kind: "folder" }
   | {
@@ -70,16 +77,6 @@ export type SettingsControl =
       readonly nullable: boolean;
     }
   | { readonly kind: "enum-list"; readonly options: readonly string[] }
-  | {
-      /**
-       * A nullable string picked from named presets: a select listing "None"
-       * (null), each preset (its value is the string) and "Custom…". Custom
-       * turns the field into free text, seeded with the last selected preset's
-       * string; a stored string matching no preset opens as Custom.
-       */
-      readonly kind: "preset-text";
-      readonly presets: readonly SettingsOption[];
-    }
   | {
       readonly kind: "guarded-text";
       /** Value written when the guard checkbox is unchecked. */
