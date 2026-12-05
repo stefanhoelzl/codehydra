@@ -198,6 +198,15 @@ export interface AgentProvider {
   /** Subscribe to status changes - callback receives computed status */
   onStatusChange(callback: (status: AgentActivity) => void): () => void;
 
+  /**
+   * Subscribe to the title of the agent's current session: the one the agent
+   * generated, or the one the user gave it in the agent. Called with each new
+   * title, never with an empty one; a session without a title yet reports
+   * nothing, so the previous session's title stands until it has one. A
+   * provider that already knows a title may call a new subscriber at once.
+   */
+  onTitleChange(callback: (title: string) => void): () => void;
+
   /** Get session info for TUI attachment */
   getSession(): AgentSessionInfo | null;
 

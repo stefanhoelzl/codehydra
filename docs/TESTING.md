@@ -325,6 +325,11 @@ mocked. No login, no API key, no network:
   nothing, gets a 503, and fails the turn — so there is deliberately **no catch-all**. An
   unanticipated call is a finding: read it out of `server.getRequests()` and give it a
   narrow fixture of its own.
+- Each agent's call that titles its session has such a fixture, and its answer is the
+  session title the spec expects as the workspace's `agent-title` (`AGENT_SESSION_TITLE`).
+  Claude asks for JSON (`{"title": …}`) and drops anything else, so its fixture answers
+  that; the Claude boundary suite pins the same chain in TUI mode (`claude -p` never
+  titles a session).
 - Grant the agent permission, or it parks on a prompt nobody answers — and `PermissionRequest`
   maps to _idle_, so the workspace would look finished. Claude takes
   `--permission-mode bypassPermissions` on `ch ws create`; OpenCode has no such flag, so its

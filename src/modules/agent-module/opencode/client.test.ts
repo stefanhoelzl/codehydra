@@ -269,6 +269,52 @@ describe("OpenCodeClient", () => {
     });
   });
 
+  describe("session titles", () => {
+    it("reports a root session's real titles, skipping the placeholder", () => {
+      const { client, mock } = createClient();
+      const titles: string[] = [];
+      client.onTitleChanged((title) => titles.push(title));
+
+      mock.$.emitEvent({
+        type: "session.created",
+        sessionID: ROOT,
+        title: "New session - 2026-12-05T21:21:04.719Z",
+      });
+      mock.$.emitEvent({ type: "session.retitled", sessionID: ROOT, title: "Fix the login" });
+      mock.$.emitEvent({ type: "session.retitled", sessionID: ROOT, title: " Renamed " });
+
+      expect(titles).toEqual(["Fix the login", "Renamed"]);
+    });
+
+    it("reports a root session created with a real title", () => {
+      const { client, mock } = createClient();
+      const titles: string[] = [];
+      client.onTitleChanged((title) => titles.push(title));
+
+      mock.$.emitEvent({ type: "session.created", sessionID: ROOT, title: "Imported session" });
+
+      expect(titles).toEqual(["Imported session"]);
+    });
+
+    it("ignores child and untracked sessions' titles", () => {
+      const { client, mock } = createClient();
+      client.addRootSession(ROOT);
+      const titles: string[] = [];
+      client.onTitleChanged((title) => titles.push(title));
+
+      mock.$.emitEvent({
+        type: "session.created",
+        sessionID: CHILD,
+        parentID: ROOT,
+        title: "review (@general subagent)",
+      });
+      mock.$.emitEvent({ type: "session.retitled", sessionID: CHILD, title: "child" });
+      mock.$.emitEvent({ type: "session.retitled", sessionID: "ses-other", title: "other" });
+
+      expect(titles).toEqual([]);
+    });
+  });
+
   describe("user request events", () => {
     it("emits asked and resolved for a root session", () => {
       const { client, mock } = createClient();

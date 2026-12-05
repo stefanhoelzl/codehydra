@@ -50,6 +50,9 @@ export class ClaudeCodeProvider implements AgentProvider {
   /** Status change callbacks */
   private readonly statusCallbacks = new Set<(status: AgentActivity) => void>();
 
+  /** Session title callbacks */
+  private readonly titleCallbacks = new Set<(title: string) => void>();
+
   /** Unsubscribe function for ServerManager status changes */
   private unsubscribe: (() => void) | null = null;
 
@@ -72,10 +75,7 @@ export class ClaudeCodeProvider implements AgentProvider {
 
     this.port = port;
 
-    // Subscribe to status changes from ServerManager
-    this.unsubscribe = this.serverManager.onStatusChange(this.workspaceRef, (status) => {
-      this.notifyStatusChange(status);
-    });
+    this.subscribe();
 
     this.logger.info("Provider connected", { port: this.port });
   }
@@ -104,12 +104,25 @@ export class ClaudeCodeProvider implements AgentProvider {
       return;
     }
 
-    // Re-subscribe to status changes
-    this.unsubscribe = this.serverManager.onStatusChange(this.workspaceRef, (status) => {
-      this.notifyStatusChange(status);
-    });
+    this.subscribe();
 
     this.logger.info("Provider reconnected", { port: this.port });
+  }
+
+  /** Subscribe to the ServerManager's status and title changes for this workspace. */
+  private subscribe(): void {
+    const unsubscribeStatus = this.serverManager.onStatusChange(this.workspaceRef, (status) => {
+      this.notifyStatusChange(status);
+    });
+    const unsubscribeTitle = this.serverManager.onTitleChange(this.workspaceRef, (title) => {
+      for (const callback of this.titleCallbacks) {
+        callback(title);
+      }
+    });
+    this.unsubscribe = () => {
+      unsubscribeStatus();
+      unsubscribeTitle();
+    };
   }
 
   /**
@@ -119,6 +132,12 @@ export class ClaudeCodeProvider implements AgentProvider {
   onStatusChange(callback: (status: AgentActivity) => void): () => void {
     this.statusCallbacks.add(callback);
     return () => this.statusCallbacks.delete(callback);
+  }
+
+  /** Subscribe to the session's title, read from its transcript by the ServerManager. */
+  onTitleChange(callback: (title: string) => void): () => void {
+    this.titleCallbacks.add(callback);
+    return () => this.titleCallbacks.delete(callback);
   }
 
   /**
@@ -213,6 +232,7 @@ export class ClaudeCodeProvider implements AgentProvider {
 
     this.port = null;
     this.statusCallbacks.clear();
+    this.titleCallbacks.clear();
 
     this.logger.info("Provider disposed");
   }

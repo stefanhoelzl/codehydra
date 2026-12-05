@@ -33,6 +33,7 @@ import { errorCode, getErrorMessage, toError } from "../../../shared/error-utils
 import { asWorkspaceRef, workspaceNameOf } from "../../../utils/ref";
 import { ConditionWaiters } from "../wait-until";
 import { inboxPayload } from "./inbox-message";
+import { scanTranscriptTitles, sessionTitle } from "./transcript-title";
 import { Path } from "../../../utils/path/path";
 import type { WorkspaceRef } from "../../../intents/contract";
 import {
@@ -287,6 +288,12 @@ export interface WorkspaceState {
   backgroundOwners: BackgroundOwners;
   /** Callbacks for status changes */
   statusCallbacks: Set<(status: AgentActivity) => void>;
+  /** Callbacks for session title changes */
+  titleCallbacks: Set<(title: string) => void>;
+  /** The session title last reported to {@link titleCallbacks}. */
+  reportedTitle?: string;
+  /** The transcript the session's title is read from (see {@link TranscriptTracking}). */
+  transcript?: TranscriptTracking;
   /** Path to the initial prompt file (for getInitialPromptPath) */
   initialPromptPath?: Path;
   /** Path to the no-session marker file (for getNoSessionMarkerPath) */
@@ -303,6 +310,40 @@ export interface WorkspaceState {
    */
   onInitialPromptDelivered?: () => void;
 }
+
+/**
+ * Where reading a session's transcript for its titles has got to. The
+ * transcript only grows, so each read takes the bytes appended since the last.
+ */
+export interface TranscriptTracking {
+  /** The transcript file (`transcript_path`); a new one starts a new tracking. */
+  readonly path: string;
+  /** The byte the next read starts at; undefined before the first read. */
+  offset: number | undefined;
+  /** The last `custom-title` read ("" cleared it). */
+  customTitle: string | undefined;
+  /** The last `ai-title` read. */
+  aiTitle: string | undefined;
+  /** The read in flight, if any: reads of one transcript run one at a time. */
+  reading: Promise<void>;
+}
+
+/**
+ * How far back from its end a transcript is first read. A resumed session's
+ * transcript can be hundreds of MB; Claude writes its titles again at a
+ * session's end and after every prompt, so the tail holds them.
+ */
+const TRANSCRIPT_TAIL_BYTES = 1024 * 1024;
+
+/**
+ * The most one read takes. A turn that appended more (huge tool output) has
+ * its start skipped, with the titles Claude wrote there; the next turn's are
+ * read again, and until then the title already known stands.
+ */
+const TRANSCRIPT_READ_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The size of each ranged read within one read. */
+const TRANSCRIPT_CHUNK_BYTES = 1024 * 1024;
 
 /**
  * Callback for server started events.
@@ -440,6 +481,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       flags: INITIAL_HOOK_FLAGS,
       backgroundOwners: INITIAL_BACKGROUND_OWNERS,
       statusCallbacks: new Set(),
+      titleCallbacks: new Set(),
     });
 
     // Generate config files for this workspace
@@ -518,13 +560,17 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       callback(workspaceRef, true);
     }
 
-    // Reset state but preserve callbacks
+    // Reset state but preserve callbacks. The running `claude` keeps its
+    // session, and with it its title and transcript.
     this.workspaces.set(workspaceRef, {
       status: "none",
       flags: { ...INITIAL_HOOK_FLAGS, terminalOpen: state.flags.terminalOpen },
       backgroundOwners: INITIAL_BACKGROUND_OWNERS,
       statusCallbacks: savedCallbacks,
+      titleCallbacks: state.titleCallbacks,
       ...(savedInbox !== undefined && { inbox: savedInbox }),
+      ...(state.reportedTitle !== undefined && { reportedTitle: state.reportedTitle }),
+      ...(state.transcript !== undefined && { transcript: state.transcript }),
     });
 
     // Regenerate config files
@@ -585,6 +631,17 @@ export class ClaudeCodeServerManager implements AgentServerManager {
 
     state.statusCallbacks.add(callback);
     return () => state.statusCallbacks.delete(callback);
+  }
+
+  /**
+   * Subscribe to the title of a workspace's Claude session (see
+   * `AgentProvider.onTitleChange`). A no-op for unknown workspaces.
+   */
+  onTitleChange(workspaceRef: WorkspaceRef, callback: (title: string) => void): () => void {
+    const state = this.workspaces.get(workspaceRef);
+    if (!state) return () => {};
+    state.titleCallbacks.add(callback);
+    return () => state.titleCallbacks.delete(callback);
   }
 
   /**
@@ -1014,6 +1071,13 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       state.sessionId = session_id;
     }
 
+    // A session's titles are in its transcript: read where a session starts
+    // (a resumed one has its title already) and where each turn ends (a new
+    // one gets it during its first turn). Stop is the main agent's alone.
+    if ((hookName === "SessionStart" || hookName === "Stop") && payload.transcript_path) {
+      this.readTranscriptTitle(workspaceRef, state, payload.transcript_path);
+    }
+
     // Track the session's inbox: announced by SessionStart (every start,
     // resume, /clear and compaction), gone with the session or its terminal.
     if (hookName === "SessionStart" && payload._ch_messaging?.socket) {
@@ -1105,6 +1169,86 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       // transition is what matters, not the dwell time, so this is a plain
       // synchronous edge rather than a timed flash.
       this.emitBusyIdleEdge(workspaceRef, state);
+    }
+  }
+
+  /**
+   * Queue a read of the session's transcript for its titles. A transcript
+   * other than the one tracked (a new session: `/clear`, `/resume`, a restart)
+   * starts over from its tail; the title already reported stands until the
+   * new session has one.
+   */
+  private readTranscriptTitle(
+    workspaceRef: WorkspaceRef,
+    state: WorkspaceState,
+    transcriptPath: string
+  ): void {
+    if (state.transcript?.path !== transcriptPath) {
+      state.transcript = {
+        path: transcriptPath,
+        offset: undefined,
+        customTitle: undefined,
+        aiTitle: undefined,
+        reading: Promise.resolve(),
+      };
+    }
+    const transcript = state.transcript;
+    transcript.reading = transcript.reading.then(() =>
+      this.readTranscriptChunks(workspaceRef, transcript)
+    );
+  }
+
+  /**
+   * Read what was appended to a transcript since the last read, and report the
+   * session's title if it changed. Never throws: a transcript that cannot be
+   * read (not written yet, deleted) leaves the title as it was.
+   */
+  private async readTranscriptChunks(
+    workspaceRef: WorkspaceRef,
+    transcript: TranscriptTracking
+  ): Promise<void> {
+    const path = new Path(transcript.path);
+    try {
+      const { size } = await this.fileSystem.stat(path);
+      let offset = transcript.offset;
+      if (offset === undefined || offset > size) {
+        offset = Math.max(0, size - TRANSCRIPT_TAIL_BYTES);
+      }
+      offset = Math.max(offset, size - TRANSCRIPT_READ_MAX_BYTES);
+      while (offset < size) {
+        const length = Math.min(TRANSCRIPT_CHUNK_BYTES, size - offset);
+        const chunk = await this.fileSystem.readFileRange(path, offset, length);
+        if (chunk.length === 0) break;
+        const scan = scanTranscriptTitles(chunk);
+        if (scan.customTitle !== undefined) transcript.customTitle = scan.customTitle;
+        if (scan.aiTitle !== undefined) transcript.aiTitle = scan.aiTitle;
+        if (scan.consumed > 0) {
+          offset += scan.consumed;
+        } else if (chunk.length === TRANSCRIPT_CHUNK_BYTES) {
+          // One line longer than a chunk (a huge tool result): skip it.
+          offset += chunk.length;
+        } else {
+          // The last line is still being written: read it next time.
+          break;
+        }
+      }
+      transcript.offset = offset;
+    } catch (error) {
+      this.logger.scoped({ workspace: workspaceRef }).debug("Could not read session transcript", {
+        error: getErrorMessage(error),
+      });
+      return;
+    }
+
+    // The workspace may be gone, or on another session, by now.
+    const state = this.workspaces.get(workspaceRef);
+    if (state?.transcript !== transcript) return;
+    const title = sessionTitle(transcript.customTitle, transcript.aiTitle);
+    if (title === undefined || title === state.reportedTitle) return;
+    state.reportedTitle = title;
+    this.logger.scoped({ workspace: workspaceRef }).debug("Session title changed");
+    for (const callback of state.titleCallbacks) {
+      callback(title);
     }
   }
 

@@ -152,6 +152,7 @@ function createDeps() {
     } as unknown as PathProvider,
     dispatcher: createMockDispatcher(),
     sidebarWidthConfig: createMockAccessor<number>("sidebar.width", SIDEBAR_DEFAULT_WIDTH),
+    useAgentTitle: createMockAccessor<boolean>("agent.use-title", true),
     installGlobalCli: createMockAccessor<boolean>("cli.install-global", false),
     configService: createMockConfig(),
     stateService: createMockStateService(),
@@ -1428,6 +1429,53 @@ describe("PresentationModule - ui:state snapshots", () => {
     // Emptying the title clears it (row reverts to the branch name).
     await change("");
     await flush();
+    expect(lastSnapshot(deps).sidebar.projects[0]!.workspaces[0]!.title).toBeUndefined();
+  });
+
+  it("shows the agent's title where the workspace has none, and its own over it", async () => {
+    const deps = createDeps();
+    const module = await startModule(deps);
+    const workspace = makeWorkspace("feat-branch", {
+      metadata: { "agent-title": "Session title query" },
+    });
+    await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([workspace]) });
+    await flush();
+    const row = (): { title?: string } => lastSnapshot(deps).sidebar.projects[0]!.workspaces[0]!;
+    expect(row().title).toBe("Session title query");
+
+    const change = (key: string, value: string | null): Promise<void> =>
+      emit(module, EVENT_METADATA_CHANGED, {
+        projectId: PROJECT_ID,
+        workspaceName: workspace.name,
+        workspaceRef: workspace.ref,
+        key,
+        value,
+      });
+
+    // The agent retitles its session: the row follows.
+    await change("agent-title", "Rename the sidebar");
+    await flush();
+    expect(row().title).toBe("Rename the sidebar");
+
+    // A title of the workspace's own wins, and the agent's shows again once it is cleared.
+    await change("title", "Mine");
+    await flush();
+    expect(row().title).toBe("Mine");
+    await change("title", null);
+    await flush();
+    expect(row().title).toBe("Rename the sidebar");
+  });
+
+  it("hides the agent's title while agent.use-title is off", async () => {
+    const deps = createDeps();
+    await deps.useAgentTitle.set(false);
+    const module = await startModule(deps);
+    const workspace = makeWorkspace("feat-branch", {
+      metadata: { "agent-title": "Session title query" },
+    });
+    await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([workspace]) });
+    await flush();
+
     expect(lastSnapshot(deps).sidebar.projects[0]!.workspaces[0]!.title).toBeUndefined();
   });
 
@@ -4644,6 +4692,21 @@ describe("PresentationModule - sidebar notifications", () => {
     const [card] = lastSnapshot(deps).notifications;
     const row = lastSnapshot(deps).sidebar.projects[0]!.workspaces[0]!;
     expect(card!.workspace).toEqual({ key: row.key, name: "Login form" });
+  });
+
+  it("names an attached card's workspace by its agent's title when it has none", async () => {
+    const deps = createDeps();
+    const module = await startModule(deps);
+    const workspace = makeWorkspace("feat", { metadata: { "agent-title": "Session title" } });
+    await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([workspace]) });
+
+    await showNotification(module, {
+      config: { title: "Build done", type: "info" },
+      workspaceRef: workspace.ref,
+    });
+    await flush();
+
+    expect(lastSnapshot(deps).notifications[0]!.workspace?.name).toBe("Session title");
   });
 
   it("leaves an unattached card without a workspace", async () => {

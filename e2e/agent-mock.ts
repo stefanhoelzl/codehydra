@@ -36,6 +36,13 @@ import { projectAgent, projectOpenCodeMajor, type Agent } from "./env.ts";
 export const AGENT_SET_TITLE = "renamed by agent";
 
 /**
+ * The title the fixtures give the agent's session when it asks the model to
+ * name it (`e2e/aimock/*.json`, the titling fixtures). Asserted on in the spec
+ * as the workspace's `agent-title`.
+ */
+export const AGENT_SESSION_TITLE = "Rename workspace";
+
+/**
  * The prompt the spec sends. The fixtures match a substring of it, so it has to
  * survive whatever the agent wraps around a user message.
  */

@@ -244,7 +244,8 @@ A project whose hibernated workspace you are on keeps its card.
   setting applies again once it has a card.
 - While Find is open, every project is a card, so Find searches them all.
 
-A workspace row shows its title (or its name if it has none); with a title, the
+A workspace row shows its title, or else the title of its agent's session (see
+[Session titles](#session-titles)), or else its name; with a title, the
 second line shows the workspace's subtitle — for a git project the branch it
 has checked out, after a branch icon — or its name when it has none (a detached
 HEAD). Tags follow, each in its color and with its label,
@@ -1921,6 +1922,27 @@ This is guidance, not enforcement: a tool that opens a browser by itself
 (`gh … --web`, a dev server) still uses your OS browser, and so does anything
 opened on purpose with `xdg-open`, `open` or `ch ws open`.
 
+### Session titles
+
+Both agents give a session a title of their own — Claude Code a few seconds
+into its first turn, OpenCode after its first prompt — and Claude Code's
+`/rename` gives it one by hand. CodeHydra keeps the title of the workspace's
+current session as the workspace's `agent-title` and shows it wherever the
+workspace has no title of its own: on its sidebar row, on notification cards
+about it and in the window title. A title you set (`ch ws title`, a plugin, an
+automation, the agent through `workspace_set_title`) always wins, and clearing
+it brings the agent's back.
+
+The agent's title follows the session: a `/rename` shows from the end of the
+agent's turn, and a new session (Claude Code's `/clear` or `/resume`, a
+restart) keeps showing the previous title until it has its own. Claude Code's
+title is read from the session's transcript at the end of each turn. CodeHydra
+never sends a title to the agent.
+
+To show only titles you set, turn `agent.use-title` off (settings dialog, group
+**agent**). The `agent-title` is still kept up to date, so turning it back on
+shows the current one at once.
+
 ### What agents are told
 
 You don't have to explain CodeHydra to your agent. Every session gets a short
@@ -1994,7 +2016,7 @@ exits 0 when it is running (or starting) and 3 when it is not.
 | `ws hibernate`, `ws wake`                                          | Hibernate (`--wakeup <script>`, `--shell`, `--env`) / wake                                                                                                                                                                                |
 | `ws wakeup set <script>\|clear\|show`                              | The [wakeup script](#wakeup-scripts) (`--shell`, `--env KEY=VALUE`; `-` reads stdin)                                                                                                                                                      |
 | `ws switch <workspace>`                                            | Make a workspace the active one (`switched: false` while the New workspace form has input)                                                                                                                                                |
-| `ws title [title]`                                                 | Sidebar title; with no title, clears it and the row shows the branch again                                                                                                                                                                |
+| `ws title [title]`                                                 | Sidebar title; with no title, clears it and the row shows the agent's session title or the branch again                                                                                                                                   |
 | `ws tag ls`, `ws tag set <name>`, `ws tag rm <name>`               | Tags (`--color`, `--label`, `--description`; `set` replaces the whole tag)                                                                                                                                                                |
 | `ws metadata get`, `ws metadata set <key> <value>`                 | Raw workspace metadata                                                                                                                                                                                                                    |
 | `ws agent open\|close\|restart\|session`                           | The agent terminal and server                                                                                                                                                                                                             |
@@ -2103,18 +2125,20 @@ config, so it survives renaming the branch or detaching HEAD, moves with
 
 Some keys are CodeHydra's own, and `ws metadata get` shows them read-only:
 
-| Key          | Meaning                                                     |
-| ------------ | ----------------------------------------------------------- |
-| `base`       | The branch the workspace was created from                   |
-| `name`       | The workspace's name, fixed when it is created or adopted   |
-| `agent`      | The agent the workspace runs (`claude` or `opencode`)       |
-| `hibernated` | `true` while the workspace is hibernated                    |
-| `source`     | The `<plugin>/<automation>` that created or last matched it |
-| `wakeup`     | The [wakeup script](#wakeup-scripts), as JSON               |
+| Key           | Meaning                                                                 |
+| ------------- | ----------------------------------------------------------------------- |
+| `base`        | The branch the workspace was created from                               |
+| `name`        | The workspace's name, fixed when it is created or adopted               |
+| `agent`       | The agent the workspace runs (`claude` or `opencode`)                   |
+| `agent-title` | The title of the agent's session, see [Session titles](#session-titles) |
+| `hibernated`  | `true` while the workspace is hibernated                                |
+| `source`      | The `<plugin>/<automation>` that created or last matched it             |
+| `wakeup`      | The [wakeup script](#wakeup-scripts), as JSON                           |
 
 Setting one of those — or a key CodeHydra keeps to itself and does not show —
 is refused, from `ch`, MCP, the extension API, plugin actions and automation
-items alike. Hibernate, wake and creation change them. A workspace from a
+items alike. Hibernate, wake and creation change them, and the agent's session
+`agent-title`. A workspace from a
 version that did not record `name` gets the name it showed until then (its
 branch, else its directory) the first time its project opens.
 

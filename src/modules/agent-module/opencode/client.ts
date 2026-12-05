@@ -23,6 +23,7 @@ import type {
 import type { WireClient, WireClientFactory, WireEvent, WirePromptOptions } from "./wire";
 import { OpenCodeWireV1 } from "./wire-v1";
 import { OpenCodeWireV2 } from "./wire-v2";
+import { realSessionTitle } from "./session-utils";
 
 /** What the client needs to know about the server it talks to. */
 export interface OpenCodeClientOptions {
@@ -77,6 +78,7 @@ export class OpenCodeClient implements IDisposable {
   private readonly listeners = new Set<SessionEventCallback>();
   private readonly userRequestListeners = new Set<UserRequestEventCallback>();
   private readonly statusListeners = new Set<StatusChangedCallback>();
+  private readonly titleListeners = new Set<(title: string) => void>();
   private connected = false;
   private disposed = false;
 
@@ -188,6 +190,15 @@ export class OpenCodeClient implements IDisposable {
   onStatusChanged(callback: StatusChangedCallback): Unsubscribe {
     this.statusListeners.add(callback);
     return () => this.statusListeners.delete(callback);
+  }
+
+  /**
+   * Subscribe to root sessions' titles: each real title a root session gets
+   * (not OpenCode's placeholder), as it arrives. Not deduplicated.
+   */
+  onTitleChanged(callback: (title: string) => void): Unsubscribe {
+    this.titleListeners.add(callback);
+    return () => this.titleListeners.delete(callback);
   }
 
   /**
@@ -354,6 +365,7 @@ export class OpenCodeClient implements IDisposable {
     this.listeners.clear();
     this.userRequestListeners.clear();
     this.statusListeners.clear();
+    this.titleListeners.clear();
     this.rootSessionIds.clear();
     this.childToRootSession.clear();
     this.optedOutChildSessions.clear();
@@ -376,6 +388,10 @@ export class OpenCodeClient implements IDisposable {
         break;
       case "session.created":
         this.handleSessionCreated(event.sessionID, event.parentID, event.title);
+        if (event.parentID === undefined) this.handleSessionTitle(event.sessionID, event.title);
+        break;
+      case "session.retitled":
+        this.handleSessionTitle(event.sessionID, event.title);
         break;
       case "session.deleted":
         this.handleSessionDeleted(event.sessionID);
@@ -535,6 +551,19 @@ export class OpenCodeClient implements IDisposable {
       ) {
         this.optedOutChildSessions.add(sessionId);
       }
+    }
+  }
+
+  /**
+   * A session's title: reported for root sessions once it is a real one, not
+   * OpenCode's placeholder. A child session's title is its task description.
+   */
+  private handleSessionTitle(sessionId: string, title: string | undefined): void {
+    if (!this.rootSessionIds.has(sessionId)) return;
+    const real = realSessionTitle(title);
+    if (real === undefined) return;
+    for (const listener of this.titleListeners) {
+      listener(real);
     }
   }
 

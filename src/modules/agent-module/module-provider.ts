@@ -252,6 +252,9 @@ export function createAgentModuleProvider<P extends AgentProvider>(
     (workspaceRef: WorkspaceRef, status: AggregatedAgentStatus) => void
   >();
 
+  /** Session title subscribers. */
+  const titleChangeListeners = new Set<(workspaceRef: WorkspaceRef, title: string) => void>();
+
   /** Cleanup functions for onServerStarted/onServerStopped callbacks. */
   let serverStartedCleanupFn: (() => void) | null = null;
   let serverStoppedCleanupFn: (() => void) | null = null;
@@ -378,6 +381,9 @@ export function createAgentModuleProvider<P extends AgentProvider>(
     if (providers.has(workspaceRef)) return;
 
     provider.onStatusChange((status) => handleStatusUpdate(workspaceRef, status));
+    provider.onTitleChange((title) => {
+      for (const listener of titleChangeListeners) listener(workspaceRef, title);
+    });
 
     spec.onProviderAdded?.(workspaceRef, provider);
 
@@ -666,6 +672,11 @@ export function createAgentModuleProvider<P extends AgentProvider>(
     ): () => void {
       statusChangeListeners.add(callback);
       return () => statusChangeListeners.delete(callback);
+    },
+
+    onTitleChange(callback: (workspaceRef: WorkspaceRef, title: string) => void): () => void {
+      titleChangeListeners.add(callback);
+      return () => titleChangeListeners.delete(callback);
     },
 
     // --- Cleanup ---

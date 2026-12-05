@@ -89,6 +89,26 @@ describe("normalizeSdkEvent", () => {
     });
   });
 
+  describe("session.updated", () => {
+    it("normalizes to a retitle carrying the session's title", () => {
+      expect(
+        normalizeSdkEvent(
+          sdkEvent("session.updated", { info: { id: "ses-1", title: "Fix the login" } })
+        )
+      ).toEqual({ type: "session.retitled", sessionID: "ses-1", title: "Fix the login" });
+    });
+
+    it("ignores a missing info, id or title", () => {
+      expect(normalizeSdkEvent(sdkEvent("session.updated", {}))).toBeUndefined();
+      expect(normalizeSdkEvent(sdkEvent("session.updated", { info: { id: "ses-1" } }))).toBe(
+        undefined
+      );
+      expect(
+        normalizeSdkEvent(sdkEvent("session.updated", { info: { title: "x" } }))
+      ).toBeUndefined();
+    });
+  });
+
   describe("session.idle", () => {
     it("normalizes to a status event", () => {
       expect(normalizeSdkEvent(sdkEvent("session.idle", { sessionID: "ses-1" }))).toEqual({

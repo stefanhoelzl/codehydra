@@ -38,6 +38,9 @@ import { workspaceRefSchema, type WorkspaceRef } from "../../../intents/contract
 /** Captured status callback from the latest mock provider's onStatusChange. */
 let capturedStatusCallback: ((status: AgentActivity) => void) | null = null;
 
+/** Captured title callback from the latest mock provider's onTitleChange. */
+let capturedTitleCallback: ((title: string) => void) | null = null;
+
 /** Reference to the latest mock provider instance for assertions. */
 let latestMockProvider: AgentProvider;
 
@@ -51,11 +54,16 @@ vi.mock("./provider", () => ({
       capturedStatusCallback = cb;
       return vi.fn();
     });
+    onTitleChange = vi.fn((cb: (title: string) => void) => {
+      capturedTitleCallback = cb;
+      return vi.fn();
+    });
     getSession = vi.fn().mockReturnValue({ port: 8080, sessionId: "s1" });
     getEnvironmentVariables = vi.fn().mockReturnValue({ CLAUDE_PORT: "8080" });
     sendMessage = vi.fn().mockResolvedValue(undefined);
     constructor() {
       capturedStatusCallback = null;
+      capturedTitleCallback = null;
       latestMockProvider = this as unknown as AgentProvider;
     }
   },
@@ -317,6 +325,17 @@ describe("createClaudeModuleProvider", () => {
       // Initial status should be emitted (none, since addProvider calls handleStatusUpdate with "none")
       expect(statusChanges).toHaveLength(1);
       expect(statusChanges[0]).toMatchObject({ status: "none", counts: { idle: 0, busy: 0 } });
+    });
+
+    it("forwards the provider's session titles with the workspace's ref", async () => {
+      const provider = createInitializedProvider();
+      const titles: Array<{ ref: string; title: string }> = [];
+      provider.onTitleChange((ref, title) => titles.push({ ref, title }));
+
+      await serverStartedCallback()(WS_REF, 8080);
+      capturedTitleCallback!("Session title query");
+
+      expect(titles).toEqual([{ ref: WS_REF, title: "Session title query" }]);
     });
 
     it("reconnects existing provider on restart (server started again)", async () => {

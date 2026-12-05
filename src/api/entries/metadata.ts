@@ -59,8 +59,9 @@ export function metadataEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
     kind: "command",
     description: "Get all metadata for a workspace.",
     instructions:
-      "Includes a 'base' key holding the base branch name when one is recorded. 'base', " +
-      "'agent', 'hibernated' and 'source' are read-only.",
+      "Includes a 'base' key holding the base branch name when one is recorded, and " +
+      "'agent-title', the title of the workspace's agent session. 'base', 'agent', " +
+      "'agent-title', 'hibernated' and 'source' are read-only.",
     input: z.object(targetFields),
     requiresWorkspace: true,
     handler: async (ctx, input) => {
@@ -77,7 +78,7 @@ export function metadataEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
     instructions:
       "Pass a null value to delete the key. Prefer the dedicated title and tag commands over " +
       "writing the 'title' key or 'tags.' prefix by hand. Keys CodeHydra manages ('base', " +
-      "'agent', 'hibernated', 'source') are read-only.",
+      "'agent', 'agent-title', 'hibernated', 'source') are read-only.",
     input: z.object({
       ...targetFields,
       key: z.string().describe("Metadata key, e.g. 'base' or 'tags.bugfix'"),
@@ -92,14 +93,17 @@ export function metadataEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
     kind: "command",
     description: "Set or clear the workspace's sidebar display title.",
     instructions:
-      "Clearing reverts the sidebar row to the branch name; on the command line, `ch ws title` " +
-      "with no title clears it. This changes a label only — it does NOT delete the workspace.",
+      "Clearing reverts the sidebar row to the agent session's title, or the branch name; on " +
+      "the command line, `ch ws title` with no title clears it. This changes a label only — " +
+      "it does NOT delete the workspace.",
     input: z.object({
       ...targetFields,
       title: z
         .string()
         .nullable()
-        .describe("Title to display, or null to clear it and show the branch name"),
+        .describe(
+          "Title to display, or null to clear it and show the agent's title or the branch name"
+        ),
     }),
     requiresWorkspace: true,
     handler: async (ctx, input) => {

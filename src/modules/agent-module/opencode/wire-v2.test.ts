@@ -74,6 +74,12 @@ describe("normalizeV2Event", () => {
     });
   });
 
+  it("maps session.renamed to a retitle", () => {
+    expect(
+      normalizeV2Event(v2Event("session.renamed", { sessionID: "ses-1", title: "Fix the login" }))
+    ).toEqual({ type: "session.retitled", sessionID: "ses-1", title: "Fix the login" });
+  });
+
   it("maps session.deleted", () => {
     expect(normalizeV2Event(v2Event("session.deleted", { sessionID: "ses-1" }))).toEqual({
       type: "session.deleted",

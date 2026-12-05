@@ -8,7 +8,7 @@
  * - `internal`: never shown outside (`metadata.get` omits it).
  * - `protected`: shown, but only CodeHydra's own operations change it —
  *   hibernate/wake flip `hibernated` and `hibernated-at`, creation records `base`, `agent` and `name`,
- *   `ch ws wakeup` writes `wakeup`.
+ *   `ch ws wakeup` writes `wakeup`, the agent module `agent-title`.
  * - `public`: read and written freely (`title`, `tags.*`, custom keys).
  *
  * The tier also picks the section of the workspace's metadata file the key is
@@ -20,6 +20,7 @@ export type MetadataTier = "internal" | "protected" | "public";
 const RESTRICTED_KEYS: Readonly<Record<string, Exclude<MetadataTier, "public">>> = {
   "agent.pending-prompt": "internal",
   agent: "protected",
+  "agent-title": "protected",
   base: "protected",
   hibernated: "protected",
   "hibernated-at": "protected",

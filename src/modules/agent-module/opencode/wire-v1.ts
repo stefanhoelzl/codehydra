@@ -79,6 +79,11 @@ export function normalizeSdkEvent(event: ServerEvent): WireEvent | undefined {
         ...(typeof info.title === "string" && { title: info.title }),
       };
     }
+    case "session.updated": {
+      const info = (event.properties as { info?: { id?: string; title?: string } }).info;
+      if (!info || typeof info.id !== "string" || typeof info.title !== "string") return undefined;
+      return { type: "session.retitled", sessionID: info.id, title: info.title };
+    }
     case "session.idle": {
       const { sessionID } = event.properties as { sessionID?: string };
       if (!sessionID) return undefined;

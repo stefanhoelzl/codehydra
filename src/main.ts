@@ -265,6 +265,15 @@ const agentConfig = configService.register("agent", {
   applies: "restart",
   ...storeEnum(["claude", "opencode"]),
 });
+// Read by the presenter (sidebar rows, notification cards) and the window
+// title, both of which show a workspace's title. The agent module records
+// `agent-title` whatever its value.
+const agentUseTitleConfig = configService.register("agent.use-title", {
+  default: true,
+  description: "Show the agent session's title for a workspace without a title of its own",
+  applies: "live",
+  ...storeBoolean(),
+});
 // telemetry.enabled is read by two modules (telemetry-module gates passive
 // events; error-report-module gates crash reporting), so it is registered here
 // and its accessor is threaded into both.
@@ -602,6 +611,7 @@ const presentationModule = createPresentationModule({
   pathProvider,
   dispatcher,
   sidebarWidthConfig,
+  useAgentTitle: agentUseTitleConfig,
   installGlobalCli: cliGlobalModule.installGlobal,
   configService,
   stateService,
@@ -897,6 +907,7 @@ const posixProcessCleanupModule = createPosixProcessCleanupModule({
 });
 const windowTitleModule = createWindowTitleModule({
   windowManager,
+  useAgentTitle: agentUseTitleConfig,
   titleVersion: buildInfo.gitBranch ?? buildInfo.version,
 });
 // The PostHog sink, shared by telemetry-module (passive events) and

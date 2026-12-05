@@ -26,6 +26,7 @@
 
 import { describe, it, expect, beforeAll } from "vitest";
 import {
+  BOUNDARY_SESSION_TITLE,
   chBgPathEntry,
   runScenario,
   seen,
@@ -287,6 +288,25 @@ describe("a prompt-suggestion fork while a background sub-agent runs (TUI)", () 
 
   it("the workspace is still busy once both have landed", () => {
     expect(run.finalStatus).toBe("busy");
+  });
+});
+
+describe("a session's title (TUI)", () => {
+  // Claude names an interactive session during its first turn — `claude -p`
+  // never does — and writes the name into the transcript, where the bridge
+  // reads it once the turn ends. The one assertion here not on status: what
+  // drifts is the transcript's line format, and only the title shows it.
+  let run: ScenarioRun;
+  beforeAll(async () => {
+    run = await runScenario("plain", {
+      mode: "tui",
+      until: (r) => seen(r, "Stop"),
+      awaitTitle: true,
+    });
+  }, SCENARIO_TIMEOUT_MS);
+
+  it("the title Claude generated is read from the session's transcript", () => {
+    expect(run.titles).toEqual([BOUNDARY_SESSION_TITLE]);
   });
 });
 

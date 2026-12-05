@@ -8,6 +8,7 @@
  * Closure state:
  * - capAgentType: AgentType | undefined - capability for open-workspace
  * - statusChangeCleanup: (() => void) | null - cleanup for onStatusChange subscription
+ * - titleChangeCleanup: (() => void) | null - cleanup for onTitleChange subscription
  */
 
 import type { IntentModule } from "../../intents/lib/module";
@@ -65,6 +66,7 @@ import { SetupError, getErrorMessage } from "../../shared/errors/service-errors"
 import type { AgentSpec } from "../../shared/api/types";
 import { agentSpecSchema } from "../../intents/contract";
 import { INTENT_SET_METADATA, type SetMetadataIntent } from "../../intents/set-metadata";
+import { AGENT_TITLE_METADATA_KEY } from "../../shared/api/types";
 import { AgentUnreachableError, type AgentPromptConfig, type McpConfig } from "./types";
 import { CLI_CONNECTION_CAPABILITY } from "../cli-module";
 import { MODAL_RECORDED_CAPABILITY } from "../terminal-focus-module";
@@ -181,6 +183,9 @@ export function createAgentModule(
   /** Cleanup function for onStatusChange subscription. */
   let statusChangeCleanup: (() => void) | null = null;
 
+  /** Cleanup function for onTitleChange subscription. */
+  let titleChangeCleanup: (() => void) | null = null;
+
   /** Initialize the provider on demand. Idempotent. */
   function ensureInitialized(): void {
     if (initialized) return;
@@ -194,7 +199,29 @@ export function createAgentModule(
         { origin: "agent-hook" }
       );
     });
+    titleChangeCleanup = provider.onTitleChange((workspaceRef, title) => {
+      void setAgentTitle(workspaceRef, title);
+    });
     initialized = true;
+  }
+
+  /**
+   * Record the agent session's title as the workspace's `agent-title`. Kept up
+   * to date whether `agent.use-title` shows it or not, so turning the setting
+   * on shows the current one at once. Best-effort: a failure only leaves the
+   * previous title standing.
+   */
+  async function setAgentTitle(workspaceRef: WorkspaceRef, title: string): Promise<void> {
+    try {
+      await deps.dispatcher.dispatch<SetMetadataIntent>({
+        type: INTENT_SET_METADATA,
+        payload: { workspaceRef, key: AGENT_TITLE_METADATA_KEY, value: title },
+      });
+    } catch (error) {
+      logger.scoped({ workspace: workspaceRef }).warn("Failed to record agent session title", {
+        error: getErrorMessage(error),
+      });
+    }
   }
 
   /** Each workspace's current agent terminal (from the sidekick's lifecycle events). */
@@ -445,6 +472,8 @@ export function createAgentModule(
               statusChangeCleanup();
               statusChangeCleanup = null;
             }
+            titleChangeCleanup?.();
+            titleChangeCleanup = null;
             if (initialized) {
               await provider.dispose();
               initialized = false;

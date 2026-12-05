@@ -57,6 +57,7 @@ const {
       statusCallback = cb;
       return vi.fn();
     });
+    onTitleChange = vi.fn(() => vi.fn());
     getSession = vi.fn().mockReturnValue({ port: 8080, sessionId: "s1" });
     getEnvironmentVariables = vi.fn().mockReturnValue({ _CH_OPENCODE_PORT: "8080" });
     markActive = vi.fn();

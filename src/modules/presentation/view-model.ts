@@ -9,7 +9,12 @@
  */
 
 import type { WorkspaceTag } from "../../shared/api/types";
-import { extractTags, readTitle } from "../../shared/api/types";
+import {
+  AGENT_TITLE_METADATA_KEY,
+  extractTags,
+  readTitle,
+  TITLE_METADATA_KEY,
+} from "../../shared/api/types";
 import type { UiWorkspaceRow } from "../../shared/ui-state";
 import type {
   ProjectPath,
@@ -61,6 +66,11 @@ export interface WorkspaceModel {
    * row falls back to `name`. Display-only — `name` stays the identity.
    */
   title: string | undefined;
+  /**
+   * The agent session's title (metadata `agent-title`); shown in place of a
+   * missing `title` while `agent.use-title` is on (see displayTitle).
+   */
+  agentTitle: string | undefined;
   /** Its type's subtitle (git: the branch); absent when the type gives none. */
   readonly subtitle?: string;
   /** The icon before the subtitle; absent for none. */
@@ -122,7 +132,7 @@ export function fromDescription(
 export function fromMetadata(
   metadata: Readonly<Record<string, string>>,
   missingTime: MissingHibernationTime
-): Pick<WorkspaceModel, "hibernation" | "wakeupScript" | "tags" | "title"> {
+): Pick<WorkspaceModel, "hibernation" | "wakeupScript" | "tags" | "title" | "agentTitle"> {
   return {
     hibernation:
       metadata[HIBERNATED_METADATA_KEY] === "true"
@@ -130,7 +140,8 @@ export function fromMetadata(
         : undefined,
     wakeupScript: readWakeupScript(metadata[WAKEUP_METADATA_KEY]),
     tags: readTags(metadata),
-    title: readTitle(metadata["title"]),
+    title: readTitle(metadata[TITLE_METADATA_KEY]),
+    agentTitle: readTitle(metadata[AGENT_TITLE_METADATA_KEY]),
   };
 }
 

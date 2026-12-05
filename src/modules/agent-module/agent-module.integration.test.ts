@@ -122,8 +122,12 @@ const TEST_WS_REF = workspaceRefIn(projPath("/test/project"), "test-workspace");
 let capturedStatusCallback:
   ((workspaceRef: WorkspaceRef, status: AggregatedAgentStatus) => void) | null = null;
 
+/** Captured onTitleChange callback from the mock provider */
+let capturedTitleCallback: ((workspaceRef: WorkspaceRef, title: string) => void) | null = null;
+
 function createMockProvider(overrides: Partial<AgentModuleProvider> = {}): AgentModuleProvider {
   capturedStatusCallback = null;
+  capturedTitleCallback = null;
 
   return {
     type: "claude",
@@ -162,6 +166,10 @@ function createMockProvider(overrides: Partial<AgentModuleProvider> = {}): Agent
         return vi.fn();
       }
     ),
+    onTitleChange: vi.fn((cb: (workspaceRef: WorkspaceRef, title: string) => void) => {
+      capturedTitleCallback = cb;
+      return vi.fn();
+    }),
     clearWorkspaceTracking: vi.fn(),
     ...overrides,
   };
@@ -718,6 +726,18 @@ describe("createAgentModule", () => {
         }),
         { origin: "agent-hook" }
       );
+    });
+
+    it("records each session title the provider reports as the workspace's agent-title", async () => {
+      const { dispatcher, metadata } = createTestSetup();
+      await initializeViaFirstOpen(dispatcher);
+      expect(capturedTitleCallback).not.toBeNull();
+
+      capturedTitleCallback!(TEST_WS_REF, "Session title query");
+      await vi.waitFor(() => expect(metadata.get("agent-title")).toBe("Session title query"));
+
+      capturedTitleCallback!(TEST_WS_REF, "Renamed session");
+      await vi.waitFor(() => expect(metadata.get("agent-title")).toBe("Renamed session"));
     });
 
     it("does not initialize when agent capability does not match provider type", async () => {

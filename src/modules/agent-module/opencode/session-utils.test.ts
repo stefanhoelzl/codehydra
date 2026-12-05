@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { findMatchingSession } from "./session-utils";
+import { findMatchingSession, realSessionTitle } from "./session-utils";
 import type { Session } from "./types";
 
 describe("findMatchingSession", () => {
@@ -192,5 +192,25 @@ describe("findMatchingSession", () => {
 
       expect(result).toBeNull();
     });
+  });
+});
+
+describe("realSessionTitle", () => {
+  it("passes a real title through, trimmed", () => {
+    expect(realSessionTitle(" Fix the login ")).toBe("Fix the login");
+  });
+
+  it("drops OpenCode's placeholder titles", () => {
+    expect(realSessionTitle("New session - 2026-12-05T21:21:04.719Z")).toBeUndefined();
+    expect(realSessionTitle("Child session - 2026-12-05T21:21:04.719Z")).toBeUndefined();
+  });
+
+  it("keeps a title that only starts like the placeholder", () => {
+    expect(realSessionTitle("New session - planning")).toBe("New session - planning");
+  });
+
+  it("drops a missing or blank title", () => {
+    expect(realSessionTitle(undefined)).toBeUndefined();
+    expect(realSessionTitle("  ")).toBeUndefined();
   });
 });

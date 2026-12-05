@@ -49,6 +49,8 @@ export interface DirEntry {
 export interface FileStat {
   /** When its content last changed. */
   readonly mtime: Date;
+  /** Its size in bytes (a directory's is platform-defined). */
+  readonly size: number;
 }
 
 /**
@@ -247,6 +249,23 @@ export interface FileSystemBoundary {
    * const png = await fs.readFileBuffer('/path/to/image.png');
    */
   readFileBuffer(path: PathLike): Promise<Buffer>;
+
+  /**
+   * Read up to `maxBytes` of a file, starting at byte `start`. Returns fewer
+   * bytes when the file ends sooner, and an empty Buffer when `start` is at or
+   * past its end — for reading what was appended to a growing file since a
+   * known offset without reading all of it.
+   *
+   * @param path - Absolute path to file (Path object or string)
+   * @param start - Byte offset to start at (>= 0)
+   * @param maxBytes - Most bytes to read (>= 0)
+   * @throws FileSystemError with code ENOENT if file not found
+   * @throws FileSystemError with code EISDIR if path is a directory
+   *
+   * @example Read what was appended since the last read
+   * const added = await fs.readFileRange('/path/to/log.jsonl', lastSize, 1024 * 1024);
+   */
+  readFileRange(path: PathLike, start: number, maxBytes: number): Promise<Buffer>;
 
   /**
    * Rename (move) a file or directory atomically.
@@ -589,6 +608,27 @@ export class DefaultFileSystemBoundary implements FileSystemBoundary {
     }
   }
 
+  async readFileRange(filePath: PathLike, start: number, maxBytes: number): Promise<Buffer> {
+    const nativePath = toNativePath(filePath);
+    this.logger.scoped({ path: nativePath }).debug("ReadRange", { start, maxBytes });
+    let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+    try {
+      handle = await fs.open(nativePath, "r");
+      const buffer = Buffer.alloc(maxBytes);
+      let total = 0;
+      while (total < maxBytes) {
+        const { bytesRead } = await handle.read(buffer, total, maxBytes - total, start + total);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+      }
+      return buffer.subarray(0, total);
+    } catch (error) {
+      throw mapError(error, nativePath);
+    } finally {
+      await handle?.close();
+    }
+  }
+
   async rename(oldPath: PathLike, newPath: PathLike): Promise<void> {
     const nativeOldPath = toNativePath(oldPath);
     const nativeNewPath = toNativePath(newPath);
@@ -622,7 +662,7 @@ export class DefaultFileSystemBoundary implements FileSystemBoundary {
     const nativePath = toNativePath(target);
     try {
       const stats = await fs.stat(nativePath);
-      return { mtime: stats.mtime };
+      return { mtime: stats.mtime, size: stats.size };
     } catch (error) {
       throw mapError(error, nativePath);
     }

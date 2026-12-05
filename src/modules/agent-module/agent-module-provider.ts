@@ -222,6 +222,12 @@ export interface AgentModuleProvider {
     callback: (workspaceRef: WorkspaceRef, status: AggregatedAgentStatus) => void
   ): () => void;
 
+  /**
+   * Subscribe to session title changes across all workspaces (see
+   * {@link AgentProvider.onTitleChange}).
+   */
+  onTitleChange(callback: (workspaceRef: WorkspaceRef, title: string) => void): () => void;
+
   // --- Cleanup ---
 
   /** Remove all tracking state for a workspace */
