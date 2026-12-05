@@ -170,6 +170,10 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
   let failures = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let shuttingDown = false;
+  /** Set by app:started: nothing warms while startup reopens the workspaces. */
+  let started = false;
+  /** The previous run's leftovers are swept (see sweepLeftovers). */
+  let swept = false;
 
   function isTaken(name: string): boolean {
     const names = (registry.workspacesOf(SCRATCH_PROJECT_REF) ?? []).map((ws) =>
@@ -209,7 +213,7 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
 
   /** Open the next warm workspace, unless one is warm, a retry is pending, or the app quits. */
   async function warmUp(): Promise<void> {
-    if (shuttingDown || warm !== null || retryTimer !== undefined) return;
+    if (!started || shuttingDown || warm !== null || retryTimer !== undefined) return;
     const name = spareName ?? freshName();
     spareName = null;
     warm = name;
@@ -269,9 +273,16 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
     await unlistWarm(name);
   }
 
-  /** Delete the warm workspaces a previous run left (it quit before they were taken). */
+  /**
+   * Delete the warm workspaces a previous run left (it quit before they were
+   * taken). Once per run, at the first discovery: project:open discovers again
+   * for a project already open (app:started opens it after restore did), and by
+   * then `.warm` lists this run's own warm workspace.
+   */
   async function sweepLeftovers(): Promise<void> {
-    const names = await readWarmList();
+    if (swept) return;
+    swept = true;
+    const names = (await readWarmList()).filter((name) => name !== warm);
     if (names.length === 0) return;
     for (const name of names) {
       await fs.rm(new Path(scratchDir(), name), { recursive: true, force: true }).catch(() => {});
@@ -280,7 +291,7 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
         .rm(new Path(scratchDir(), `${name}.code-workspace`), { force: true })
         .catch(() => {});
     }
-    await writeWarmList([]);
+    await writeWarmList(warm === null ? [] : [warm]);
     logger.info("Removed warm scratch workspaces left from the last run", { count: names.length });
   }
 
@@ -332,19 +343,21 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
             logger.warn("Could not open the Scratch project", { error: getErrorMessage(error) });
             return;
           }
+          started = true;
           void warmUp();
         },
       },
       [EVENT_WORKSPACE_CREATED]: {
         handler: async (event): Promise<void> => {
-          const { workspaceRef, workspaceName } = event.payload;
+          const { workspaceRef, workspaceName, fresh } = event.payload;
           if (!isScratchProject(projectRefOf(workspaceRef))) return;
           if (spareName === workspaceName) spareName = null;
           if (warm === workspaceName) {
             warm = null;
             await unlistWarm(workspaceName);
           }
-          resumeAfterCreation();
+          // A reopen (startup, wake) creates nothing: no reason to warm.
+          if (fresh) resumeAfterCreation();
         },
       },
       [EVENT_WORKSPACE_DELETED]: {
