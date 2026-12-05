@@ -65,22 +65,20 @@ test("--download-binaries fetches every binary, and the app starts on it", async
   const exe = (name: string): string => (process.platform === "win32" ? `${name}.exe` : name);
   expect(readdirSync(ROOT_DIR), output).toContain("vscodium");
   expect(downloadedVersions("claude", exe("claude")), output).toHaveLength(1);
-  // The 1.x lane (`latest`, which the GitHub releases/latest redirect picks)
-  // from --download-binaries itself…
+  // `latest` (whichever major the GitHub releases/latest redirect names) from
+  // --download-binaries itself…
   const opencodeExe = exe("opencode");
-  expect(
-    downloadedVersions("opencode", opencodeExe).filter((v) => v.split(".")[0] === "1"),
-    output
-  ).toHaveLength(1);
+  expect(downloadedVersions("opencode", opencodeExe), output).toHaveLength(1);
 
-  // …and the 2.x lane from npm, for the `opencode` project to pin. 2.x GitHub
-  // releases carry no platform binaries, so this is the download the app makes
-  // for a 2.x pin too.
-  await ensureBinaryForTests("opencode", { opencodeMajor: 2 });
-  expect(
-    downloadedVersions("opencode", opencodeExe).filter((v) => v.split(".")[0] === "2"),
-    "the 2.x lane did not land next to the 1.x one"
-  ).toHaveLength(1);
+  // …and both lanes for the `opencode` / `opencode-legacy` projects to pin, each
+  // its major's latest on npm. One of them may be the download above.
+  for (const major of [1, 2] as const) {
+    await ensureBinaryForTests("opencode", { opencodeMajor: major });
+    expect(
+      downloadedVersions("opencode", opencodeExe).filter((v) => v.split(".")[0] === String(major)),
+      `the ${major}.x lane is missing`
+    ).toHaveLength(1);
+  }
   // Nothing but binaries: it must not have started the app.
   expect(existsSync(join(DATA_ROOT, "projects")), output).toBe(false);
 

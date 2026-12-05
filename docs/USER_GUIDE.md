@@ -1761,8 +1761,8 @@ Both agents follow the same rules, decided once at startup:
    directories your shell adds; then it downloads its own copy instead.
    Installing or removing the agent takes effect at the next start.
 3. **Otherwise** — CodeHydra downloads the latest release (Claude Code's
-   `stable` channel, OpenCode's latest GitHub release — 1.x today, and
-   whichever major upstream marks latest after that) and checks again for a
+   `stable` channel, OpenCode's latest GitHub release — 2.x today, or
+   whichever major upstream marks latest) and checks again for a
    newer one at every start.
 
 Downloads land in the data directory (`claude/<version>/`,

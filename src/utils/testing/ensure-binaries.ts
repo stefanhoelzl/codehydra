@@ -100,39 +100,44 @@ function buildVscodiumRequest(
   };
 }
 
-/** npm's dist-tags for the OpenCode 2 CLI package; its `latest` is the newest 2.x. */
-export const OPENCODE_NPM_DIST_TAGS_URL = `${OPENCODE_NPM_REGISTRY}/-/package/${OPENCODE_NPM_PACKAGE}/dist-tags`;
+/**
+ * npm's dist-tags per OpenCode major; each `latest` is that major's newest
+ * release. 1.x publishes its CLI as `opencode-ai`, 2.x as `@opencode/cli`.
+ */
+export const OPENCODE_NPM_DIST_TAGS_URLS: Readonly<Record<1 | 2, string>> = {
+  1: `${OPENCODE_NPM_REGISTRY}/-/package/opencode-ai/dist-tags`,
+  2: `${OPENCODE_NPM_REGISTRY}/-/package/${OPENCODE_NPM_PACKAGE}/dist-tags`,
+};
 
 /**
- * The latest OpenCode 2, from npm's dist-tags: the version the 2.x test lane
- * runs. Test-only — the app has no such channel; its `latest` is whatever the
- * GitHub `releases/latest` redirect names (1.x today).
+ * The latest OpenCode of one major, from npm's dist-tags: the version that
+ * major's test lane runs. Test-only — the app has no per-major channel; its
+ * `latest` follows the GitHub `releases/latest` redirect, which names a single
+ * major (it flipped from 1.x to 2.x), so the lanes cannot follow it.
  */
-export async function resolveLatestOpenCode2(
+export async function resolveLatestOpenCode(
+  major: 1 | 2,
   httpClient: Pick<HttpClient, "fetch">
 ): Promise<string> {
-  const response = await httpClient.fetch(OPENCODE_NPM_DIST_TAGS_URL);
+  const response = await httpClient.fetch(OPENCODE_NPM_DIST_TAGS_URLS[major]);
   if (!response.ok) {
     throw new BinaryDownloadError(
-      `HTTP ${response.status} looking up the latest OpenCode 2 on npm`,
+      `HTTP ${response.status} looking up the latest OpenCode ${major} on npm`,
       "NETWORK_ERROR"
     );
   }
   const tags = (await response.json()) as Partial<Record<string, unknown>>;
   const version = tags.latest;
-  if (typeof version !== "string" || version.length === 0) {
+  if (typeof version !== "string" || version.split(".")[0] !== String(major)) {
     throw new BinaryDownloadError(
-      "Could not read the latest OpenCode 2 from npm's dist-tags",
+      `Could not read the latest OpenCode ${major} from npm's dist-tags (got ${String(version)})`,
       "INVALID_VERSION"
     );
   }
   return version;
 }
 
-/**
- * The newest downloaded OpenCode of a major, or null. The 1.x lane runs the
- * latest release like the app does; the 2.x lane runs the latest 2.x.
- */
+/** The newest downloaded OpenCode of a major, or null. */
 function findDownloadedOpencode(
   pathProvider: DefaultPathProvider,
   platformInfo: PlatformInfo,
@@ -206,13 +211,11 @@ export async function ensureBinaryForTests(
   const platformInfo = options?.platformInfo ?? new NodePlatformInfo();
 
   if (binary === "opencode") {
-    // The 1.x lane seeds the latest release, whatever is installed on the
-    // system — the same download `codehydra --download-binaries` makes. The 2.x
-    // lane seeds the latest 2.x npm dist-tag instead, since the GitHub
-    // `releases/latest` redirect still points at 1.x. Skipped when present.
+    // Each lane seeds its major's latest npm dist-tag, whatever is installed
+    // on the system — not the app's `latest` channel, which follows the GitHub
+    // `releases/latest` redirect to one major only. Skipped when present.
     const major = options?.opencodeMajor ?? 1;
-    const version =
-      major === 2 ? await resolveLatestOpenCode2(createDownloadDeps().httpClient) : null;
+    const version = await resolveLatestOpenCode(major, createDownloadDeps().httpClient);
     const resolver = createAgentBinaryResolver({
       descriptor: createOpencodeBinaryDescriptor(
         platformInfo.platform as SupportedPlatform,

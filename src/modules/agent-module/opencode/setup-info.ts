@@ -10,8 +10,8 @@
  *
  * The latest version is read from where `releases/latest` redirects
  * (`…/releases/tag/v<version>`), which needs no API token and has no rate
- * limit — whatever upstream marks latest is what the channel delivers (a 1.x
- * tag today; a future 2.x flip is picked up by the major routing above).
+ * limit — whatever upstream marks latest is what the channel delivers (a 2.x
+ * tag since upstream flipped it; the major routing above follows such flips).
  */
 
 import type { SupportedArch, SupportedPlatform } from "../types";
