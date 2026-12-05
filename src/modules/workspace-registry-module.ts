@@ -464,11 +464,14 @@ export function createWorkspaceRegistryModule(
 
       [LIST_PROJECTS_OPERATION_ID]: {
         "list-workspaces": {
-          handler: async (): Promise<HookOutput<ListWorkspacesHookResult>> => {
+          handler: async (ctx): Promise<HookOutput<ListWorkspacesHookResult>> => {
+            const includeHidden = ctx.intent.payload.includeHidden === true;
             const entries: ListWorkspacesHookEntry[] = [];
             for (const [projectRef, project] of projects) {
               const shown = new Set(
-                [...project.workspaces.values()].filter((ws) => !ws.hidden).map((ws) => ws.name)
+                [...project.workspaces.values()]
+                  .filter((ws) => includeHidden || !ws.hidden)
+                  .map((ws) => ws.name)
               );
               entries.push({
                 projectPath: project.path,

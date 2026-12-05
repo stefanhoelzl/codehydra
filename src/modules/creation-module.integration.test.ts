@@ -32,9 +32,12 @@ import {
 } from "../intents/get-option-choices";
 import { INTENT_ADD_PROJECT, INTENT_LIST_ADD_ACTIONS } from "../intents/add-project";
 import { testProjectTypes } from "../intents/project-type-options.test-utils";
+import { sealedProjectTypeOptions, type ProjectTypeOptions } from "../intents/project-type-options";
+import { GIT_PROJECT_OPTIONS } from "./git/options";
+import { SCRATCH_PROJECT_OPTIONS, SCRATCH_PROJECT_REF } from "./scratch/module";
 import { branchChoices } from "./git/choices";
 import { EVENT_WORKSPACE_SWITCHED } from "../intents/switch-workspace";
-import { INTENT_OPEN_WORKSPACE } from "../intents/open-workspace";
+import { EVENT_WORKSPACE_CREATED, INTENT_OPEN_WORKSPACE } from "../intents/open-workspace";
 import { INTENT_LIST_PROJECTS } from "../intents/list-projects";
 import { INTENT_GET_LAUNCH_OPTIONS } from "../intents/agent-launch-options";
 import { wsPath, projPath, workspaceRefIn } from "../shared/test-fixtures";
@@ -203,6 +206,7 @@ function setup(options?: {
   activeWorkspaceProjectId?: ProjectId | null;
   agents?: readonly AgentInfo[];
   defaultAgent?: ConfigAgentType;
+  projectTypes?: ProjectTypeOptions;
 }): Setup {
   const dialogs = createMockDialogManager();
   const dispatcher = createDispatcher();
@@ -226,7 +230,7 @@ function setup(options?: {
   const deps: CreationModuleDeps = {
     ui: dialogs.ui,
     dispatcher: dispatcher.dispatcher,
-    projectTypes: testProjectTypes(),
+    projectTypes: options?.projectTypes ?? testProjectTypes(),
     agentConfig: createMockAccessor<ConfigAgentType>("agent", options?.defaultAgent ?? "claude"),
     getAvailableAgents: vi.fn().mockResolvedValue(options?.agents ?? [CLAUDE_AGENT]),
     logger: SILENT_LOGGER,
@@ -554,6 +558,60 @@ describe("CreationModule", () => {
         projectRef: fake.ref,
         workspaceName: "notes",
         options: { template: "readme" },
+      });
+    });
+
+    it("has no Name field for a type that names its workspaces, and creates under its name", async () => {
+      const scratch: Project = {
+        ...PROJECT_B,
+        ref: SCRATCH_PROJECT_REF,
+        name: "Scratch",
+        workspaces: [],
+      };
+      const s = setup({
+        projects: [scratch],
+        projectTypes: sealedProjectTypeOptions(GIT_PROJECT_OPTIONS, SCRATCH_PROJECT_OPTIONS),
+      });
+      let given = "amber-fox";
+      s.dispatcher.results.set(INTENT_GET_OPTION_CHOICES, () => ({
+        fields: {},
+        nameSuggestions: [],
+        blockedNames: [],
+        name: given,
+        projectRef: scratch.ref,
+        projectId: scratch.id,
+      }));
+      const panel = await s.start();
+      await flush();
+
+      expect(sectionById(currentPanel(s).config, "name")).toBeUndefined();
+      expect(field(currentPanel(s).config, "title")).toMatchObject({
+        type: "input",
+        label: "Title",
+        autofocus: true,
+      });
+      expect(field(currentPanel(s).config, "create")["disabled"]).toBe(false);
+
+      panel.emitChange("title", { title: "What is a monad?" });
+      await flush();
+      panel.emitAction("create", { project: scratch.ref, title: "What is a monad?" });
+      await flush();
+
+      expect(s.dispatcher.byType(INTENT_OPEN_WORKSPACE)[0]!.payload).toMatchObject({
+        projectRef: scratch.ref,
+        workspaceName: "amber-fox",
+        options: { title: "What is a monad?" },
+      });
+
+      // The name is given away: once created, the form asks for the next.
+      given = "bold-otter";
+      await s.emit(EVENT_WORKSPACE_CREATED, { projectRef: scratch.ref });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flush();
+      currentPanel(s).emitAction("create", { project: scratch.ref });
+      await flush();
+      expect(s.dispatcher.byType(INTENT_OPEN_WORKSPACE).at(-1)!.payload).toMatchObject({
+        workspaceName: "bold-otter",
       });
     });
 
@@ -1026,6 +1084,20 @@ describe("CreationModule", () => {
   });
 
   describe("seeding from domain events", () => {
+    it("a form that had no project takes the first one that opens", async () => {
+      const projects: Project[] = [];
+      const s = setup({ projects });
+      await s.start();
+
+      projects.push(PROJECT_B);
+      await s.emit(EVENT_PROJECT_OPENED, { project: PROJECT_B });
+
+      expect(field(currentPanel(s).config, "project")["value"]).toBe(PROJECT_B.ref);
+      expect(s.dispatcher.byType(INTENT_GET_OPTION_CHOICES).at(-1)!.payload).toMatchObject({
+        projectRef: PROJECT_B.ref,
+      });
+    });
+
     it("a freshly opened project seeds the NEXT reset, not the live form", async () => {
       const s = setup({ projects: [PROJECT_A] });
       const panel = await s.start();

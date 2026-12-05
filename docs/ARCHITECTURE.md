@@ -78,7 +78,7 @@ ch::<machine>::<type>::<identifier>::<name>    WorkspaceRef
 e.g. `ch::local::git::github.com/org/codehydra::feature/x`.
 
 - **machine**: only `local` exists today.
-- **type**: the project type that owns the project (`^[a-z][a-z0-9-]*$`); `git` is the only one.
+- **type**: the project type that owns the project (`^[a-z][a-z0-9-]*$`): `git`, and `scratch` for the built-in Scratch project (`ch::<machine>::scratch::scratch`).
 - **identifier**: what the type names the project by, derived by the type's module from its config and reported as `identifier` on `project:open`'s `resolve` hook. Core never derives it. Git (`src/modules/git/ref.ts`) names a project with a remote URL on record (a managed clone) by its normalized origin (`normalizeGitUrl`), any other by its checkout path (`Path`-normalized, so lowercased on Windows). Neither changes when CodeHydra moves a clone or the workspaces root. The project store refuses to open a second project with a ref an open one has.
 - **name**: the workspace's name, fixed at creation (see Workspace names above), independent of the branch checked out later. It never contains `:`.
 

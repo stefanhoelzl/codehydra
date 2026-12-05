@@ -109,6 +109,14 @@ export const projectTypeDescriptionSchema = z
      * "Fails if the project's type objects to the delete (for <type>: …)".
      */
     deleteObjections: z.string().optional(),
+    /**
+     * The type names its workspaces itself: project:get-option-choices answers
+     * with the `name` the next one gets, and the New workspace dialog shows no
+     * Name field. A caller of `workspace.create` still passes a name.
+     */
+    namesWorkspaces: z.boolean().optional(),
+    /** The type's projects cannot be closed (no close button; project:close refuses). */
+    permanent: z.boolean().optional(),
   })
   .readonly();
 export type ProjectTypeDescription = z.infer<typeof projectTypeDescriptionSchema>;
