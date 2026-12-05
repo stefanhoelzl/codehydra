@@ -61,3 +61,21 @@ export function findMatchingSession(sessions: Session[], directory: string): Ses
 
   return matching[0] ?? null;
 }
+
+/**
+ * The placeholder title OpenCode gives a session until it has titled it after
+ * its first prompt (1.x and 2.x: "New session - <ISO time>", and "Child
+ * session - …" for a sub-agent's).
+ */
+const PLACEHOLDER_TITLE =
+  /^(New session - |Child session - )\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/**
+ * A session title worth showing: trimmed, undefined for none, an empty one or
+ * OpenCode's placeholder.
+ */
+export function realSessionTitle(title: string | undefined): string | undefined {
+  const trimmed = title?.trim();
+  if (!trimmed || PLACEHOLDER_TITLE.test(trimmed)) return undefined;
+  return trimmed;
+}

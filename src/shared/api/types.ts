@@ -187,6 +187,13 @@ export function extractTags(metadata: Readonly<Record<string, string>>): Workspa
 export const TITLE_METADATA_KEY = "title";
 
 /**
+ * Metadata key holding the title of the workspace's agent session (generated
+ * by the agent, or given there by the user). CodeHydra writes it; shown where
+ * the workspace has no `title` (setting `agent.use-title`).
+ */
+export const AGENT_TITLE_METADATA_KEY = "agent-title";
+
+/**
  * Interpret a raw metadata `title` into a display title: trim, and treat an
  * empty string as unset (undefined) so an emptied title reverts to the branch
  * name. Shared so every consumer (sidebar rows, window title) falls back
@@ -198,6 +205,19 @@ export const TITLE_METADATA_KEY = "title";
 export function readTitle(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+/**
+ * The title a workspace shows: its own `title`, else — while `agent.use-title`
+ * is on — its agent session's (`agent-title`), else none (the name shows).
+ * Both already interpreted by {@link readTitle}.
+ */
+export function displayTitle(
+  title: string | undefined,
+  agentTitle: string | undefined,
+  useAgentTitle: boolean
+): string | undefined {
+  return title ?? (useAgentTitle ? agentTitle : undefined);
 }
 
 // =============================================================================

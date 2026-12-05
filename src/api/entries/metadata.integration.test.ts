@@ -103,6 +103,7 @@ describe("metadata entries", () => {
     "hibernated",
     "hibernated-at",
     "agent",
+    "agent-title",
     "base",
     "name",
     "source",

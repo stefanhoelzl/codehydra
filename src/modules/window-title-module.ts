@@ -8,7 +8,8 @@
  * - workspace:switched: adopts the new workspace's names and display title,
  *   calls updateTitle()
  * - workspace:metadata-changed: retitles when the *active* workspace's `title`
- *   changes (a rename emits no workspace:switched, so this is the only signal)
+ *   or `agent-title` changes (a rename emits no workspace:switched, so this is
+ *   the only signal)
  *
  * Tracks its own state via domain events -- no external queries needed.
  */
@@ -17,8 +18,14 @@ import type { IntentModule } from "../intents/lib/module";
 import { EVENT_WORKSPACE_SWITCHED } from "../intents/switch-workspace";
 import { EVENT_METADATA_CHANGED } from "../intents/set-metadata";
 import { APP_START_OPERATION_ID } from "../intents/app-start";
-import { readTitle, TITLE_METADATA_KEY } from "../shared/api/types";
+import {
+  AGENT_TITLE_METADATA_KEY,
+  displayTitle,
+  readTitle,
+  TITLE_METADATA_KEY,
+} from "../shared/api/types";
 import type { WindowManager } from "../boundaries/shell/window-manager";
+import type { PersistedAccessor } from "../boundaries/platform/store-definition";
 import { defineEvents, defineHooks } from "../intents/declarations";
 
 /**
@@ -34,7 +41,7 @@ import { defineEvents, defineHooks } from "../intents/declarations";
  *
  * @param projectName - Name of the active project, or undefined
  * @param workspaceName - Name of the active workspace, or undefined
- * @param title - User-given display title of the active workspace, or undefined
+ * @param title - Display title of the active workspace (see displayTitle), or undefined
  * @param version - Version suffix (branch in dev mode, version in packaged mode), or undefined
  * @returns Formatted window title
  */
@@ -61,6 +68,8 @@ function formatWindowTitle(
 export interface WindowTitleModuleDeps {
   readonly windowManager: Pick<WindowManager, "setTitle">;
   readonly titleVersion: string | undefined;
+  /** `agent.use-title`: whether a workspace without a title shows its agent's. */
+  readonly useAgentTitle: Pick<PersistedAccessor<boolean>, "get">;
 }
 
 // =============================================================================
@@ -80,12 +89,13 @@ export function createWindowTitleModule(deps: WindowTitleModuleDeps): IntentModu
   let currentProjectId: string | undefined;
   // Interpreted at intake -- the raw metadata map is never stored.
   let currentTitle: string | undefined;
+  let currentAgentTitle: string | undefined;
 
   function updateTitle(): void {
     const title = formatWindowTitle(
       currentProjectName,
       currentWorkspaceName,
-      currentTitle,
+      displayTitle(currentTitle, currentAgentTitle, deps.useAgentTitle.get()),
       deps.titleVersion
     );
     deps.windowManager.setTitle(title);
@@ -112,11 +122,13 @@ export function createWindowTitleModule(deps: WindowTitleModuleDeps): IntentModu
             currentWorkspaceName = undefined;
             currentProjectId = undefined;
             currentTitle = undefined;
+            currentAgentTitle = undefined;
           } else {
             currentProjectName = payload.projectName;
             currentWorkspaceName = payload.workspaceName;
             currentProjectId = payload.projectId;
             currentTitle = readTitle(payload.metadata[TITLE_METADATA_KEY]);
+            currentAgentTitle = readTitle(payload.metadata[AGENT_TITLE_METADATA_KEY]);
           }
 
           updateTitle();
@@ -127,12 +139,17 @@ export function createWindowTitleModule(deps: WindowTitleModuleDeps): IntentModu
           const { projectId, workspaceName, key, value } = event.payload;
 
           // Only the active workspace's title shows in the window title.
-          if (key !== TITLE_METADATA_KEY) return;
+          if (key !== TITLE_METADATA_KEY && key !== AGENT_TITLE_METADATA_KEY) return;
           if (currentProjectId === undefined) return;
           if (projectId !== currentProjectId || workspaceName !== currentWorkspaceName) return;
 
-          // A cleared title reverts the window title to the workspace name.
-          currentTitle = readTitle(value);
+          // A cleared title reverts the window title to the agent's title, or
+          // the workspace name.
+          if (key === TITLE_METADATA_KEY) {
+            currentTitle = readTitle(value);
+          } else {
+            currentAgentTitle = readTitle(value);
+          }
           updateTitle();
         },
       },

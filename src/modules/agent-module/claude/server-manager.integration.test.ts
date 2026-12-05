@@ -340,6 +340,129 @@ describe("ClaudeCodeServerManager integration", () => {
     });
   });
 
+  describe("session title", () => {
+    const TRANSCRIPT = testPath("/sessions/one.jsonl").toNative();
+    const OTHER_TRANSCRIPT = testPath("/sessions/two.jsonl").toNative();
+
+    const line = (entry: Record<string, unknown>): string => `${JSON.stringify(entry)}\n`;
+    const aiTitle = (title: string): string => line({ type: "ai-title", aiTitle: title });
+    const customTitle = (title: string): string =>
+      line({ type: "custom-title", customTitle: title });
+    const message = (text: string): string =>
+      line({ type: "user", message: { role: "user", content: text } });
+
+    let transcripts: Map<string, string>;
+
+    beforeEach(async () => {
+      transcripts = new Map();
+      await mockFileSystem.mkdir(testPath("/sessions"));
+    });
+
+    async function append(path: string, text: string): Promise<void> {
+      const content = (transcripts.get(path) ?? "") + text;
+      transcripts.set(path, content);
+      await mockFileSystem.writeFile(path, content);
+    }
+
+    /** Start FEATURE_A and record every title it reports. */
+    async function startTitles(): Promise<{ port: number; titles: string[] }> {
+      const port = await serverManager.startServer(FEATURE_A);
+      const titles: string[] = [];
+      serverManager.onTitleChange(FEATURE_A, (title) => titles.push(title));
+      return { port, titles };
+    }
+
+    function hook(port: number, name: string, transcriptPath = TRANSCRIPT): Promise<Response> {
+      return sendHook(port, name, { workspaceRef: FEATURE_A, transcript_path: transcriptPath });
+    }
+
+    it("reports the generated title once a turn has written it", async () => {
+      const { port, titles } = await startTitles();
+      await hook(port, "SessionStart");
+      await append(TRANSCRIPT, message("Can we use the session title?"));
+      await append(TRANSCRIPT, aiTitle("Session title query"));
+
+      await hook(port, "Stop");
+
+      await vi.waitFor(() => expect(titles).toEqual(["Session title query"]));
+    });
+
+    it("prefers a /rename title, and falls back when it is cleared", async () => {
+      const { port, titles } = await startTitles();
+      await append(TRANSCRIPT, aiTitle("Session title query"));
+      await hook(port, "Stop");
+      await vi.waitFor(() => expect(titles).toEqual(["Session title query"]));
+
+      await append(TRANSCRIPT, customTitle("My name") + aiTitle("Session title query"));
+      await hook(port, "Stop");
+      await vi.waitFor(() => expect(titles.at(-1)).toBe("My name"));
+
+      await append(TRANSCRIPT, customTitle("") + aiTitle("Session title query"));
+      await hook(port, "Stop");
+      await vi.waitFor(() => expect(titles.at(-1)).toBe("Session title query"));
+      expect(titles).toEqual(["Session title query", "My name", "Session title query"]);
+    });
+
+    it("reports a title once, however often Claude writes it again", async () => {
+      const { port, titles } = await startTitles();
+      await append(TRANSCRIPT, aiTitle("Session title query"));
+      await hook(port, "Stop");
+      await append(TRANSCRIPT, message("next") + aiTitle("Session title query"));
+      await hook(port, "Stop");
+      await hook(port, "Stop");
+
+      await vi.waitFor(() => expect(titles).toEqual(["Session title query"]));
+    });
+
+    it("follows a new session, keeping the old title until the new one has its own", async () => {
+      const { port, titles } = await startTitles();
+      await append(TRANSCRIPT, aiTitle("First session"));
+      await hook(port, "Stop");
+      await vi.waitFor(() => expect(titles).toEqual(["First session"]));
+
+      // `/clear`: a new transcript, without a title yet.
+      await append(OTHER_TRANSCRIPT, message("something else"));
+      await hook(port, "SessionStart", OTHER_TRANSCRIPT);
+      await hook(port, "Stop", OTHER_TRANSCRIPT);
+      await append(OTHER_TRANSCRIPT, aiTitle("Second session"));
+      await hook(port, "Stop", OTHER_TRANSCRIPT);
+
+      await vi.waitFor(() => expect(titles).toEqual(["First session", "Second session"]));
+    });
+
+    it("reads a resumed session's title from its transcript's end", async () => {
+      // Far more than is read on first sight; the title Claude wrote at its end counts.
+      await append(TRANSCRIPT, aiTitle("Old title") + message("x".repeat(3 * 1024 * 1024)));
+      await append(TRANSCRIPT, aiTitle("Resumed session"));
+      const { port, titles } = await startTitles();
+
+      await hook(port, "SessionStart");
+
+      await vi.waitFor(() => expect(titles).toEqual(["Resumed session"]));
+    });
+
+    it("leaves a line still being written for the next read", async () => {
+      const { port, titles } = await startTitles();
+      const full = aiTitle("Session title query");
+      await append(TRANSCRIPT, full.slice(0, 10));
+      await hook(port, "Stop");
+      await append(TRANSCRIPT, full.slice(10));
+      await hook(port, "Stop");
+
+      await vi.waitFor(() => expect(titles).toEqual(["Session title query"]));
+    });
+
+    it("reads a transcript that did not exist yet at the session's start", async () => {
+      const { port, titles } = await startTitles();
+      await hook(port, "SessionStart");
+      await hook(port, "Stop");
+      await append(TRANSCRIPT, aiTitle("Session title query"));
+      await hook(port, "Stop");
+
+      await vi.waitFor(() => expect(titles).toEqual(["Session title query"]));
+    });
+  });
+
   describe("callback wiring", () => {
     it("onServerStarted fires for each workspace", async () => {
       const startedCallback = vi.fn();

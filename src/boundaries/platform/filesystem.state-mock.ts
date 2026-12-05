@@ -460,6 +460,11 @@ export function createFileSystemMock(options?: MockFileSystemOptions): MockFileS
       return typeof fileContent === "string" ? Buffer.from(fileContent, "utf-8") : fileContent;
     },
 
+    async readFileRange(pathLike: PathLike, start: number, maxBytes: number): Promise<Buffer> {
+      const content = await layer.readFileBuffer(pathLike);
+      return Buffer.from(content.subarray(start, start + maxBytes));
+    },
+
     async writeFile(
       pathLike: PathLike,
       content: string,
@@ -786,7 +791,13 @@ export function createFileSystemMock(options?: MockFileSystemOptions): MockFileS
       const resolved = normalizePath(await layer.realpath(target));
       const entry = state.entries.get(resolved);
       throwIfError(entry, resolved);
-      return { mtime: entry?.type === "file" && entry.mtime ? entry.mtime : UNSET_MTIME };
+      const size =
+        entry?.type === "file"
+          ? typeof entry.content === "string"
+            ? Buffer.byteLength(entry.content, "utf-8")
+            : entry.content.length
+          : 0;
+      return { mtime: entry?.type === "file" && entry.mtime ? entry.mtime : UNSET_MTIME, size };
     },
   };
 
@@ -1012,6 +1023,7 @@ export interface SpyFileSystemBoundary extends FileSystemBoundary {
   makeExecutable: Mock<FileSystemBoundary["makeExecutable"]>;
   writeFileBuffer: Mock<FileSystemBoundary["writeFileBuffer"]>;
   readFileBuffer: Mock<FileSystemBoundary["readFileBuffer"]>;
+  readFileRange: Mock<FileSystemBoundary["readFileRange"]>;
   rename: Mock<FileSystemBoundary["rename"]>;
   mkdtemp: Mock<FileSystemBoundary["mkdtemp"]>;
   realpath: Mock<FileSystemBoundary["realpath"]>;
@@ -1053,6 +1065,7 @@ export function createSpyFileSystemBoundary(
     makeExecutable: vi.fn(mock.makeExecutable.bind(mock)),
     writeFileBuffer: vi.fn(mock.writeFileBuffer.bind(mock)),
     readFileBuffer: vi.fn(mock.readFileBuffer.bind(mock)),
+    readFileRange: vi.fn(mock.readFileRange.bind(mock)),
     rename: vi.fn(mock.rename.bind(mock)),
     mkdtemp: vi.fn(mock.mkdtemp.bind(mock)),
     realpath: vi.fn(mock.realpath.bind(mock)),

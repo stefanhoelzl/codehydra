@@ -65,6 +65,12 @@ export function normalizeV2Event(event: V2Event): WireEvent | undefined {
         ...(title !== undefined && { title }),
       };
     }
+    case "session.renamed":
+      return {
+        type: "session.retitled",
+        sessionID: event.data.sessionID,
+        title: event.data.title,
+      };
     case "session.deleted":
       return { type: "session.deleted", sessionID: event.data.sessionID };
 

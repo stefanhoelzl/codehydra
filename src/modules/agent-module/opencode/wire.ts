@@ -33,6 +33,15 @@ export type WireEvent =
       /** A child session's title is its task description, where `[bg]` opts it out. */
       readonly title?: string;
     }
+  | {
+      /**
+       * A session's title changed — OpenCode titles a session after its first
+       * prompt, replacing the placeholder it was created with.
+       */
+      readonly type: "session.retitled";
+      readonly sessionID: string;
+      readonly title: string;
+    }
   | { readonly type: "session.deleted"; readonly sessionID: string }
   | {
       readonly type: "user-request.asked";

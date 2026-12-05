@@ -52,7 +52,13 @@ import type { IViewManager } from "../../boundaries/shell/view-manager.interface
 import type { Theme } from "../../boundaries/shell/window-manager";
 import type { Unsubscribe } from "../../shared/api/interfaces";
 import type { AgentStatus, DeletionProgress } from "../../shared/api/types";
-import { readTitle, TAGS_METADATA_KEY_PREFIX } from "../../shared/api/types";
+import {
+  AGENT_TITLE_METADATA_KEY,
+  displayTitle,
+  readTitle,
+  TAGS_METADATA_KEY_PREFIX,
+  TITLE_METADATA_KEY,
+} from "../../shared/api/types";
 import { APP_SHUTDOWN_OPERATION_ID } from "../../intents/app-shutdown";
 import { APP_START_OPERATION_ID } from "../../intents/app-start";
 import { SETUP_OPERATION_ID } from "../../intents/setup";
@@ -192,6 +198,11 @@ export interface PresentationModuleDeps {
    * region and written when the renderer emits a `resize-sidebar` drag result.
    */
   readonly sidebarWidthConfig: Pick<PersistedAccessor<number>, "get" | "set">;
+  /**
+   * `agent.use-title`: whether a workspace without a title shows its agent
+   * session's (`agent-title`) on its row and its notification cards.
+   */
+  readonly useAgentTitle: Pick<PersistedAccessor<boolean>, "get">;
   /** `cli.install-global`, which the first-run question can turn on. */
   readonly installGlobalCli: Pick<PersistedAccessor<boolean>, "set">;
   readonly configService: Pick<Config, "register">;
@@ -874,10 +885,11 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
     const waitingOnUser = dialogs.needsAttentionFor(workspace.ref);
     // Hibernation killed everything in it, so a sleeping row shows no summary.
     const processes = workspace.hibernation ? undefined : processBar.rowSummary(workspace.ref);
+    const title = workspaceTitle(workspace);
     return {
       key: workspace.ref,
       name: workspace.name,
-      ...(workspace.title !== undefined && { title: workspace.title }),
+      ...(title !== undefined && { title }),
       ...(workspace.subtitle !== undefined && { subtitle: workspace.subtitle }),
       ...(workspace.subtitleIcon !== undefined && { subtitleIcon: workspace.subtitleIcon }),
       status: rowStatus(workspace),
@@ -1158,7 +1170,18 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
     const base: UiNotification = { id: card.id, config: card.config, count: card.count };
     const workspace = model.find(card.workspaceRef ?? null)?.workspace;
     if (workspace === undefined) return base;
-    return { ...base, workspace: { key: workspace.ref, name: workspace.title ?? workspace.name } };
+    return {
+      ...base,
+      workspace: { key: workspace.ref, name: workspaceTitle(workspace) ?? workspace.name },
+    };
+  }
+
+  /**
+   * The title a workspace shows (see displayTitle). Read at every snapshot
+   * build, so a change of `agent.use-title` applies on the next push.
+   */
+  function workspaceTitle(workspace: WorkspaceModel): string | undefined {
+    return displayTitle(workspace.title, workspace.agentTitle, deps.useAgentTitle.get());
   }
 
   function scheduleUpdate(): void {
@@ -1712,6 +1735,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
           ref,
           name: p.workspaceName,
           title: undefined,
+          agentTitle: undefined,
           hibernation: undefined,
           wakeupScript: undefined,
           tags: [],
@@ -1853,9 +1877,11 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
           hibernatedAtSeen.set(p.workspaceRef, at);
           if (workspace.hibernation === undefined) return;
           workspace.hibernation = { at };
-        } else if (p.key === "title") {
-          // Empty/cleared title reverts the row to the branch name.
+        } else if (p.key === TITLE_METADATA_KEY) {
+          // Empty/cleared title reverts the row to the agent's title, or the branch name.
           workspace.title = readTitle(p.value);
+        } else if (p.key === AGENT_TITLE_METADATA_KEY) {
+          workspace.agentTitle = readTitle(p.value);
         } else if (p.key.startsWith(TAGS_METADATA_KEY_PREFIX)) {
           const name = p.key.slice(TAGS_METADATA_KEY_PREFIX.length);
           workspace.tags = workspace.tags.filter((tag) => tag.name !== name);

@@ -149,6 +149,36 @@ describe("DefaultFileSystemBoundary", () => {
     });
   });
 
+  describe("readFileRange", () => {
+    it("reads the bytes from start, up to maxBytes", async () => {
+      const filePath = join(tempDir.path, "log.txt");
+      await nodeWriteFile(filePath, "0123456789");
+
+      expect((await fs.readFileRange(filePath, 3, 4)).toString()).toBe("3456");
+    });
+
+    it("returns what is left when the file ends sooner", async () => {
+      const filePath = join(tempDir.path, "log.txt");
+      await nodeWriteFile(filePath, "0123456789");
+
+      expect((await fs.readFileRange(filePath, 7, 100)).toString()).toBe("789");
+    });
+
+    it("returns an empty buffer at or past the end", async () => {
+      const filePath = join(tempDir.path, "log.txt");
+      await nodeWriteFile(filePath, "0123456789");
+
+      expect((await fs.readFileRange(filePath, 10, 5)).length).toBe(0);
+      expect((await fs.readFileRange(filePath, 50, 5)).length).toBe(0);
+    });
+
+    it("throws FileSystemError with ENOENT for missing file", async () => {
+      const filePath = join(tempDir.path, "missing.txt");
+
+      await expect(fs.readFileRange(filePath, 0, 10)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
   describe("writeFile", () => {
     it("writes file content", async () => {
       const filePath = join(tempDir.path, "test.txt");
@@ -809,6 +839,13 @@ describe("DefaultFileSystemBoundary", () => {
       const result = await fs.stat(target);
 
       expect(result.mtime.getTime()).toBe(mtime.getTime());
+    });
+
+    it("reports a file's size in bytes", async () => {
+      const target = join(tempDir.path, "log.txt");
+      await nodeWriteFile(target, "héllo", "utf-8");
+
+      expect((await fs.stat(target)).size).toBe(6);
     });
 
     it("throws ENOENT for a path that does not exist", async () => {

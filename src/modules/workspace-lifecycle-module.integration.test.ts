@@ -431,6 +431,7 @@ describe("WorkspaceLifecycleModule", () => {
             },
           },
           titleVersion: undefined,
+          useAgentTitle: { get: () => true },
         })
       );
       dispatcher.registerModule({

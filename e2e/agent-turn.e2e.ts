@@ -24,6 +24,7 @@ import { Path } from "../src/utils/path/path";
 import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import {
   AGENT_PROMPT,
+  AGENT_SESSION_TITLE,
   AGENT_SET_TITLE,
   MESSAGE_PROBE,
   setTitleTool,
@@ -111,26 +112,34 @@ test.afterEach(async () => {
   }
 });
 
+/** The sections of a workspace's metadata file, by tier (`utils/metadata-tier.ts`). */
+interface WorkspaceMetadataFile {
+  public?: Record<string, string>;
+  protected?: Record<string, string>;
+}
+
 /**
- * The workspace's title as CodeHydra stores it: `public.title` in the metadata
- * file of the workspace's worktree, `.git/worktrees/<id>/codehydra.json` in the
- * project repository — the worktree whose HEAD is the workspace's branch.
+ * The workspace's metadata as CodeHydra stores it: the metadata file of the
+ * workspace's worktree, `.git/worktrees/<id>/codehydra.json` in the project
+ * repository — the worktree whose HEAD is the workspace's branch.
  */
-function readWorkspaceTitle(): string {
+function readWorkspaceMetadata(): WorkspaceMetadataFile {
   const worktrees = join(repo.path, ".git", "worktrees");
-  if (!existsSync(worktrees)) return "";
+  if (!existsSync(worktrees)) return {};
   for (const id of readdirSync(worktrees)) {
     const gitDir = join(worktrees, id);
     const head = readFileSync(join(gitDir, "HEAD"), "utf-8").trim();
     if (head !== `ref: refs/heads/${WORKSPACE_NAME}`) continue;
     const file = join(gitDir, "codehydra.json");
-    if (!existsSync(file)) return "";
-    const metadata = JSON.parse(readFileSync(file, "utf-8")) as {
-      public?: Record<string, string>;
-    };
-    return metadata.public?.title ?? "";
+    if (!existsSync(file)) return {};
+    return JSON.parse(readFileSync(file, "utf-8")) as WorkspaceMetadataFile;
   }
-  return "";
+  return {};
+}
+
+/** The workspace's own title (`public.title`). */
+function readWorkspaceTitle(): string {
+  return readWorkspaceMetadata().public?.title ?? "";
 }
 
 /** The agent this Playwright project exercises. */
@@ -231,6 +240,19 @@ test("an agent takes a turn and renames its own workspace over MCP", async () =>
   await expect(workspaceRow(ui, WORKSPACE_NAME)).toBeVisible({ timeout: TURN_TIMEOUT_MS });
   const row = ui.locator("nav.sidebar .ws").filter({ has: workspaceRow(ui, WORKSPACE_NAME) });
   await expect(row).toContainText(AGENT_SET_TITLE, { timeout: TURN_TIMEOUT_MS });
+
+  // The title the agent gave its session (the mock's answer to the agent's
+  // titling call) is recorded beside it: Claude's read from the transcript as
+  // the turn ends, OpenCode's from its session events. It does not show — the
+  // workspace has a title of its own, which wins.
+  await expect
+    .poll(() => readWorkspaceMetadata().protected?.["agent-title"] ?? "", {
+      intervals: POLL_INTERVALS,
+      timeout: TURN_TIMEOUT_MS,
+      message: "the agent's session title never reached the workspace's agent-title",
+    })
+    .toBe(AGENT_SESSION_TITLE);
+  await expect(row).not.toContainText(AGENT_SESSION_TITLE);
 
   // Idle, and idle because the agent finished: with permissions granted there is
   // no PermissionRequest to park on, and a turn that ended any other way leaves

@@ -101,6 +101,8 @@ export interface ScenarioRun {
    * handed that carries it, or undefined when it never reached the model.
    */
   readonly deliveredMessage: string | undefined;
+  /** Every session title the bridge reported (`onTitleChange`), in order. */
+  readonly titles: readonly string[];
 }
 
 /** What a scenario waits for before it kills `claude`. */
@@ -157,6 +159,11 @@ export interface ScenarioOptions {
    * a tool call of the agent's own would, mid-turn.
    */
   readonly holdBusyAfter?: ClaudeCodeHookName;
+  /**
+   * Once `until` is met, wait up to 10s for the bridge to report a session
+   * title: it reads the transcript after the hook that prompts it.
+   */
+  readonly awaitTitle?: boolean;
 }
 
 /** What the mock model has seen so far in a scenario. */
@@ -231,8 +238,12 @@ const NAMING_SYSTEM_PROMPT = "You are naming a coding session";
  */
 const NAMING_FIXTURE = {
   match: { systemMessage: NAMING_SYSTEM_PROMPT },
-  response: { content: "Boundary probe" },
+  // The JSON Claude asks for (checked on 2.1.337): it becomes the session's `ai-title`.
+  response: { content: JSON.stringify({ title: "Boundary probe" }) },
 } as const;
+
+/** The title {@link NAMING_FIXTURE} gives every session. */
+export const BOUNDARY_SESSION_TITLE = "Boundary probe";
 
 /**
  * How the general-purpose sub-agent's system prompt opens (checked on 2.1.294
@@ -792,6 +803,8 @@ async function runScenarioInner(
   manager.onStatusChange(BOUNDARY_WORKSPACE_REF, (next) => {
     status = next;
   });
+  const titles: string[] = [];
+  manager.onTitleChange(BOUNDARY_WORKSPACE_REF, (title) => titles.push(title));
   const { holdBusyAfter } = options;
   if (holdBusyAfter !== undefined) {
     let held = false;
@@ -844,12 +857,19 @@ async function runScenarioInner(
     }
   }
 
+  if (options.awaitTitle === true) {
+    const deadline = Date.now() + 10_000;
+    while (titles.length === 0 && Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+
   if (options.thenEndSession === true) {
     agent.endSession();
     await waitForRecording(records, (entries) => seen(entries, "SessionEnd"), agent, progress);
   }
 
-  return buildRun(records, deliveredMessage);
+  return buildRun(records, deliveredMessage, titles);
 }
 
 /** A running `claude`, however it was started. */
@@ -1297,7 +1317,8 @@ async function waitForRecording(
 /** Wrap the raw records in the lookups the assertions use. */
 function buildRun(
   records: readonly HookRecord[],
-  deliveredMessage: string | undefined
+  deliveredMessage: string | undefined,
+  titles: readonly string[]
 ): ScenarioRun {
   const pick = (hook: ClaudeCodeHookName, index: number): HookRecord => {
     const matches = records.filter((entry) => entry.hook === hook);
@@ -1321,6 +1342,7 @@ function buildRun(
     count: (hook) => records.filter((entry) => entry.hook === hook).length,
     finalStatus: records.at(-1)?.after ?? "none",
     deliveredMessage,
+    titles,
   };
 }
 

@@ -19,7 +19,7 @@ import type { IDisposable, Unsubscribe, ClientStatus, Result, Session } from "./
 import { OpenCodeClient, type UserRequestEvent } from "./client";
 import type { OpenCodeWireInfo } from "./server-manager";
 import { OpenCodeError } from "../../../shared/errors/service-errors";
-import { findMatchingSession } from "./session-utils";
+import { findMatchingSession, realSessionTitle } from "./session-utils";
 import { err } from "./types";
 import { countsToStatus } from "../status-utils";
 import type { Logger } from "../../../boundaries/platform/logging";
@@ -81,6 +81,10 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
    * Callbacks to notify when status changes.
    */
   private readonly statusChangeListeners = new Set<(status: AgentActivity) => void>();
+
+  /** Session title subscribers, and the title last reported to them. */
+  private readonly titleChangeListeners = new Set<(title: string) => void>();
+  private reportedTitle: string | undefined;
 
   /** Senders waiting for the agent to become reachable (see {@link sendMessage}). */
   private readonly readyWaiters = new ConditionWaiters();
@@ -274,6 +278,7 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
         if (matchingSession) {
           this._primarySessionId = matchingSession.id;
           client.addRootSession(matchingSession.id);
+          this.handleTitle(realSessionTitle(matchingSession.title));
           this.logger.info("Found existing session", { sessionId: matchingSession.id });
         } else {
           // No matching session found, create a new one
@@ -318,6 +323,7 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
 
     // Subscribe to status changes from client
     client.onStatusChanged((status) => this.handleStatusChanged(status));
+    client.onTitleChanged((title) => this.handleTitle(title));
     // Subscribe to session events for user request correlation
     client.onSessionEvent((event) => this.handleSessionEvent(this._port!, event));
     // Subscribe to user request events
@@ -362,6 +368,27 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
   onStatusChange(callback: (status: AgentActivity) => void): Unsubscribe {
     this.statusChangeListeners.add(callback);
     return () => this.statusChangeListeners.delete(callback);
+  }
+
+  /**
+   * Subscribe to the title of the workspace's sessions: the session found at
+   * connect, and each real title a root session gets from then on. A
+   * subscriber is told the current title at once: the session is found before
+   * the provider is registered.
+   */
+  onTitleChange(callback: (title: string) => void): Unsubscribe {
+    this.titleChangeListeners.add(callback);
+    if (this.reportedTitle !== undefined) callback(this.reportedTitle);
+    return () => this.titleChangeListeners.delete(callback);
+  }
+
+  /** Report a session title, unless it is none or the one reported last. */
+  private handleTitle(title: string | undefined): void {
+    if (title === undefined || title === this.reportedTitle) return;
+    this.reportedTitle = title;
+    for (const listener of this.titleChangeListeners) {
+      listener(title);
+    }
   }
 
   /**
@@ -479,6 +506,8 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
     this.sessionToPort.clear();
     this.pendingRequests.clear();
     this.statusChangeListeners.clear();
+    this.titleChangeListeners.clear();
+    this.reportedTitle = undefined;
     this.readyWaiters.notify();
   }
 

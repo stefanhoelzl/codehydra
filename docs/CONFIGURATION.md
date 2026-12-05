@@ -22,7 +22,7 @@ Precedence (highest wins): CLI flag > env var > config.json > computed defaults 
 
 ### Where keys are defined
 
-- Each module registers its keys with `Config.register()` in its factory and keeps the returned typed `PersistedAccessor`; keys no single module owns (`agent`, `telemetry.enabled`, `help`, `version.claude`, `version.opencode`, `claude.stop-bg-shells-on-low-memory`, `download-binaries`, `sidebar.width`) are registered in `src/main.ts` and their accessors threaded in.
+- Each module registers its keys with `Config.register()` in its factory and keeps the returned typed `PersistedAccessor`; keys no single module owns (`agent`, `agent.use-title`, `telemetry.enabled`, `help`, `version.claude`, `version.opencode`, `claude.stop-bg-shells-on-low-memory`, `download-binaries`, `sidebar.width`) are registered in `src/main.ts` and their accessors threaded in.
 - Service: `src/boundaries/platform/config.ts`. Key definitions (`PersistedKeyDefinition`) and the `store*` builders: `src/boundaries/platform/store-definition.ts`.
 - A key's `settingsControl` (attached by the typed builders) puts it in the settings dialog; `applies: "live" | "restart"` (absent = restart) drives the dialog's "Restart to apply" note.
 - `isUserSetting` (`config.ts`) — not deprecated, has a `settingsControl`, not `help`/`download-binaries` — decides which keys the settings dialog and `ch config` both expose.
@@ -43,6 +43,10 @@ Owner = the file that calls `register()`.
 #### `agent`
 
 Default `claude` · `src/main.ts`. Agent selection: `claude` | `opencode`. Restart. Agent-selection onboarding runs while this key is set nowhere (source `default`: not in `config.json`, `CH_AGENT` or `--agent`), not on its value.
+
+#### `agent.use-title`
+
+Default `true` · `src/main.ts`. Whether a workspace without a `title` shows its agent session's title (`agent-title` metadata, written by the agent module from `AgentModuleProvider.onTitleChange`) — on its sidebar row and notification cards (presentation-module, `displayTitle`) and in the window title (window-title-module). Only the display: `agent-title` is written whatever its value. Read at each snapshot build / window retitle, so a change applies on the next push. Live.
 
 #### `sidebar.width`
 

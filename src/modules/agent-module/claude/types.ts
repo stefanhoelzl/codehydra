@@ -41,6 +41,11 @@ export interface ClaudeCodeHookPayload {
   readonly session_id?: string;
   /** Transcript of the conversation (may be present in some hooks) */
   readonly transcript?: unknown;
+  /**
+   * Absolute path of the session's transcript (JSONL), sent with every hook.
+   * Where the session's titles are read from (see transcript-title.ts).
+   */
+  readonly transcript_path?: string;
   /** Tool name for PreToolUse/PostToolUse hooks */
   readonly tool_name?: string;
   /** Tool input for PreToolUse hook */

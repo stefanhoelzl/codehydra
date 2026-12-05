@@ -131,10 +131,13 @@ const minimalSetMetadataOperation: Operation<typeof minimalSetMetadataSchemas> =
 interface TestSetup {
   dispatcher: Dispatcher;
   setTitle: ReturnType<typeof vi.fn>;
+  /** `agent.use-title`, flipped by the tests. */
+  useAgentTitle: { value: boolean };
 }
 
 function createTestSetup(titleVersion?: string): TestSetup {
   const setTitle = vi.fn();
+  const useAgentTitle = { value: true };
 
   const dispatcher = createMockDispatcher();
 
@@ -147,11 +150,12 @@ function createTestSetup(titleVersion?: string): TestSetup {
   const windowTitleModule = createWindowTitleModule({
     windowManager: { setTitle },
     titleVersion: titleVersion ?? "main",
+    useAgentTitle: { get: () => useAgentTitle.value },
   });
 
   dispatcher.registerModule(windowTitleModule);
 
-  return { dispatcher, setTitle };
+  return { dispatcher, setTitle, useAgentTitle };
 }
 
 function switchIntent(payload: MinimalSwitchPayload | null): MinimalSwitchIntent {
@@ -224,6 +228,44 @@ describe("WindowTitleModule Integration", () => {
     expect(setTitle).toHaveBeenCalledWith("feature-branch / MyProject - CodeHydra (main)");
   });
 
+  it("prefixes the agent's title when the switched workspace has no title", async () => {
+    const { dispatcher, setTitle } = createTestSetup();
+
+    await dispatcher.dispatch(
+      switchIntent({ ...ACTIVE, metadata: { "agent-title": "Session title query" } })
+    );
+
+    expect(setTitle).toHaveBeenCalledWith(
+      "Session title query / feature-branch / MyProject - CodeHydra (main)"
+    );
+  });
+
+  it("prefers the workspace's own title over the agent's", async () => {
+    const { dispatcher, setTitle } = createTestSetup();
+
+    await dispatcher.dispatch(
+      switchIntent({
+        ...ACTIVE,
+        metadata: { title: "Fix login bug", "agent-title": "Session title query" },
+      })
+    );
+
+    expect(setTitle).toHaveBeenCalledWith(
+      "Fix login bug / feature-branch / MyProject - CodeHydra (main)"
+    );
+  });
+
+  it("ignores the agent's title while agent.use-title is off", async () => {
+    const { dispatcher, setTitle, useAgentTitle } = createTestSetup();
+    useAgentTitle.value = false;
+
+    await dispatcher.dispatch(
+      switchIntent({ ...ACTIVE, metadata: { "agent-title": "Session title query" } })
+    );
+
+    expect(setTitle).toHaveBeenCalledWith("feature-branch / MyProject - CodeHydra (main)");
+  });
+
   it("sets title with no-workspace format on null payload", async () => {
     const { dispatcher, setTitle } = createTestSetup();
 
@@ -274,6 +316,7 @@ describe("WindowTitleModule Integration", () => {
     const windowTitleModule = createWindowTitleModule({
       windowManager: { setTitle },
       titleVersion: undefined,
+      useAgentTitle: { get: () => true },
     });
     dispatcher.registerModule(windowTitleModule);
 
@@ -317,6 +360,49 @@ describe("WindowTitleModule Integration", () => {
       );
 
       expect(setTitle).toHaveBeenLastCalledWith("feature-branch / MyProject - CodeHydra (main)");
+    });
+
+    it("adopts the agent's title set on the active workspace", async () => {
+      const { dispatcher, setTitle } = createTestSetup();
+      await dispatcher.dispatch(switchIntent(ACTIVE));
+
+      await dispatcher.dispatch(
+        setMetadataIntent({
+          projectId: ACTIVE.projectId,
+          workspaceName: ACTIVE.workspaceName,
+          workspacePath: wsPath(ACTIVE.path),
+          key: "agent-title",
+          value: "Session title query",
+        })
+      );
+
+      expect(setTitle).toHaveBeenLastCalledWith(
+        "Session title query / feature-branch / MyProject - CodeHydra (main)"
+      );
+    });
+
+    it("falls back to the agent's title when the title is cleared", async () => {
+      const { dispatcher, setTitle } = createTestSetup();
+      await dispatcher.dispatch(
+        switchIntent({
+          ...ACTIVE,
+          metadata: { title: "Fix login bug", "agent-title": "Session title query" },
+        })
+      );
+
+      await dispatcher.dispatch(
+        setMetadataIntent({
+          projectId: ACTIVE.projectId,
+          workspaceName: ACTIVE.workspaceName,
+          workspacePath: wsPath(ACTIVE.path),
+          key: "title",
+          value: null,
+        })
+      );
+
+      expect(setTitle).toHaveBeenLastCalledWith(
+        "Session title query / feature-branch / MyProject - CodeHydra (main)"
+      );
     });
 
     it("ignores a title set on a different workspace", async () => {

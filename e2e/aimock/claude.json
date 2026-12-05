@@ -1,12 +1,12 @@
 {
   "fixtures": [
     {
-      "_comment": "Claude names the session before it does anything else, in a separate call carrying neither CodeHydra's system prompt nor any tools. DISABLE_NON_ESSENTIAL_MODEL_CALLS does not suppress it (checked on 2.1.250). Strict mode would 503 it and kill the turn, so it gets a fixture of its own \u2014 gated on the titling agent's own system prompt so it cannot absorb the real turn.",
+      "_comment": "Claude names the session before it does anything else, in a separate call carrying neither CodeHydra's system prompt nor any tools. DISABLE_NON_ESSENTIAL_MODEL_CALLS does not suppress it (checked on 2.1.250). Strict mode would 503 it and kill the turn, so it gets a fixture of its own \u2014 gated on the titling agent's own system prompt so it cannot absorb the real turn. The answer is the JSON Claude asks for (`{title}`, checked on 2.1.337): it becomes the session's `ai-title`, which the spec expects as the workspace's `agent-title` (AGENT_SESSION_TITLE in agent-mock.ts).",
       "match": {
         "systemMessage": "You are naming a coding session"
       },
       "response": {
-        "content": "Rename workspace"
+        "content": "{\"title\": \"Rename workspace\"}"
       }
     },
     {

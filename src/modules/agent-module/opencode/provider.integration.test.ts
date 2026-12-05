@@ -173,3 +173,50 @@ describe("OpenCodeProvider.sendPromptAsync", () => {
     expect(wire.current!.$.prompts).toHaveLength(0);
   });
 });
+
+describe("OpenCodeProvider.onTitleChange", () => {
+  function createProvider(): OpenCodeProvider {
+    return new OpenCodeProvider(
+      workspaceRefSchema.parse("ch::local::git::/workspace::feature-a"),
+      new Path("/workspace/feature-a"),
+      SILENT_LOGGER
+    );
+  }
+
+  it("tells a subscriber the title of the session found at connect", async () => {
+    wire.current = createWireClientMock({
+      sessions: [{ id: "ses-1", directory: "/workspace/feature-a", title: "Fix the login" }],
+    });
+    const provider = createProvider();
+    await provider.connect(8080);
+    const titles: string[] = [];
+
+    provider.onTitleChange((title) => titles.push(title));
+
+    expect(titles).toEqual(["Fix the login"]);
+    provider.dispose();
+  });
+
+  it("reports each new title of the primary session, once each", async () => {
+    wire.current = createWireClientMock({
+      sessions: [
+        {
+          id: "ses-1",
+          directory: "/workspace/feature-a",
+          title: "New session - 2026-12-05T21:21:04.719Z",
+        },
+      ],
+    });
+    const provider = createProvider();
+    await provider.connect(8080);
+    const titles: string[] = [];
+    provider.onTitleChange((title) => titles.push(title));
+
+    wire.current.$.emitEvent({ type: "session.retitled", sessionID: "ses-1", title: "Fix it" });
+    wire.current.$.emitEvent({ type: "session.retitled", sessionID: "ses-1", title: "Fix it" });
+    wire.current.$.emitEvent({ type: "session.retitled", sessionID: "ses-1", title: "Renamed" });
+
+    expect(titles).toEqual(["Fix it", "Renamed"]);
+    provider.dispose();
+  });
+});
