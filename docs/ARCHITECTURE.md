@@ -1382,7 +1382,7 @@ Download coordinates live in each agent's `setup-info.ts`:
 | Claude   | `downloads.claude.ai/claude-code-releases/<channel>` (a version string) | `<version>/manifest.json` → `<version>/<platform>-<arch>/claude[.exe]`, raw file, sha256-checked                                                                                                                                                                  |
 | OpenCode | where `github.com/anomalyco/opencode/releases/latest` redirects         | 1.x: `releases/download/v<version>/opencode-<os>-<arch>.{tar.gz,zip}`, extracted, no checksum. 2.x: GitHub releases carry no platform binaries, so the npm platform package (`@opencode/cli-<os>-<arch>`, a `.tgz` whose `package/bin/` is promoted), no checksum |
 
-OpenCode downloads are routed by the resolved version's major, so the channel pointing at a 2.x tag someday (it points at 1.x today) simply switches the download source with it. The test harness resolves the newest 2.x separately, from npm's `@opencode/cli` dist-tags (`resolveLatestOpenCode2` in `src/utils/testing/ensure-binaries.ts` — test-only, the app has no latest-2.x channel), to seed its two OpenCode lanes.
+OpenCode downloads are routed by the resolved version's major, so the channel flipping from a 1.x to a 2.x tag switched the download source with it. The test harness resolves each major's newest release separately, from npm's dist-tags (`opencode-ai` for 1.x, `@opencode/cli` for 2.x; `resolveLatestOpenCode` in `src/utils/testing/ensure-binaries.ts` — test-only, the app has no per-major channel), to seed its two OpenCode lanes.
 
 Claude's manifest also lists musl builds; they are unused, since Electron itself needs glibc. Windows builds are x64 only (`assertWindowsX64`).
 
