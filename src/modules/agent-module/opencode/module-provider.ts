@@ -196,8 +196,12 @@ export function createOpenCodeModuleProvider(
         }
       },
 
-      holdBusy: (workspaceRef, ctx) => {
-        ctx.getProvider(workspaceRef)?.holdBusy();
+      holdBusy: (workspaceRef, notify, ctx) => {
+        ctx.getProvider(workspaceRef)?.holdBusy(notify);
+      },
+
+      noticeSeen: (workspaceRef, ctx) => {
+        ctx.getProvider(workspaceRef)?.noticeSeen();
       },
 
       clearWorkspaceTracking: (workspaceRef) => {

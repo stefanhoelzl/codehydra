@@ -4517,6 +4517,113 @@ describe("PresentationModule - fresh idle rows", () => {
   });
 });
 
+describe("PresentationModule - leaving a seen idle workspace", () => {
+  const IDLE = { status: "idle", counts: { idle: 1, busy: 0 } } as const;
+  const BUSY = { status: "busy", counts: { idle: 0, busy: 1 } } as const;
+  const main = makeWorkspace("main");
+  const feat = makeWorkspace("feat");
+
+  /** Project alpha with main and feat open, main active; agent:notice-seen recorded. */
+  async function onMain(deps: Deps): Promise<{ module: UiPresenter; seen: WorkspaceRef[] }> {
+    const module = await startModule(deps);
+    await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([main, feat]) });
+    await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(main));
+    await flush();
+    const seen: WorkspaceRef[] = [];
+    const real = deps.dispatcher;
+    deps.dispatcher = {
+      dispatch: ((intent: Parameters<Deps["dispatcher"]["dispatch"]>[0]) => {
+        if (intent.type === "agent:notice-seen") {
+          seen.push((intent.payload as { workspaceRef: WorkspaceRef }).workspaceRef);
+          return Promise.resolve();
+        }
+        return real.dispatch(intent);
+      }) as Deps["dispatcher"]["dispatch"],
+      withOrigin: real.withOrigin.bind(real),
+    } as unknown as Deps["dispatcher"];
+    return { module, seen };
+  }
+
+  async function report(
+    module: IntentModule,
+    workspace: Workspace,
+    status: typeof IDLE | typeof BUSY
+  ): Promise<void> {
+    await emit(module, EVENT_AGENT_STATUS_UPDATED, {
+      workspaceRef: workspace.ref,
+      projectRef: PROJECT_REF,
+      projectId: PROJECT_ID,
+      workspaceName: workspace.name,
+      active: false,
+      status,
+    });
+  }
+
+  it("tells the agent once the user leaves a workspace they saw idle", async () => {
+    const deps = createDeps();
+    const { module, seen } = await onMain(deps);
+    await report(module, feat, BUSY);
+    await report(module, feat, IDLE);
+    await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(feat));
+    await flush();
+    expect(seen).toEqual([]);
+
+    await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(main));
+    await flush();
+    expect(seen).toEqual([feat.ref]);
+  });
+
+  it("tells it when an idle the user watched arrive is left", async () => {
+    const deps = createDeps();
+    const { module, seen } = await onMain(deps);
+    await report(module, main, BUSY);
+    await report(module, main, IDLE);
+    await flush();
+    expect(seen).toEqual([]);
+
+    await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(feat));
+    await flush();
+    expect(seen).toEqual([main.ref]);
+  });
+
+  it("says nothing for a workspace left unseen: the window had no focus", async () => {
+    const deps = createDeps();
+    const { module, seen } = await onMain(deps);
+    deps.windowManager.setFocused(false);
+    await report(module, main, BUSY);
+    await report(module, main, IDLE);
+    await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(feat));
+    await flush();
+
+    expect(seen).toEqual([]);
+  });
+
+  it("says nothing for a workspace left busy", async () => {
+    const deps = createDeps();
+    const { module, seen } = await onMain(deps);
+    await report(module, main, BUSY);
+    await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(feat));
+    await flush();
+
+    expect(seen).toEqual([]);
+  });
+
+  it("tells it on every visit that leaves it idle: the agent decides what is a notice", async () => {
+    const deps = createDeps();
+    const { module, seen } = await onMain(deps);
+    await report(module, main, BUSY);
+    await report(module, main, IDLE);
+    await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(feat));
+    await flush();
+    await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(main));
+    await flush();
+    await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(feat));
+    await flush();
+
+    expect(seen).toEqual([main.ref, main.ref]);
+  });
+});
+
 // =============================================================================
 // Sidebar notifications (notification:show / notification:close hooks)
 // =============================================================================

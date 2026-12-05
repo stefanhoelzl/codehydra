@@ -1650,6 +1650,23 @@ describe("ClaudeCodeServerManager integration", () => {
       expect(lastStatus(statusChanges)).toBe("busy");
     });
 
+    it("a notifying hold goes idle at the Stop, then busy once the user has seen it", async () => {
+      const { port, statusChanges } = await start();
+      serverManager.holdBusy(refOf(WS), true);
+      await sendHook(port, "Stop", stopWith([subagentTask()]));
+      expect(statusChanges).toEqual(["idle", "busy", "idle"]);
+
+      serverManager.noticeSeen(refOf(WS));
+      expect(statusChanges).toEqual(["idle", "busy", "idle", "busy"]);
+    });
+
+    it("seeing a plain idle changes nothing", async () => {
+      const { port, statusChanges } = await start();
+      await sendHook(port, "Stop", stopWith([]));
+      serverManager.noticeSeen(refOf(WS));
+      expect(statusChanges).toEqual(["idle", "busy", "idle"]);
+    });
+
     it("StopFailure surfaces idle even with a sub-agent running (main agent errored)", async () => {
       // StopFailure carries no background_tasks; the main agent hit an API error
       // and needs the user, so surface idle regardless of background work.

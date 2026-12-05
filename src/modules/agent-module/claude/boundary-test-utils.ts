@@ -798,7 +798,7 @@ async function runScenarioInner(
     onHandled = (hook) => {
       if (held || hook !== holdBusyAfter) return;
       held = true;
-      manager.holdBusy(BOUNDARY_WORKSPACE_REF);
+      manager.holdBusy(BOUNDARY_WORKSPACE_REF, false);
     };
   }
 

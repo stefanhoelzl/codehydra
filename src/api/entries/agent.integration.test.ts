@@ -24,6 +24,7 @@ import {
   AGENT_HOLD_BUSY_OPERATION_ID,
   AgentHoldBusyOperation,
   type AgentHoldBusyHookInput,
+  type AgentHoldBusyIntent,
 } from "../../intents/agent-hold-busy";
 import {
   INTENT_UPDATE_AGENT_STATUS,
@@ -159,7 +160,9 @@ function setup() {
       [AGENT_HOLD_BUSY_OPERATION_ID]: {
         hold: {
           handler: async (ctx: HookContext): Promise<void> => {
-            statusCalls.push(`hold ${(ctx as AgentHoldBusyHookInput).workspaceRef}`);
+            const hold = ctx as AgentHoldBusyHookInput;
+            const notify = (hold.intent as AgentHoldBusyIntent).payload.notify;
+            statusCalls.push(`hold${notify ? " notify" : ""} ${hold.workspaceRef}`);
           },
         },
       },
@@ -380,6 +383,23 @@ describe("agent.status.set entry", () => {
     await setStatus(inFeat, { workspace: "other", status: "busy" });
 
     expect(statusCalls).toEqual([`hold ${OTHER}`, `status busy ${OTHER}`]);
+  });
+
+  it("busy with notify asks the agent to notify first", async () => {
+    const { setStatus, statusCalls } = setup();
+
+    await setStatus(inFeat, { status: "busy", notify: true });
+
+    expect(statusCalls).toEqual([`hold notify ${FEAT}`, `status busy ${FEAT}`]);
+  });
+
+  it("refuses notify with idle", async () => {
+    const { setStatus, statusCalls } = setup();
+
+    await expect(setStatus(inFeat, { status: "idle", notify: true })).rejects.toMatchObject({
+      category: "usage",
+    });
+    expect(statusCalls).toEqual([]);
   });
 
   it("idle only reports idle", async () => {

@@ -80,6 +80,10 @@ import {
   INTENT_AGENT_HOLD_BUSY,
 } from "../../intents/agent-hold-busy";
 import {
+  AGENT_NOTICE_SEEN_OPERATION_ID,
+  INTENT_AGENT_NOTICE_SEEN,
+} from "../../intents/agent-notice-seen";
+import {
   VSCODE_MODAL_CHANGED_OPERATION_ID,
   INTENT_VSCODE_MODAL_CHANGED,
 } from "../../intents/vscode-modal-changed";
@@ -143,6 +147,7 @@ function createMockProvider(overrides: Partial<AgentModuleProvider> = {}): Agent
     restartWorkspace: vi.fn().mockResolvedValue({ success: true, port: 8081 }),
     applyTerminalLifecycle: vi.fn(),
     holdBusy: vi.fn(),
+    noticeSeen: vi.fn(),
     setModalOpen: vi.fn(),
     getStatus: vi.fn().mockReturnValue({
       status: "none",
@@ -1699,10 +1704,22 @@ describe("createAgentModule", () => {
 
       await dispatcher.dispatch({
         type: "agent:hold-busy",
-        payload: { workspaceRef: TEST_WS_REF },
+        payload: { workspaceRef: TEST_WS_REF, notify: false },
       });
 
-      expect(mockProvider.holdBusy).toHaveBeenCalledWith(TEST_WS_REF);
+      expect(mockProvider.holdBusy).toHaveBeenCalledWith(TEST_WS_REF, false);
+    });
+
+    it("forwards notify", async () => {
+      const { dispatcher, mockProvider } = createTestSetup();
+      registerHoldOp(dispatcher, "claude");
+
+      await dispatcher.dispatch({
+        type: "agent:hold-busy",
+        payload: { workspaceRef: TEST_WS_REF, notify: true },
+      });
+
+      expect(mockProvider.holdBusy).toHaveBeenCalledWith(TEST_WS_REF, true);
     });
 
     it("does not run when agent capability does not match provider type", async () => {
@@ -1711,10 +1728,58 @@ describe("createAgentModule", () => {
 
       await dispatcher.dispatch({
         type: "agent:hold-busy",
-        payload: { workspaceRef: TEST_WS_REF },
+        payload: { workspaceRef: TEST_WS_REF, notify: false },
       });
 
       expect(mockProvider.holdBusy).not.toHaveBeenCalled();
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // notice seen (agent:notice-seen)
+  // ---------------------------------------------------------------------------
+
+  describe("notice seen", () => {
+    function registerSeenOp(dispatcher: Dispatcher, agent: string): void {
+      dispatcher.registerOperation(
+        createMinimalOperation<void>(
+          AGENT_NOTICE_SEEN_OPERATION_ID,
+          INTENT_AGENT_NOTICE_SEEN,
+          "seen",
+          {
+            hookContext: (ctx) => ({
+              intent: ctx.intent,
+              workspaceRef: TEST_WS_REF,
+              workspacePath: testPath("/test/workspace").toNative(),
+              capabilities: { agent },
+            }),
+          }
+        )
+      );
+    }
+
+    it("forwards to provider.noticeSeen for the workspace's agent", async () => {
+      const { dispatcher, mockProvider } = createTestSetup();
+      registerSeenOp(dispatcher, "claude");
+
+      await dispatcher.dispatch({
+        type: "agent:notice-seen",
+        payload: { workspaceRef: TEST_WS_REF },
+      });
+
+      expect(mockProvider.noticeSeen).toHaveBeenCalledWith(TEST_WS_REF);
+    });
+
+    it("does not run when agent capability does not match provider type", async () => {
+      const { dispatcher, mockProvider } = createTestSetup();
+      registerSeenOp(dispatcher, "opencode");
+
+      await dispatcher.dispatch({
+        type: "agent:notice-seen",
+        payload: { workspaceRef: TEST_WS_REF },
+      });
+
+      expect(mockProvider.noticeSeen).not.toHaveBeenCalled();
     });
   });
 

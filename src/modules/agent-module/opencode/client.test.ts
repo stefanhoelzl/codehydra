@@ -430,7 +430,7 @@ describe("OpenCodeClient", () => {
           const { client, mock, listener } = withChildren([bgChild]);
           status(mock, ROOT, "busy");
           status(mock, CHILD, "busy");
-          client.holdBusy();
+          client.holdBusy(false);
           status(mock, ROOT, "idle");
           expect(listener.mock.calls).toEqual([["busy"]]);
         });
@@ -439,7 +439,7 @@ describe("OpenCodeClient", () => {
           const { client, mock, listener } = withChildren([bgChild]);
           status(mock, ROOT, "busy");
           status(mock, CHILD, "busy");
-          client.holdBusy();
+          client.holdBusy(false);
           status(mock, ROOT, "idle");
           status(mock, ROOT, "busy");
           status(mock, ROOT, "idle");
@@ -450,7 +450,7 @@ describe("OpenCodeClient", () => {
           const { client, mock, listener } = withChildren([bgChild]);
           status(mock, ROOT, "busy");
           status(mock, CHILD, "busy");
-          client.holdBusy();
+          client.holdBusy(false);
           status(mock, ROOT, "idle");
           status(mock, CHILD, "idle");
           expect(listener.mock.calls).toEqual([["busy"], ["idle"]]);
@@ -459,17 +459,73 @@ describe("OpenCodeClient", () => {
         it("goes idle as usual when no [bg] child runs at the turn's end", () => {
           const { client, mock, listener } = withChildren([bgChild]);
           status(mock, ROOT, "busy");
-          client.holdBusy();
+          client.holdBusy(false);
           status(mock, ROOT, "idle");
           expect(listener.mock.calls).toEqual([["busy"], ["idle"]]);
         });
 
         it("is dropped by a turn that starts before the root goes idle again", () => {
           const { client, mock, listener } = withChildren([bgChild]);
-          client.holdBusy();
+          client.holdBusy(false);
           status(mock, ROOT, "busy");
           status(mock, CHILD, "busy");
           status(mock, ROOT, "idle");
+          expect(listener.mock.calls).toEqual([["busy"], ["idle"]]);
+        });
+      });
+
+      describe("notifying first (status set busy --notify)", () => {
+        const bgChild = { id: CHILD, title: "[bg] review auth (@general subagent)" };
+        const child = { id: CHILD, title: "review auth (@general subagent)" };
+
+        it("goes idle beside a busy [bg] child, then busy once seen", () => {
+          const { client, mock, listener } = withChildren([bgChild]);
+          status(mock, ROOT, "busy");
+          status(mock, CHILD, "busy");
+          client.holdBusy(true);
+          status(mock, ROOT, "idle");
+          expect(listener.mock.calls).toEqual([["busy"], ["idle"]]);
+          client.noticeSeen();
+          expect(listener.mock.calls).toEqual([["busy"], ["idle"], ["busy"]]);
+        });
+
+        it("goes idle beside an unmarked busy child too", () => {
+          const { client, mock, listener } = withChildren([child]);
+          status(mock, ROOT, "busy");
+          status(mock, CHILD, "busy");
+          client.holdBusy(true);
+          status(mock, ROOT, "idle");
+          expect(listener.mock.calls).toEqual([["busy"], ["idle"]]);
+          client.noticeSeen();
+          expect(listener.mock.calls).toEqual([["busy"], ["idle"], ["busy"]]);
+        });
+
+        it("stays idle once seen when the children finished meanwhile", () => {
+          const { client, mock, listener } = withChildren([bgChild]);
+          status(mock, ROOT, "busy");
+          status(mock, CHILD, "busy");
+          client.holdBusy(true);
+          status(mock, ROOT, "idle");
+          status(mock, CHILD, "idle");
+          client.noticeSeen();
+          expect(listener.mock.calls).toEqual([["busy"], ["idle"]]);
+        });
+
+        it("goes idle as usual when no child runs at the turn's end", () => {
+          const { client, mock, listener } = withChildren([bgChild]);
+          status(mock, ROOT, "busy");
+          client.holdBusy(true);
+          status(mock, ROOT, "idle");
+          client.noticeSeen();
+          expect(listener.mock.calls).toEqual([["busy"], ["idle"]]);
+        });
+
+        it("leaves a plain idle alone when seen", () => {
+          const { client, mock, listener } = withChildren([bgChild]);
+          status(mock, ROOT, "busy");
+          status(mock, CHILD, "busy");
+          status(mock, ROOT, "idle");
+          client.noticeSeen();
           expect(listener.mock.calls).toEqual([["busy"], ["idle"]]);
         });
       });

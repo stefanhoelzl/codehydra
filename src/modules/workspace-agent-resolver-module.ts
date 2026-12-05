@@ -29,6 +29,7 @@ import { RESTART_AGENT_OPERATION_ID } from "../intents/restart-agent";
 import { SEND_AGENT_MESSAGE_OPERATION_ID } from "../intents/send-agent-message";
 import { AGENT_LIFECYCLE_OPERATION_ID } from "../intents/agent-lifecycle";
 import { AGENT_HOLD_BUSY_OPERATION_ID } from "../intents/agent-hold-busy";
+import { AGENT_NOTICE_SEEN_OPERATION_ID } from "../intents/agent-notice-seen";
 import { VSCODE_MODAL_CHANGED_OPERATION_ID } from "../intents/vscode-modal-changed";
 import { defineHooks, type HookHandlerOf } from "../intents/declarations";
 import type { WorkspaceRegistry } from "./workspace-registry-module";
@@ -178,6 +179,9 @@ export function createWorkspaceAgentResolverModule(deps: WorkspaceAgentResolverD
       },
       [AGENT_HOLD_BUSY_OPERATION_ID]: {
         hold: makeResolverHandler(deps),
+      },
+      [AGENT_NOTICE_SEEN_OPERATION_ID]: {
+        seen: makeResolverHandler(deps),
       },
       [VSCODE_MODAL_CHANGED_OPERATION_ID]: {
         modal: makeResolverHandler(deps),

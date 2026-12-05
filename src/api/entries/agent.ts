@@ -164,20 +164,33 @@ export function agentEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
       "that ends with no `[bg]` work left running goes idle as usual. Otherwise the value " +
       "stands until the agent provider next pushes a status change of its own: sent while " +
       "the agent is idle it sticks until the agent next does something, and idle sent " +
-      "mid-turn is replaced by the next hook event.",
+      "mid-turn is replaced by the next hook event. busy with notify is for a turn that " +
+      "ends on an update for the user while background work runs on (`[bg]` or not): the " +
+      "turn's end reads idle, so the user is told, and once they have seen the workspace and " +
+      "moved on it reads busy until the next prompt. Never after a question.",
     input: z.object({
       ...targetFields,
       status: z.enum(["idle", "busy"]).describe("Status to report"),
+      notify: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "With busy: tell the user first — the turn's end reads idle, busy once they have seen it"
+        ),
     }),
     requiresWorkspace: true,
     handler: async (ctx, input) => {
       const busy = input.status === "busy";
+      if (input.notify && !busy) {
+        throw new ApiError("usage", "notify goes with busy: an idle turn end already notifies.");
+      }
       const workspaceRef = await targetOf(ctx, input);
       if (busy) {
         // Before the nudge: the provider keeps the turn's end from going idle.
         await dispatcher.dispatch<AgentHoldBusyIntent>({
           type: INTENT_AGENT_HOLD_BUSY,
-          payload: { workspaceRef },
+          payload: { workspaceRef, notify: input.notify },
         });
       }
       await dispatcher.dispatch<UpdateAgentStatusIntent>({

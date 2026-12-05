@@ -43,6 +43,7 @@ import {
   registeredHooks,
 } from "./types";
 import {
+  deriveNoticeSeen,
   deriveStatus,
   INITIAL_BACKGROUND_OWNERS,
   INITIAL_HOOK_FLAGS,
@@ -950,13 +951,40 @@ export class ClaudeCodeServerManager implements AgentServerManager {
   /**
    * Hold the workspace busy across the main agent's coming Stop while `[bg]`
    * work still runs (`ch ws status set busy`; see `holdBusy` in hook-status.ts).
-   * A no-op for unknown workspaces.
+   * With `notify`, that Stop goes idle as a notice first, and the workspace
+   * turns busy once the user has seen it ({@link noticeSeen}). A no-op for
+   * unknown workspaces.
    */
-  holdBusy(workspaceRef: WorkspaceRef): void {
+  holdBusy(workspaceRef: WorkspaceRef, notify: boolean): void {
     const state = this.workspaces.get(workspaceRef);
     if (state === undefined) return;
-    state.flags = { ...state.flags, holdBusy: true };
-    this.logger.scoped({ workspace: workspaceRef }).debug("Holding busy until the next prompt");
+    state.flags = { ...state.flags, holdBusy: true, holdNotify: notify };
+    this.logger
+      .scoped({ workspace: workspaceRef })
+      .debug(
+        notify
+          ? "Holding busy after a notice until the next prompt"
+          : "Holding busy until the next prompt"
+      );
+  }
+
+  /**
+   * The user saw the workspace idle and moved on. A pending notice (see
+   * `deriveNoticeSeen` in hook-status.ts) turns it busy; any other idle stays.
+   * A no-op for unknown workspaces.
+   */
+  noticeSeen(workspaceRef: WorkspaceRef): void {
+    const state = this.workspaces.get(workspaceRef);
+    if (state === undefined) return;
+    const result = deriveNoticeSeen(state.flags);
+    if (result === null) return;
+    state.flags = result.flags;
+    this.logger
+      .scoped({ workspace: workspaceRef })
+      .debug("Notice seen; busy until the next prompt");
+    if (result.status !== state.status) {
+      this.changeStatus(workspaceRef, state, result.status, "NoticeSeen");
+    }
   }
 
   /**
@@ -1049,6 +1077,10 @@ export class ClaudeCodeServerManager implements AgentServerManager {
           "Idle suppressed for background tasks",
           suppression.tasks !== undefined ? { tasks: suppression.tasks } : undefined
         );
+      } else if (suppression.reason === "notice") {
+        log.debug("Idle as a notice beside background tasks (status set busy --notify)", {
+          tasks: suppression.tasks,
+        });
       } else if (suppression.reason === "held-busy") {
         log.debug("Idle held off beside [bg] tasks (status set busy)", {
           tasks: suppression.tasks,
@@ -1083,7 +1115,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     workspaceRef: WorkspaceRef,
     state: WorkspaceState,
     newStatus: AgentActivity,
-    hookName: ClaudeCodeHookName | "StartupTimeout"
+    hookName: ClaudeCodeHookName | "StartupTimeout" | "NoticeSeen"
   ): void {
     const oldStatus = state.status;
     state.status = newStatus;

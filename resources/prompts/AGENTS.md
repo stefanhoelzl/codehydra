@@ -1,6 +1,6 @@
 # Agent system prompt (`resources/prompts/`)
 
-What every agent session is told about its environment: busy/idle, `[bg]` for background sub-agents and `ch ws status set busy` to wait on one (only when no user response is awaited), `ch --help` / `ch guide` for help, pages go to `ch ws browser` (logins excepted), worktree ownership, a stale `index.lock` (survives a retry with no git process running: delete it, else give the user its path), operator-driven delegation; background shells via `ch bg` and `[bg]` for workflows (`meta.description`) for Claude only.
+What every agent session is told about its environment: busy/idle, `[bg]` for background sub-agents and `ch ws status set busy` to wait on one (only when no user response is awaited), `--notify` to end on a progress update while background work runs, `ch --help` / `ch guide` for help, pages go to `ch ws browser` (logins excepted), worktree ownership, a stale `index.lock` (survives a retry with no git process running: delete it, else give the user its path), operator-driven delegation; background shells via `ch bg` and `[bg]` for workflows (`meta.description`) for Claude only.
 
 ## Build
 

@@ -111,6 +111,10 @@ import {
   type WakeWorkspaceIntent,
   type WakeWorkspacePayload,
 } from "../../intents/wake-workspace";
+import {
+  INTENT_AGENT_NOTICE_SEEN,
+  type AgentNoticeSeenIntent,
+} from "../../intents/agent-notice-seen";
 import { isShortcutKey } from "../../shared/shortcuts";
 import type { AggregatedAgentStatus, UIMode } from "../../shared/ipc";
 import { ApiIpcChannels } from "../../shared/ipc";
@@ -643,19 +647,45 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
   const fresh = new Set<WorkspaceRef>();
   /** The window has OS focus; seeded and tracked from app start. */
   let windowFocused = false;
+  /**
+   * Idle workspaces the user has seen since they last turned idle. Leaving
+   * one tells its agent (agent:notice-seen): an idle that was a notice
+   * (`ch ws status set busy --notify`) then turns busy.
+   */
+  const seenIdle = new Set<WorkspaceRef>();
+  /** The active workspace as of the last push, to notice the user leaving it. */
+  let lastActiveRef: WorkspaceRef | null = null;
 
   function trackFresh(
     ref: WorkspaceRef,
     previous: AggregatedAgentStatus | undefined,
     next: AggregatedAgentStatus | undefined
   ): void {
-    if (next?.status !== "idle") fresh.delete(ref);
-    else if (previous?.status !== "idle") fresh.add(ref);
+    if (next?.status !== "idle") {
+      fresh.delete(ref);
+      seenIdle.delete(ref);
+    } else if (previous?.status !== "idle") {
+      fresh.add(ref);
+      seenIdle.delete(ref);
+    }
   }
 
   /** The active workspace, in a focused window, is seen: it is not fresh. */
   function markActiveSeen(): void {
-    if (windowFocused && model.activeRef !== null) fresh.delete(model.activeRef);
+    if (!windowFocused || model.activeRef === null) return;
+    fresh.delete(model.activeRef);
+    if (agents.statuses.get(model.activeRef)?.status === "idle") seenIdle.add(model.activeRef);
+  }
+
+  /**
+   * The user left the workspace shown at the last push: if they saw it idle,
+   * tell its agent, so an idle that was only a notice turns busy.
+   */
+  function noticeLeftSeen(): void {
+    const left = lastActiveRef;
+    lastActiveRef = model.activeRef;
+    if (left === null || left === model.activeRef || !seenIdle.delete(left)) return;
+    dispatchDetached({ type: INTENT_AGENT_NOTICE_SEEN, payload: { workspaceRef: left } });
   }
   /**
    * Deletion lifecycle keyed by workspace ref (absent = not deleting). The
@@ -1153,7 +1183,8 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
     pushScheduled = false;
     // Every change that can make a workspace seen (a switch, the window
     // gaining focus, an agent finishing under the user's eyes) pushes, so
-    // settling it here covers them all.
+    // settling it here covers them all. So does every switch away.
+    noticeLeftSeen();
     markActiveSeen();
     const snapshot = buildSnapshot();
     deps.viewManager.sendToUI(ApiIpcChannels.UI_STATE, snapshot);
@@ -1176,6 +1207,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
       | SwitchWorkspaceIntent
       | HibernateWorkspaceIntent
       | WakeWorkspaceIntent
+      | AgentNoticeSeenIntent
   ): void {
     const handle = deps.dispatcher.dispatch(intent);
     void handle.catch((error: unknown) => {

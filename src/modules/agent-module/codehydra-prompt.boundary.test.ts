@@ -91,6 +91,12 @@ describe("composed agent system prompts", () => {
       expect(get()).toContain("only if you await no response from the user");
     });
 
+    it("tells how to report progress while background work runs", () => {
+      // `status set busy --notify`: the turn's end reads idle so the user is
+      // told, then busy once they have seen it.
+      expect(get()).toContain("progress update while background work runs, add `--notify`");
+    });
+
     it("stays within the word budget", () => {
       expect(countWords(get())).toBeLessThanOrEqual(MAX_WORDS);
     });

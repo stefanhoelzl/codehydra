@@ -87,21 +87,22 @@ CodeHydra uses an abstraction layer to support multiple AI coding agents. Everyt
 
 `createAgentModule(provider, deps)` (`src/modules/agent-module/agent-module.ts`) returns an `IntentModule` that is a thin adapter: every hook handler delegates to the `AgentModuleProvider`. One module instance is registered per agent type in the composition root (`src/main.ts`).
 
-| Operation              | Hook Points                               | Responsibility                                             |
-| ---------------------- | ----------------------------------------- | ---------------------------------------------------------- |
-| `app:start`            | `before-ready`, `check-deps`, `start`     | Script declarations, binary preflight, MCP port capture    |
-| `app:ready`            | `available-agents`                        | Report agent availability for the picker                   |
-| `app:shutdown`         | `stop`                                    | Dispose provider, cleanup status subscription              |
-| `setup`                | `register-agents`, `save-agent`, `binary` | Agent selection UI, config persistence, binary download    |
-| `open-workspace`       | `setup`                                   | Start server, wait for provider, prompt plumbing, env vars |
-| `delete-workspace`     | `shutdown`                                | Stop server, clear per-workspace tracking                  |
-| `hibernate-workspace`  | `shutdown`                                | Best-effort server stop (errors not propagated)            |
-| `get-workspace-status` | `get`                                     | Return agent status                                        |
-| `get-agent-session`    | `get`                                     | Return session info                                        |
-| `restart-agent`        | `restart`                                 | Restart agent server                                       |
-| `agent-lifecycle`      | `lifecycle`                               | Terminal open/close transitions (reported by the sidekick) |
-| `agent-hold-busy`      | `hold`                                    | Hold busy across the turn's end beside `[bg]` work         |
-| `vscode-modal-changed` | `modal`                                   | Park the workspace on idle while a question is open        |
+| Operation              | Hook Points                               | Responsibility                                               |
+| ---------------------- | ----------------------------------------- | ------------------------------------------------------------ |
+| `app:start`            | `before-ready`, `check-deps`, `start`     | Script declarations, binary preflight, MCP port capture      |
+| `app:ready`            | `available-agents`                        | Report agent availability for the picker                     |
+| `app:shutdown`         | `stop`                                    | Dispose provider, cleanup status subscription                |
+| `setup`                | `register-agents`, `save-agent`, `binary` | Agent selection UI, config persistence, binary download      |
+| `open-workspace`       | `setup`                                   | Start server, wait for provider, prompt plumbing, env vars   |
+| `delete-workspace`     | `shutdown`                                | Stop server, clear per-workspace tracking                    |
+| `hibernate-workspace`  | `shutdown`                                | Best-effort server stop (errors not propagated)              |
+| `get-workspace-status` | `get`                                     | Return agent status                                          |
+| `get-agent-session`    | `get`                                     | Return session info                                          |
+| `restart-agent`        | `restart`                                 | Restart agent server                                         |
+| `agent-lifecycle`      | `lifecycle`                               | Terminal open/close transitions (reported by the sidekick)   |
+| `agent-hold-busy`      | `hold`                                    | Hold busy across the turn's end beside `[bg]` work           |
+| `agent-notice-seen`    | `seen`                                    | The user saw an idle workspace and left: a notice turns busy |
+| `vscode-modal-changed` | `modal`                                   | Park the workspace on idle while a question is open          |
 
 Provider initialization is lazy: it happens on the first `open-workspace` for the configured agent, using the MCP port captured during `app:start`.
 
@@ -365,6 +366,23 @@ on a `[bg]` sub-agent would read idle. `agent.status.set busy` therefore dispatc
 - **OpenCode**: the client's `holdBusy()`. The root's next busy→idle consumes it: while a
   `[bg]` child session is still busy, the workspace stays busy until the root turns busy
   again or no `[bg]` child is busy any more. The root turning busy first drops it.
+
+**Telling the user first** (`ch ws status set busy --notify`). The hold carries `notify`
+(`agent:hold-busy` payload). The turn's end it is consumed by goes **idle** while any
+background work runs — `[bg]` or not — so the update chimes and gets the halo, and leaves
+a pending notice. The presenter sends `agent:notice-seen` (hook `seen`, resolved like
+`hold`) when the user switches away from a workspace they saw idle (shown while the window
+had focus, the halo's rule; `seenIdle`, `presentation-module.ts`); the provider's
+`noticeSeen(ref)` turns a pending notice busy and ignores any other idle. With no background
+work left at the turn's end it goes idle with no notice.
+
+- **Claude**: `holdNotify` arms with `holdBusy`; the consuming `Stop` sets `noticePending`
+  and `idleBesideBackgroundAgents` (so the sub-agents' hooks, unmarked ones included, are
+  ignored while it waits). `deriveNoticeSeen` (`hook-status.ts`) turns it into the held
+  state (`busyForBackgroundTasks`). The main agent working again drops it.
+- **OpenCode**: the client's `noticePending`, set at the root's busy→idle while any child is
+  busy; `noticeSeen()` turns it into `holding` (or busy for unmarked children). Dropped when
+  the root turns busy or no child is busy any more.
 
 A `Stop`/`StopFailure` that carries an `agent_id` is a **sub-agent's** turn end (the main
 agent's `Stop` has none) and is ignored for the workspace status entirely.

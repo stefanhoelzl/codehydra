@@ -202,11 +202,16 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
 
   /**
    * Hold the workspace busy across the root session's coming idle while `[bg]`
-   * child sessions still run (`ch ws status set busy`). A no-op before the
-   * client exists.
+   * child sessions still run (`ch ws status set busy`); with `notify`, idle
+   * first until the user has seen it. A no-op before the client exists.
    */
-  holdBusy(): void {
-    this.client?.holdBusy();
+  holdBusy(notify: boolean): void {
+    this.client?.holdBusy(notify);
+  }
+
+  /** The user saw the workspace idle and moved on (see the client's noticeSeen). */
+  noticeSeen(): void {
+    this.client?.noticeSeen();
   }
 
   /**
