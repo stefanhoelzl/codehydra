@@ -126,7 +126,6 @@ function createMockWorkspaceProvider(): MockWorkspaceProvider {
 
 interface MockServerManager {
   startServer: (workspacePath: string) => Promise<number>;
-  setInitialPrompt?: (workspacePath: string, config: unknown) => Promise<void>;
 }
 
 function createMockServerManager(opts?: { throwOnStart?: boolean }): MockServerManager {
@@ -137,7 +136,6 @@ function createMockServerManager(opts?: { throwOnStart?: boolean }): MockServerM
       }
       return 9090;
     },
-    setInitialPrompt: vi.fn(),
   };
 }
 
@@ -326,15 +324,8 @@ function createTestSetup(opts?: TestSetupOptions): TestSetup {
         setup: {
           handler: async (ctx: HookContext): Promise<HookOutput<SetupHookResult>> => {
             const setupCtx = ctx as SetupHookInput;
-            const intent = ctx.intent as OpenWorkspaceIntent;
 
             await serverManager.startServer(setupCtx.workspacePath);
-
-            if (intent.payload.agent?.prompt && serverManager.setInitialPrompt) {
-              await serverManager.setInitialPrompt(setupCtx.workspacePath, {
-                prompt: intent.payload.agent.prompt,
-              });
-            }
 
             return { result: { envVars } };
           },

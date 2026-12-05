@@ -24,7 +24,7 @@ import type {
   RestartServerResult,
   AgentActivity,
   McpConfig,
-  AgentPromptConfig,
+  AgentLaunchConfig,
   AgentMessage,
   AgentMessageOptions,
 } from "../types";
@@ -294,21 +294,10 @@ export interface WorkspaceState {
   reportedTitle?: string;
   /** The transcript the session's title is read from (see {@link TranscriptTracking}). */
   transcript?: TranscriptTracking;
-  /** Path to the initial prompt file (for getInitialPromptPath) */
-  initialPromptPath?: Path;
+  /** Path to the launch config file (for getLaunchConfigPath) */
+  launchConfigPath?: Path;
   /** Path to the no-session marker file (for getNoSessionMarkerPath) */
   noSessionMarkerPath?: Path;
-  /**
-   * Armed when WrapperStart reads busy for an initial prompt, cleared by
-   * SessionStart. Firing means `claude` is waiting on the user before its
-   * session starts (the folder trust dialog), so the workspace goes idle.
-   */
-  startupTimer?: ReturnType<typeof setTimeout>;
-  /**
-   * Called by the first SessionStart after the initial prompt file was written:
-   * the session the wrapper launched with the prompt is up.
-   */
-  onInitialPromptDelivered?: () => void;
 }
 
 /**
@@ -386,13 +375,6 @@ export interface ClaudeCodeServerManagerDeps {
  * not yet announced its inbox (SessionStart): the TUI is booting.
  */
 const STARTING_AGENT_WAIT_MS = 30_000;
-
-/**
- * How long a workspace with an initial prompt reads busy before its session
- * starts. Claude fires no hook while a dialog blocks its startup (folder trust),
- * so past this the workspace goes idle: it is waiting on the user.
- */
-const STARTUP_BUSY_TIMEOUT_MS = 60_000;
 
 /**
  * Claude Code Server Manager implementation.
@@ -514,7 +496,6 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     }
 
     // Remove workspace
-    clearTimeout(state.startupTimer);
     this.workspaces.delete(workspaceRef);
     this.inboxWaiters.notify();
 
@@ -553,7 +534,6 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     // leaves a running `claude` alone, so its inbox is still the one to use.
     const savedCallbacks = state.statusCallbacks;
     const savedInbox = state.inbox;
-    clearTimeout(state.startupTimer);
 
     // Fire stopped callback with isRestart=true
     for (const callback of this.stoppedCallbacks) {
@@ -696,7 +676,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
 
     await this.localSocketClient.send(inbox.socketPath, inboxPayload(message, inbox.token));
     this.logger.scoped({ workspace: workspaceRef }).info("Message delivered to Claude inbox", {
-      from: message.from,
+      from: message.from ?? "(the user)",
       length: message.text.length,
     });
   }
@@ -720,40 +700,28 @@ export class ClaudeCodeServerManager implements AgentServerManager {
   }
 
   /**
-   * Set the initial prompt for a workspace.
-   * Creates a temp directory and writes the prompt config to a JSON file.
-   * The wrapper script will read and delete this file on first invocation.
+   * Set the launch config (model, permission mode, named agent) for a
+   * workspace's first `claude`. Creates a temp directory and writes the config
+   * to a JSON file, which the wrapper reads and deletes on first invocation.
+   * The initial prompt is not in it: it reaches the session as a message.
    *
    * @param workspaceRef - The workspace
    * @param config - Resolved agent launch configuration
-   * @param onDelivered - Called on the first SessionStart after the file is written
    */
-  async setInitialPrompt(
-    workspaceRef: WorkspaceRef,
-    config: AgentPromptConfig,
-    onDelivered?: () => void
-  ): Promise<void> {
+  async setLaunchConfig(workspaceRef: WorkspaceRef, config: AgentLaunchConfig): Promise<void> {
     const log = this.logger.scoped({ workspace: workspaceRef });
     const state = this.workspaces.get(workspaceRef);
 
     if (!state) {
-      log.warn("setInitialPrompt called for unknown workspace");
+      log.warn("setLaunchConfig called for unknown workspace");
       return;
     }
 
     try {
-      // Create temp directory for the initial prompt file
-      const tempDir = await this.fileSystem.mkdtemp("codehydra-initial-prompt-");
+      const tempDir = await this.fileSystem.mkdtemp("codehydra-launch-config-");
 
       // Build JSON content - extract modelID from model if present
-      const jsonContent: {
-        prompt: string;
-        model?: string;
-        permissionMode?: string;
-        agentName?: string;
-      } = {
-        prompt: config.prompt ?? "",
-      };
+      const jsonContent: { model?: string; permissionMode?: string; agentName?: string } = {};
       if (config.model !== undefined) {
         jsonContent.model = config.model.modelID;
       }
@@ -764,39 +732,26 @@ export class ClaudeCodeServerManager implements AgentServerManager {
         jsonContent.agentName = config.agentName;
       }
 
-      // Write the initial prompt file
-      const promptFilePath = new Path(tempDir, "initial-prompt.json");
-      await this.fileSystem.writeFile(promptFilePath, JSON.stringify(jsonContent, null, 2));
+      const configFilePath = new Path(tempDir, "launch-config.json");
+      await this.fileSystem.writeFile(configFilePath, JSON.stringify(jsonContent, null, 2));
+      state.launchConfigPath = configFilePath;
 
-      // Store the path for later retrieval
-      state.initialPromptPath = promptFilePath;
-
-      // Show "busy" on the first WrapperStart only when there is a prompt for
-      // the agent to process. Permission mode is irrelevant (even plan mode
-      // works on the prompt); an empty prompt (e.g. only an agent or permission
-      // mode was chosen) has nothing to run, so it starts "idle".
-      state.flags = { ...state.flags, busyOnWrapperStart: (config.prompt ?? "").trim() !== "" };
-
-      if (onDelivered !== undefined) {
-        state.onInitialPromptDelivered = onDelivered;
-      }
-
-      log.info("Initial prompt file created", { path: promptFilePath.toString() });
+      log.info("Launch config file created", { path: configFilePath.toString() });
     } catch (error) {
-      log.error("Failed to create initial prompt file", undefined, toError(error));
-      // Don't throw - initial prompt is optional, workspace should still work
+      log.error("Failed to create launch config file", undefined, toError(error));
+      // Don't throw - the launch config is optional, workspace should still work
     }
   }
 
   /**
-   * Get the path to the initial prompt file for a workspace.
-   * Returns undefined if no initial prompt was set.
+   * Get the path to the launch config file for a workspace.
+   * Returns undefined if no launch config was set.
    *
    * @param workspaceRef - The workspace
-   * @returns Path to the initial prompt file, or undefined
+   * @returns Path to the launch config file, or undefined
    */
-  getInitialPromptPath(workspaceRef: WorkspaceRef): Path | undefined {
-    return this.workspaces.get(workspaceRef)?.initialPromptPath;
+  getLaunchConfigPath(workspaceRef: WorkspaceRef): Path | undefined {
+    return this.workspaces.get(workspaceRef)?.launchConfigPath;
   }
 
   /**
@@ -1089,18 +1044,12 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     } else if (hookName === "SessionEnd" || hookName === "WrapperEnd") {
       delete state.inbox;
     }
-    if (hookName === "SessionStart" && state.onInitialPromptDelivered !== undefined) {
-      const onDelivered = state.onInitialPromptDelivered;
-      delete state.onInitialPromptDelivered;
-      onDelivered();
-    }
     // Before deriveStatus: ownership is learned from sub-agent hooks it ignores.
     state.backgroundOwners = trackBackgroundOwners(state.backgroundOwners, hookName, payload);
     const result = deriveStatus(
       {
         flags: state.flags,
         status: state.status,
-        startupTimerArmed: state.startupTimer !== undefined,
         optedOutShells: state.backgroundOwners.optedOutShells,
       },
       hookName,
@@ -1126,15 +1075,6 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     state.flags = result.flags;
     // A closed terminal ends any wait for a `claude` that was still starting.
     if (hookName === "WrapperEnd") this.inboxWaiters.notify();
-    if (result.startupTimer === "arm") {
-      state.startupTimer = setTimeout(
-        () => this.handleStartupTimeout(workspaceRef, state),
-        STARTUP_BUSY_TIMEOUT_MS
-      );
-    } else if (result.startupTimer === "clear") {
-      clearTimeout(state.startupTimer);
-      delete state.startupTimer;
-    }
     for (const suppression of result.suppressed) {
       if (suppression.reason === "background-tasks") {
         log.debug(
@@ -1259,7 +1199,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     workspaceRef: WorkspaceRef,
     state: WorkspaceState,
     newStatus: AgentActivity,
-    hookName: ClaudeCodeHookName | "StartupTimeout" | "NoticeSeen"
+    hookName: ClaudeCodeHookName | "NoticeSeen"
   ): void {
     const oldStatus = state.status;
     state.status = newStatus;
@@ -1273,29 +1213,10 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       callback(newStatus);
     }
 
-    // When status becomes idle, or WrapperStart fires (even if busy due to initial prompt),
-    // mark the workspace active.
+    // When status becomes idle, or WrapperStart fires, mark the workspace active.
     if (hookName === "WrapperStart" || newStatus === "idle") {
       this.markActiveHandler?.(workspaceRef);
     }
-  }
-
-  /**
-   * The session of a workspace with an initial prompt has not started within
-   * STARTUP_BUSY_TIMEOUT_MS of its terminal opening. Claude is blocked on the
-   * user before its session starts (the folder trust dialog), so read idle.
-   * `busyOnWrapperStart` stays set: once the user answers, SessionStart turns
-   * the workspace busy again for the prompt it then runs.
-   */
-  private handleStartupTimeout(workspaceRef: WorkspaceRef, state: WorkspaceState): void {
-    delete state.startupTimer;
-    if (this.workspaces.get(workspaceRef) !== state || state.status !== "busy") {
-      return;
-    }
-    this.logger
-      .scoped({ workspace: workspaceRef })
-      .info("Session not started, waiting on the user", { timeoutMs: STARTUP_BUSY_TIMEOUT_MS });
-    this.changeStatus(workspaceRef, state, "idle", "StartupTimeout");
   }
 
   /**

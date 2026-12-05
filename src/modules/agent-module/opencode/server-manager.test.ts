@@ -113,7 +113,7 @@ describe("OpenCodeServerManager", () => {
       ]);
     });
 
-    it("fires onServerStarted callback with ref, port, and undefined pending prompt", async () => {
+    it("fires onServerStarted callback with ref and port", async () => {
       const callback = vi.fn();
       manager.onServerStarted(callback);
 
@@ -121,7 +121,7 @@ describe("OpenCodeServerManager", () => {
         binary: TEST_BINARY,
       });
 
-      expect(callback).toHaveBeenCalledWith(refOf("/workspace/feature-a"), 14001, undefined);
+      expect(callback).toHaveBeenCalledWith(refOf("/workspace/feature-a"), 14001);
     });
 
     it("throws when port allocation fails", async () => {

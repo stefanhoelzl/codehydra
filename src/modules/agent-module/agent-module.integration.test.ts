@@ -38,10 +38,13 @@ import { APP_SHUTDOWN_OPERATION_ID, INTENT_APP_SHUTDOWN } from "../../intents/ap
 import { SETUP_OPERATION_ID } from "../../intents/setup";
 import type { BinaryHookInput, SetupProgressPayload } from "../../intents/setup";
 import {
+  EVENT_WORKSPACE_CREATED,
   INTENT_OPEN_WORKSPACE,
   OPEN_WORKSPACE_OPERATION_ID,
   setupResultSchema,
 } from "../../intents/open-workspace";
+import type { IntentModule } from "../../intents/lib/module";
+import type { DomainEvent } from "../../intents/lib/types";
 import type { SetupHookInput, OpenWorkspaceIntent } from "../../intents/open-workspace";
 import {
   CAPABILITY_AGENT_STOPPED,
@@ -69,6 +72,8 @@ import type { RestartAgentHookResult } from "../../intents/restart-agent";
 import {
   SEND_AGENT_MESSAGE_OPERATION_ID,
   INTENT_SEND_AGENT_MESSAGE,
+  type SendAgentMessageIntent,
+  type SendAgentMessageResult,
   type SendHookResult,
 } from "../../intents/send-agent-message";
 import {
@@ -377,8 +382,15 @@ function createTestSetup(
 
   // Workspace metadata, as written through the module's workspace:set-metadata dispatches.
   const metadata = new Map<string, string>();
+  // The messages the module sent through agent:send-message, and what each send answers.
+  const messages: SendAgentMessageIntent["payload"][] = [];
+  const sendResults: SendAgentMessageResult[] = [];
   const mockDispatcher = {
     dispatch: vi.fn(async (intent: { type: string; payload: unknown }) => {
+      if (intent.type === INTENT_SEND_AGENT_MESSAGE) {
+        messages.push(intent.payload as SendAgentMessageIntent["payload"]);
+        return sendResults.shift() ?? { sent: true };
+      }
       if (intent.type !== INTENT_SET_METADATA) return undefined;
       const { key, value } = intent.payload as SetMetadataIntent["payload"];
       if (value === null) metadata.delete(key);
@@ -414,9 +426,21 @@ function createTestSetup(
     dispatcher,
     agentModule,
     metadata,
+    messages,
+    sendResults,
     machine,
     processRunner,
   };
+}
+
+/** Tell the module the test workspace is open, as workspace:open's last step does. */
+async function announceCreated(agentModule: IntentModule): Promise<void> {
+  const handler = agentModule.events?.[EVENT_WORKSPACE_CREATED]?.handler;
+  if (handler === undefined) throw new Error("the agent module does not handle workspace:created");
+  await handler({
+    type: EVENT_WORKSPACE_CREATED,
+    payload: { workspaceRef: TEST_WS_REF },
+  } as unknown as DomainEvent);
 }
 
 /** Run app:start's "start" hook point with `apiPort` as the capability. */
@@ -937,7 +961,7 @@ describe("createAgentModule", () => {
       expect(result!.envVars).toEqual({ CLAUDE_PORT: "8080" });
     });
 
-    it("passes initial prompt to startWorkspace when provided in intent", async () => {
+    it("passes a typed arm's launch options to startWorkspace, never its prompt", async () => {
       const { dispatcher, agentConfig, mockProvider } = createTestSetup();
       await activateModule(dispatcher, agentConfig);
 
@@ -947,21 +971,20 @@ describe("createAgentModule", () => {
         projectId: "test-12345678",
         workspaceName: "feature-1",
         base: "main",
-        agent: { type: "default", prompt: "Hello Claude" },
+        agent: { type: "claude", prompt: "Hello Claude", permissionMode: "plan" },
       });
 
       expect(mockProvider.startWorkspace).toHaveBeenCalledWith(
         TEST_WS_REF,
         testPath("/test/workspace"),
         {
-          initialPrompt: { prompt: "Hello Claude" },
-          onInitialPromptDelivered: expect.any(Function),
+          launch: { permissionMode: "plan" },
           isNewWorkspace: true,
         }
       );
     });
 
-    describe("pending initial prompt (survives a restart)", () => {
+    describe("initial prompt (sent as a message once the workspace is open)", () => {
       const PENDING_KEY = "agent.pending-prompt";
       const spec = { type: "claude", prompt: "Review PR #65", permissionMode: "plan" } as const;
 
@@ -1013,39 +1036,94 @@ describe("createAgentModule", () => {
         expect(JSON.parse(storedAtStart!)).toEqual(spec);
       });
 
-      it("clears it once the agent has taken the prompt over", async () => {
-        const { dispatcher, mockProvider, metadata } = await setup();
+      it("sends nothing until the workspace is open", async () => {
+        const { dispatcher, messages } = await setup();
+
         await openNew(dispatcher, spec);
 
-        startOptions(mockProvider).onInitialPromptDelivered!();
+        expect(messages).toEqual([]);
+      });
 
+      it("sends the prompt as the user's own message once open, then clears it", async () => {
+        const { dispatcher, agentModule, messages, metadata } = await setup();
+        await openNew(dispatcher, spec);
+
+        await announceCreated(agentModule);
+
+        await vi.waitFor(() => expect(metadata.has(PENDING_KEY)).toBe(false));
+        // No sender: the agent gets the user's words, not a message from CodeHydra.
+        expect(messages).toEqual([
+          { workspaceRef: TEST_WS_REF, text: "Review PR #65", wake: true },
+        ]);
+      });
+
+      it("carries a named agent and a model on the message, for an agent applying them per message", async () => {
+        const { dispatcher, agentModule, messages } = await setup();
+        const model = { providerID: "anthropic", modelID: "claude-4" };
+        await openNew(dispatcher, { type: "claude", prompt: "Hi", agentName: "coder", model });
+
+        await announceCreated(agentModule);
+
+        await vi.waitFor(() => expect(messages).toHaveLength(1));
+        expect(messages[0]).toEqual({
+          workspaceRef: TEST_WS_REF,
+          text: "Hi",
+          wake: true,
+          model,
+          agentName: "coder",
+        });
+      });
+
+      it("offers the prompt again while the agent does not take it, keeping it pending meanwhile", async () => {
+        const { dispatcher, agentModule, messages, metadata, sendResults } = await setup();
+        sendResults.push({ sent: false, reason: "not up yet" }, { sent: false });
+        await openNew(dispatcher, spec);
+
+        await announceCreated(agentModule);
+
+        await vi.waitFor(() => expect(messages).toHaveLength(3));
         await vi.waitFor(() => expect(metadata.has(PENDING_KEY)).toBe(false));
       });
 
-      it("stores nothing for a workspace created without a prompt", async () => {
-        const { dispatcher, mockProvider, metadata } = await setup();
-        await openNew(dispatcher);
+      it("leaves the prompt pending for the next open when the agent never takes it", async () => {
+        const { dispatcher, agentModule, messages, metadata, sendResults } = await setup();
+        for (let i = 0; i < 5; i++) sendResults.push({ sent: false });
+        await openNew(dispatcher, spec);
 
-        expect(metadata.has(PENDING_KEY)).toBe(false);
-        expect(startOptions(mockProvider).onInitialPromptDelivered).toBeUndefined();
+        await announceCreated(agentModule);
+
+        await vi.waitFor(() => expect(messages).toHaveLength(5));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(messages).toHaveLength(5);
+        expect(metadata.get(PENDING_KEY)).toBe(JSON.stringify(spec));
       });
 
-      it("hands a reopened workspace its undelivered prompt, as a new workspace", async () => {
-        const { dispatcher, mockProvider, metadata } = await setup();
+      it("stores and sends nothing for a workspace created without a prompt", async () => {
+        const { dispatcher, agentModule, messages, metadata } = await setup();
+        await openNew(dispatcher, { type: "claude", permissionMode: "plan" });
+
+        await announceCreated(agentModule);
+
+        expect(metadata.has(PENDING_KEY)).toBe(false);
+        expect(messages).toEqual([]);
+      });
+
+      it("sends a reopened workspace its undelivered prompt, starting it as a new workspace", async () => {
+        const { dispatcher, agentModule, mockProvider, messages, metadata } = await setup();
         metadata.set(PENDING_KEY, JSON.stringify(spec));
 
         await reopen(dispatcher, { [PENDING_KEY]: JSON.stringify(spec) });
 
         expect(startOptions(mockProvider)).toEqual({
-          initialPrompt: { prompt: "Review PR #65", permissionMode: "plan" },
-          onInitialPromptDelivered: expect.any(Function),
+          launch: { permissionMode: "plan" },
           isNewWorkspace: true,
         });
-        // Still pending until the agent takes it over.
+        // Still pending until the agent takes it.
         expect(metadata.get(PENDING_KEY)).toBe(JSON.stringify(spec));
 
-        startOptions(mockProvider).onInitialPromptDelivered!();
+        await announceCreated(agentModule);
         await vi.waitFor(() => expect(metadata.has(PENDING_KEY)).toBe(false));
+        expect(messages.map((m) => m.text)).toEqual(["Review PR #65"]);
       });
 
       it("drops an unreadable pending prompt instead of keeping it forever", async () => {

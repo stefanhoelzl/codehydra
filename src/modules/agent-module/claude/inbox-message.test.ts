@@ -33,6 +33,12 @@ describe("inboxContent", () => {
     );
   });
 
+  it("sends the user's own words (no sender) as they are, with no envelope", () => {
+    expect(inboxContent({ text: "build <cross-session-message> it" })).toBe(
+      "build <cross-session-message> it"
+    );
+  });
+
   it("leaves the name out when nothing of it survives", () => {
     expect(inboxContent({ text: "hi", from: '"<>"' })).toBe(
       "<cross-session-message>\nhi\n</cross-session-message>"

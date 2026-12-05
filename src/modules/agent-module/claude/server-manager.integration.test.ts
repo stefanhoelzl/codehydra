@@ -1436,240 +1436,73 @@ describe("ClaudeCodeServerManager integration", () => {
     });
   });
 
-  describe("initial prompt", () => {
-    it("setInitialPrompt stores path retrievable via getInitialPromptPath", async () => {
+  describe("launch config", () => {
+    it("setLaunchConfig stores path retrievable via getLaunchConfigPath", async () => {
       await serverManager.startServer(FEATURE_A);
 
-      await serverManager.setInitialPrompt(FEATURE_A, {
-        prompt: "Hello, Claude!",
-      });
+      await serverManager.setLaunchConfig(FEATURE_A, { permissionMode: "plan" });
 
-      const path = serverManager.getInitialPromptPath(FEATURE_A);
+      const path = serverManager.getLaunchConfigPath(FEATURE_A);
       expect(path).toBeDefined();
-      expect(path?.toString()).toContain("initial-prompt.json");
+      expect(path?.toString()).toContain("launch-config.json");
     });
 
-    it("initial prompt file contains correct JSON structure", async () => {
+    it("launch config file contains correct JSON structure, and no prompt", async () => {
       await serverManager.startServer(FEATURE_A);
 
-      await serverManager.setInitialPrompt(FEATURE_A, {
-        prompt: "Test prompt",
+      await serverManager.setLaunchConfig(FEATURE_A, {
         agentName: "coder",
         permissionMode: "plan",
         model: { providerID: "anthropic", modelID: "claude-sonnet" },
       });
 
-      const path = serverManager.getInitialPromptPath(FEATURE_A);
+      const path = serverManager.getLaunchConfigPath(FEATURE_A);
       expect(path).toBeDefined();
 
       // Read file from mock filesystem
       const content = await mockFileSystem.readFile(path!);
       const parsed = JSON.parse(content);
 
-      expect(parsed.prompt).toBe("Test prompt");
-      expect(parsed.agentName).toBe("coder");
-      expect(parsed.permissionMode).toBe("plan");
-      expect(parsed.model).toBe("claude-sonnet"); // modelID only, not full object
+      expect(parsed).toEqual({
+        agentName: "coder",
+        permissionMode: "plan",
+        model: "claude-sonnet", // modelID only, not full object
+      });
     });
 
-    it("getInitialPromptPath returns undefined when no prompt set", async () => {
+    it("getLaunchConfigPath returns undefined when no launch config set", async () => {
       await serverManager.startServer(FEATURE_A);
 
-      const path = serverManager.getInitialPromptPath(FEATURE_A);
-      expect(path).toBeUndefined();
+      expect(serverManager.getLaunchConfigPath(FEATURE_A)).toBeUndefined();
     });
 
-    it("getInitialPromptPath returns undefined for unknown workspace", async () => {
-      const path = serverManager.getInitialPromptPath(
+    it("getLaunchConfigPath returns undefined for unknown workspace", () => {
+      const path = serverManager.getLaunchConfigPath(
         refOf(testPath("/workspace/unknown").toNative())
       );
       expect(path).toBeUndefined();
     });
 
-    it("setInitialPrompt logs warning for unknown workspace", async () => {
+    it("setLaunchConfig logs warning for unknown workspace", async () => {
       // Should not throw, just log warning and return
       await expect(
-        serverManager.setInitialPrompt(refOf(testPath("/workspace/unknown").toNative()), {
-          prompt: "Test",
+        serverManager.setLaunchConfig(refOf(testPath("/workspace/unknown").toNative()), {
+          permissionMode: "plan",
         })
       ).resolves.not.toThrow();
     });
 
-    it("WrapperStart with non-plan initial prompt sets status to busy", async () => {
+    it("WrapperStart with a launch config reads idle: the prompt comes as a message", async () => {
       const { statusChanges } = await startCapturing(FEATURE_A);
 
-      const markActiveHandler = vi.fn();
-      serverManager.setMarkActiveHandler(markActiveHandler);
-
-      // Set initial prompt without plan agent (agent undefined → non-plan)
-      await serverManager.setInitialPrompt(FEATURE_A, {
-        prompt: "Build a feature",
-      });
-
-      // WrapperStart should set status to busy instead of idle
-      serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperStart");
-
-      expect(statusChanges).toEqual(["busy"]);
-      expect(markActiveHandler).toHaveBeenCalledWith(FEATURE_A);
-    });
-
-    it("SessionStart stays busy with non-plan initial prompt", async () => {
-      const { port, statusChanges } = await startCapturing(FEATURE_A);
-
-      await serverManager.setInitialPrompt(FEATURE_A, {
-        prompt: "Build a feature",
-      });
-
-      // Full startup sequence: WrapperStart → SessionStart → UserPromptSubmit
-      serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperStart");
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-
-      // Should stay busy throughout — no idle blip
-      expect(statusChanges).toEqual(["busy"]);
-    });
-
-    describe("session not starting (folder trust dialog)", () => {
-      const workspace = testPath("/workspace/feature-a").toNative();
-      let port: number;
-      let statusChanges: AgentActivity[];
-
-      beforeEach(async () => {
-        ({ port, statusChanges } = await startCapturing(refOf(workspace)));
-        await serverManager.setInitialPrompt(refOf(workspace), { prompt: "Build a feature" });
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      });
-
-      afterEach(() => {
-        vi.useRealTimers();
-      });
-
-      it("goes idle after a minute without SessionStart, busy again once the session starts", async () => {
-        const markActiveHandler = vi.fn();
-        serverManager.setMarkActiveHandler(markActiveHandler);
-
-        serverManager.triggerWrapperLifecycle(refOf(workspace), "WrapperStart");
-        vi.advanceTimersByTime(59_999);
-        expect(statusChanges).toEqual(["busy"]);
-
-        vi.advanceTimersByTime(1);
-        expect(statusChanges).toEqual(["busy", "idle"]);
-        expect(markActiveHandler).toHaveBeenCalledTimes(2);
-
-        // The user accepts the dialog: the session starts and runs the prompt.
-        await sendHook(port, "SessionStart", { workspaceRef: refOf(workspace) });
-        await sendHook(port, "UserPromptSubmit", { workspaceRef: refOf(workspace) });
-        expect(statusChanges).toEqual(["busy", "idle", "busy"]);
-      });
-
-      it("stays busy when the session starts in time", async () => {
-        serverManager.triggerWrapperLifecycle(refOf(workspace), "WrapperStart");
-        await sendHook(port, "SessionStart", { workspaceRef: refOf(workspace) });
-        vi.advanceTimersByTime(60_000);
-
-        expect(statusChanges).toEqual(["busy"]);
-      });
-
-      it("does not go idle after the terminal closed", () => {
-        serverManager.triggerWrapperLifecycle(refOf(workspace), "WrapperStart");
-        serverManager.triggerWrapperLifecycle(refOf(workspace), "WrapperEnd");
-        vi.advanceTimersByTime(60_000);
-
-        expect(statusChanges).toEqual(["busy", "none"]);
-      });
-
-      it("does not fire for a workspace that was stopped", async () => {
-        serverManager.triggerWrapperLifecycle(refOf(workspace), "WrapperStart");
-        await serverManager.stopServer(refOf(workspace));
-        vi.advanceTimersByTime(60_000);
-
-        expect(statusChanges).toEqual(["busy"]);
-      });
-    });
-
-    it("WrapperStart with a plan-mode prompt still sets status to busy (mode is irrelevant)", async () => {
-      const { statusChanges } = await startCapturing(FEATURE_A);
-
-      const markActiveHandler = vi.fn();
-      serverManager.setMarkActiveHandler(markActiveHandler);
-
-      // A prompt is given — the agent works on it regardless of permission mode.
-      await serverManager.setInitialPrompt(FEATURE_A, {
-        prompt: "Plan a feature",
-        permissionMode: "plan",
-      });
-
-      serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperStart");
-
-      expect(statusChanges).toEqual(["busy"]);
-    });
-
-    it("WrapperStart with an agent/mode-only prompt (empty text) sets status to idle", async () => {
-      const { statusChanges } = await startCapturing(FEATURE_A);
-
-      // Only an agent name was chosen — no prompt text to process.
-      await serverManager.setInitialPrompt(FEATURE_A, {
-        prompt: "",
-        agentName: "reviewer",
-      });
+      await serverManager.setLaunchConfig(FEATURE_A, { agentName: "reviewer" });
 
       serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperStart");
 
       expect(statusChanges).toEqual(["idle"]);
     });
 
-    it("WrapperStart without initial prompt sets status to idle", async () => {
-      const { statusChanges } = await startCapturing(FEATURE_A);
-
-      // No setInitialPrompt called
-
-      // WrapperStart should set status to idle (normal behavior)
-      serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperStart");
-
-      expect(statusChanges).toEqual(["idle"]);
-    });
-
-    it("flag consumed on SessionStart, subsequent session goes idle", async () => {
-      const { port, statusChanges } = await startCapturing(FEATURE_A);
-
-      await serverManager.setInitialPrompt(FEATURE_A, {
-        prompt: "Build a feature",
-      });
-
-      // First session: flag consumed on SessionStart
-      serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperStart");
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-      await sendHook(port, "Stop", { workspaceRef: FEATURE_A });
-      serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperEnd");
-
-      // Second session: normal idle behavior
-      serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperStart");
-
-      expect(statusChanges).toEqual(["busy", "idle", "none", "idle"]);
-    });
-
-    it("reports the prompt delivered on the first SessionStart only", async () => {
-      const workspace = testPath("/workspace/feature-a").toNative();
-      const port = await serverManager.startServer(refOf(workspace));
-      const onDelivered = vi.fn();
-
-      await serverManager.setInitialPrompt(
-        refOf(workspace),
-        { prompt: "Build a feature" },
-        onDelivered
-      );
-
-      // The terminal opening is not enough: the app could still quit before claude runs.
-      serverManager.triggerWrapperLifecycle(refOf(workspace), "WrapperStart");
-      expect(onDelivered).not.toHaveBeenCalled();
-
-      await sendHook(port, "SessionStart", { workspaceRef: refOf(workspace) });
-      await sendHook(port, "SessionStart", { workspaceRef: refOf(workspace) });
-      expect(onDelivered).toHaveBeenCalledTimes(1);
-    });
-
-    it("setInitialPrompt handles mkdtemp failure gracefully", async () => {
+    it("setLaunchConfig handles mkdtemp failure gracefully", async () => {
       await serverManager.startServer(FEATURE_A);
 
       // Make mkdtemp throw an error
@@ -1677,14 +1510,11 @@ describe("ClaudeCodeServerManager integration", () => {
 
       // Should not throw - logs error and continues
       await expect(
-        serverManager.setInitialPrompt(FEATURE_A, {
-          prompt: "Test",
-        })
+        serverManager.setLaunchConfig(FEATURE_A, { permissionMode: "plan" })
       ).resolves.not.toThrow();
 
       // Path should not be set since mkdtemp failed
-      const path = serverManager.getInitialPromptPath(FEATURE_A);
-      expect(path).toBeUndefined();
+      expect(serverManager.getLaunchConfigPath(FEATURE_A)).toBeUndefined();
 
       // Reset for other tests
       mockFileSystem.$.mkdtempShouldFail = false;

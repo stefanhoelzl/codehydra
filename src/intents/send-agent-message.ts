@@ -35,7 +35,12 @@
 import { z } from "zod/v4";
 import type { HookContext, Operation, OperationContext, OperationSchemas } from "./lib/operation";
 import { type IntentOf } from "./lib/operation";
-import { hookCtxSchema, workspaceRefSchema, workspaceTargetShape } from "./contract";
+import {
+  hookCtxSchema,
+  promptModelSchema,
+  workspaceRefSchema,
+  workspaceTargetShape,
+} from "./contract";
 import { throwHookErrors } from "./lib/hook-helpers";
 import { resolveWorkspaceIdentity } from "./lib/workspace-identity";
 import { HIBERNATED_METADATA_KEY } from "./hibernate-workspace";
@@ -62,8 +67,16 @@ export const sendAgentMessagePayloadSchema = z
     workspaceRef: workspaceRefSchema,
     /** The message text. */
     text: z.string().min(1),
-    /** Sender as the agent should see it — set by CodeHydra, never by the caller. */
-    from: z.string().min(1),
+    /**
+     * Sender as the agent should see it — set by CodeHydra, never by the caller.
+     * Absent for the user's own words (a workspace's initial prompt): the agent
+     * gets them as a plain user message, with no sender named.
+     */
+    from: z.string().min(1).optional(),
+    /** Model for the turn the message starts, where the agent applies it per message (OpenCode). */
+    model: promptModelSchema.optional(),
+    /** Named agent for that turn, where the agent applies it per message (OpenCode). */
+    agentName: z.string().min(1).optional(),
     /** Wake a hibernated workspace / reopen a closed agent terminal first. */
     wake: z.boolean(),
   })

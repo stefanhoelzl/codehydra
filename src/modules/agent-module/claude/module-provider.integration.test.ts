@@ -75,7 +75,7 @@ vi.mock("./provider", () => ({
 
 function createMockServerManager(): ClaudeCodeServerManager {
   return createServerManagerBase({
-    setInitialPrompt: vi.fn().mockResolvedValue(undefined),
+    setLaunchConfig: vi.fn().mockResolvedValue(undefined),
     setNoSessionMarker: vi.fn().mockResolvedValue(undefined),
   }) as unknown as ClaudeCodeServerManager;
 }
@@ -947,23 +947,15 @@ describe("createClaudeModuleProvider", () => {
       expect(on.envVars).not.toHaveProperty("CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP");
     });
 
-    it("calls setInitialPrompt when initialPrompt option is provided", async () => {
+    it("calls setLaunchConfig when a launch option is provided", async () => {
       const provider = createInitializedProvider();
 
       startServerFiresStarted();
 
-      const initialPrompt = { prompt: "Hello" };
-      const onInitialPromptDelivered = vi.fn();
-      await provider.startWorkspace(WS_REF, new Path(WS_PATH), {
-        initialPrompt,
-        onInitialPromptDelivered,
-      });
+      const launch = { permissionMode: "plan" };
+      await provider.startWorkspace(WS_REF, new Path(WS_PATH), { launch });
 
-      expect(mockServerManager.setInitialPrompt).toHaveBeenCalledWith(
-        WS_REF,
-        initialPrompt,
-        onInitialPromptDelivered
-      );
+      expect(mockServerManager.setLaunchConfig).toHaveBeenCalledWith(WS_REF, launch);
     });
 
     it("calls setNoSessionMarker when isNewWorkspace option is true", async () => {
@@ -976,14 +968,14 @@ describe("createClaudeModuleProvider", () => {
       expect(mockServerManager.setNoSessionMarker).toHaveBeenCalledWith(WS_REF);
     });
 
-    it("does not call setInitialPrompt or setNoSessionMarker without options", async () => {
+    it("does not call setLaunchConfig or setNoSessionMarker without options", async () => {
       const provider = createInitializedProvider();
 
       startServerFiresStarted();
 
       await provider.startWorkspace(WS_REF, new Path(WS_PATH));
 
-      expect(mockServerManager.setInitialPrompt).not.toHaveBeenCalled();
+      expect(mockServerManager.setLaunchConfig).not.toHaveBeenCalled();
       expect(mockServerManager.setNoSessionMarker).not.toHaveBeenCalled();
     });
 

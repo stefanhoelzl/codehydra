@@ -1,25 +1,25 @@
 // @vitest-environment node
 /**
  * Integration tests for wrapper functions that interact with the filesystem.
- * Tests getInitialPromptConfig which uses Node.js fs module directly.
+ * Tests getLaunchConfig which uses Node.js fs module directly.
  * Tests runClaude which handles session resume logic.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
 import type {
-  InitialPromptFs,
+  LaunchConfigFs,
   RunClaudeDeps,
-  getInitialPromptConfig as GetInitialPromptConfigFn,
+  getLaunchConfig as GetLaunchConfigFn,
   runClaude as RunClaudeFn,
 } from "./wrapper";
 import * as wrapper from "./wrapper";
 import { dirname } from "node:path";
 import { testPath } from "../../../shared/test-fixtures";
 
-let getInitialPromptConfig: typeof GetInitialPromptConfigFn;
+let getLaunchConfig: typeof GetLaunchConfigFn;
 let runClaude: typeof RunClaudeFn;
 
-describe("getInitialPromptConfig integration", () => {
+describe("getLaunchConfig integration", () => {
   // These are injected, not module-mocked. wrapper.ts is also loaded by
   // wrapper.test.ts and wrapper.boundary.test.ts, which use the real
   // filesystem. Mocking the fs module here would bind wrapper.ts to whichever
@@ -28,36 +28,35 @@ describe("getInitialPromptConfig integration", () => {
   const mockReadFileSync = vi.fn<(path: string, encoding: "utf-8") => string>();
   const mockUnlinkSync = vi.fn<(path: string) => void>();
   const mockRmdirSync = vi.fn<(path: string) => void>();
-  const fakeFs: InitialPromptFs = {
+  const fakeFs: LaunchConfigFs = {
     readFileSync: mockReadFileSync,
     unlinkSync: mockUnlinkSync,
     rmdirSync: mockRmdirSync,
   };
 
   beforeAll(() => {
-    getInitialPromptConfig = wrapper.getInitialPromptConfig;
+    getLaunchConfig = wrapper.getLaunchConfig;
     runClaude = wrapper.runClaude;
   });
 
   beforeEach(() => {
     vi.clearAllMocks();
     // Clear the env var before each test
-    delete process.env._CH_INITIAL_PROMPT_FILE;
+    delete process.env._CH_LAUNCH_CONFIG_FILE;
   });
 
   afterEach(() => {
-    delete process.env._CH_INITIAL_PROMPT_FILE;
+    delete process.env._CH_LAUNCH_CONFIG_FILE;
   });
 
   it("reads file and returns parsed config", () => {
     // Set up env var
-    process.env._CH_INITIAL_PROMPT_FILE = testPath(
-      "/tmp/codehydra-test/initial-prompt.json"
+    process.env._CH_LAUNCH_CONFIG_FILE = testPath(
+      "/tmp/codehydra-test/launch-config.json"
     ).toNative();
 
     // Mock file content
     const fileContent = JSON.stringify({
-      prompt: "Hello, Claude!",
       model: "claude-sonnet",
       agentName: "coder",
       permissionMode: "plan",
@@ -65,11 +64,10 @@ describe("getInitialPromptConfig integration", () => {
     mockReadFileSync.mockReturnValue(fileContent);
 
     // Call function
-    const result = getInitialPromptConfig(fakeFs);
+    const result = getLaunchConfig(fakeFs);
 
     // Verify result
     expect(result).toEqual({
-      prompt: "Hello, Claude!",
       model: "claude-sonnet",
       agentName: "coder",
       permissionMode: "plan",
@@ -77,26 +75,26 @@ describe("getInitialPromptConfig integration", () => {
 
     // Verify file was read
     expect(mockReadFileSync).toHaveBeenCalledWith(
-      testPath("/tmp/codehydra-test/initial-prompt.json").toNative(),
+      testPath("/tmp/codehydra-test/launch-config.json").toNative(),
       "utf-8"
     );
 
     // Verify file was deleted
     expect(mockUnlinkSync).toHaveBeenCalledWith(
-      testPath("/tmp/codehydra-test/initial-prompt.json").toNative()
+      testPath("/tmp/codehydra-test/launch-config.json").toNative()
     );
 
     // Verify temp directory was deleted. Derived with the same `dirname` the
     // wrapper uses: `node:path` is bound to the real platform, so a literal here
     // would only be right on the OS it was written for.
     expect(mockRmdirSync).toHaveBeenCalledWith(
-      dirname(testPath("/tmp/codehydra-test/initial-prompt.json").toNative())
+      dirname(testPath("/tmp/codehydra-test/launch-config.json").toNative())
     );
   });
 
   it("returns undefined when env var is not set", () => {
     // No env var set
-    const result = getInitialPromptConfig(fakeFs);
+    const result = getLaunchConfig(fakeFs);
 
     expect(result).toBeUndefined();
     expect(mockReadFileSync).not.toHaveBeenCalled();
@@ -105,9 +103,7 @@ describe("getInitialPromptConfig integration", () => {
   });
 
   it("returns undefined silently when file does not exist (restart scenario)", () => {
-    process.env._CH_INITIAL_PROMPT_FILE = testPath(
-      "/tmp/nonexistent/initial-prompt.json"
-    ).toNative();
+    process.env._CH_LAUNCH_CONFIG_FILE = testPath("/tmp/nonexistent/launch-config.json").toNative();
 
     // Mock file not found error (expected on restart - file consumed on first launch)
     mockReadFileSync.mockImplementation(() => {
@@ -118,7 +114,7 @@ describe("getInitialPromptConfig integration", () => {
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const result = getInitialPromptConfig(fakeFs);
+    const result = getLaunchConfig(fakeFs);
 
     expect(result).toBeUndefined();
     // ENOENT should NOT produce a warning - it's expected on restart
@@ -128,8 +124,8 @@ describe("getInitialPromptConfig integration", () => {
   });
 
   it("handles invalid JSON gracefully", () => {
-    process.env._CH_INITIAL_PROMPT_FILE = testPath(
-      "/tmp/codehydra-test/initial-prompt.json"
+    process.env._CH_LAUNCH_CONFIG_FILE = testPath(
+      "/tmp/codehydra-test/launch-config.json"
     ).toNative();
 
     // Mock invalid JSON content
@@ -138,78 +134,77 @@ describe("getInitialPromptConfig integration", () => {
     // Suppress console.warn during test
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const result = getInitialPromptConfig(fakeFs);
+    const result = getLaunchConfig(fakeFs);
 
     // Should return undefined on JSON parse error
     expect(result).toBeUndefined();
 
     // Should have logged a warning
     expect(warnSpy).toHaveBeenCalled();
-    expect(warnSpy.mock.calls[0]?.[0]).toContain("Warning: Failed to read initial prompt file");
+    expect(warnSpy.mock.calls[0]?.[0]).toContain("Warning: Failed to read launch config file");
 
     // Should still attempt cleanup (in catch block)
     expect(mockUnlinkSync).toHaveBeenCalledWith(
-      testPath("/tmp/codehydra-test/initial-prompt.json").toNative()
+      testPath("/tmp/codehydra-test/launch-config.json").toNative()
     );
     expect(mockRmdirSync).toHaveBeenCalledWith(
-      dirname(testPath("/tmp/codehydra-test/initial-prompt.json").toNative())
+      dirname(testPath("/tmp/codehydra-test/launch-config.json").toNative())
     );
 
     warnSpy.mockRestore();
   });
 
-  it("returns config with prompt only when model and agent are not set", () => {
-    process.env._CH_INITIAL_PROMPT_FILE = testPath(
-      "/tmp/codehydra-test/initial-prompt.json"
+  it("returns config with the model only when nothing else is set", () => {
+    process.env._CH_LAUNCH_CONFIG_FILE = testPath(
+      "/tmp/codehydra-test/launch-config.json"
     ).toNative();
 
-    // Mock file content with only prompt
-    const fileContent = JSON.stringify({ prompt: "Simple prompt" });
+    // Mock file content with only a model
+    const fileContent = JSON.stringify({ model: "simple-model" });
     mockReadFileSync.mockReturnValue(fileContent);
 
-    const result = getInitialPromptConfig(fakeFs);
+    const result = getLaunchConfig(fakeFs);
 
-    expect(result).toEqual({ prompt: "Simple prompt" });
-    expect(result?.model).toBeUndefined();
+    expect(result).toEqual({ model: "simple-model" });
     expect(result?.agentName).toBeUndefined();
     expect(result?.permissionMode).toBeUndefined();
   });
 
   it("continues cleanup even if unlink fails", () => {
-    process.env._CH_INITIAL_PROMPT_FILE = testPath(
-      "/tmp/codehydra-test/initial-prompt.json"
+    process.env._CH_LAUNCH_CONFIG_FILE = testPath(
+      "/tmp/codehydra-test/launch-config.json"
     ).toNative();
 
-    const fileContent = JSON.stringify({ prompt: "Test" });
+    const fileContent = JSON.stringify({ model: "test-model" });
     mockReadFileSync.mockReturnValue(fileContent);
     mockUnlinkSync.mockImplementation(() => {
       throw new Error("Permission denied");
     });
 
     // Should not throw, should return the config
-    const result = getInitialPromptConfig(fakeFs);
+    const result = getLaunchConfig(fakeFs);
 
-    expect(result).toEqual({ prompt: "Test" });
+    expect(result).toEqual({ model: "test-model" });
     expect(mockUnlinkSync).toHaveBeenCalled();
     // rmdirSync should still be called even if unlink fails
     expect(mockRmdirSync).toHaveBeenCalled();
   });
 
   it("continues even if rmdir fails", () => {
-    process.env._CH_INITIAL_PROMPT_FILE = testPath(
-      "/tmp/codehydra-test/initial-prompt.json"
+    process.env._CH_LAUNCH_CONFIG_FILE = testPath(
+      "/tmp/codehydra-test/launch-config.json"
     ).toNative();
 
-    const fileContent = JSON.stringify({ prompt: "Test" });
+    const fileContent = JSON.stringify({ model: "test-model" });
     mockReadFileSync.mockReturnValue(fileContent);
     mockRmdirSync.mockImplementation(() => {
       throw new Error("Directory not empty");
     });
 
     // Should not throw, should return the config
-    const result = getInitialPromptConfig(fakeFs);
+    const result = getLaunchConfig(fakeFs);
 
-    expect(result).toEqual({ prompt: "Test" });
+    expect(result).toEqual({ model: "test-model" });
   });
 });
 
@@ -313,17 +308,17 @@ describe("runClaude session resume", () => {
     expect(mock.calls[0]?.args.filter((a) => a === "--continue")).toHaveLength(1);
   });
 
-  it("preserves initial prompt args in retry", () => {
+  it("preserves launch args in retry", () => {
     const mock = createSpawnMock([1, 0]);
 
     const result = runClaude("claude", ["Hello Claude", "--model", "opus", "--ide"], {}, mock);
 
     expect(result.exitCode).toBe(0);
-    // First attempt should have prompt
+    // First attempt should have the positional and launch args
     expect(mock.calls[0]?.args).toContain("Hello Claude");
     expect(mock.calls[0]?.args).toContain("--model");
     expect(mock.calls[0]?.args).toContain("opus");
-    // Retry should also have prompt
+    // Retry should also have them
     expect(mock.calls[1]?.args).toContain("Hello Claude");
     expect(mock.calls[1]?.args).toContain("--model");
     expect(mock.calls[1]?.args).toContain("opus");

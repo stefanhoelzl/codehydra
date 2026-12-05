@@ -9,11 +9,11 @@ import type { Path } from "../../utils/path/path";
 
 /**
  * Resolved per-workspace agent launch config handed to a provider once the
- * backend is known. Mirrors the typed AgentSpec arms minus the `type`
- * discriminant; every field is optional (prompt-less opens are valid).
+ * backend is known: the typed AgentSpec arms minus the `type` discriminant and
+ * the prompt, which reaches the running agent as a message. Every field is
+ * optional.
  */
-export interface AgentPromptConfig {
-  readonly prompt?: string;
+export interface AgentLaunchConfig {
   readonly model?: PromptModel;
   /** Claude permission mode (e.g. "plan"). Claude-only. */
   readonly permissionMode?: string;
@@ -103,14 +103,15 @@ export interface AgentServerManager {
   setMarkActiveHandler(handler: (workspaceRef: WorkspaceRef) => void): void;
 
   /**
-   * Set the initial prompt for a workspace.
+   * Set the launch config (model, permission mode, named agent) of a
+   * workspace's first agent start.
    * Optional - only Claude Code implements this method.
    * Should be called after startServer() but before the workspace view is created.
    *
    * @param workspaceRef - The workspace
    * @param config - Resolved agent launch configuration
    */
-  setInitialPrompt?(workspaceRef: WorkspaceRef, config: AgentPromptConfig): Promise<void>;
+  setLaunchConfig?(workspaceRef: WorkspaceRef, config: AgentLaunchConfig): Promise<void>;
 
   /**
    * Create a no-session marker for a new workspace.
@@ -139,9 +140,10 @@ export interface AgentSessionInfo {
 /**
  * A message for a running agent, delivered into its conversation mid-session.
  *
- * Unlike an initial prompt (read once, at launch), a message reaches an agent
- * that is already running. It is addressed to the agent, never to the user —
- * notifications and the status bar are the user's channels.
+ * A message reaches an agent that is already running — a workspace's initial
+ * prompt included, which is sent this way once its agent is up. It is
+ * addressed to the agent, never to the user — notifications and the status bar
+ * are the user's channels.
  */
 export interface AgentMessage {
   /** The message text. */
@@ -149,8 +151,13 @@ export interface AgentMessage {
   /**
    * Who sent it, as the agent should see it (e.g. "CodeHydra · workspace foo").
    * Set by CodeHydra from where the call came from, never by the caller.
+   * Absent for the user's own words (an initial prompt): no sender is named.
    */
-  readonly from: string;
+  readonly from?: string;
+  /** Model for the turn it starts, where the agent applies one per message (OpenCode). */
+  readonly model?: PromptModel;
+  /** Named agent for the turn it starts, where the agent applies one per message (OpenCode). */
+  readonly agentName?: string;
 }
 
 /**

@@ -134,13 +134,6 @@ export interface AgentModuleSpec<P extends AgentProvider> {
   /** Status seed used on registration and after reconnect. */
   initialStatus(provider: P): AgentActivity;
 
-  /**
-   * Called after the provider is registered on first start. `extra` is the
-   * third argument of the server manager's onServerStarted callback
-   * (e.g. OpenCode's pending prompt), untyped at this boundary.
-   */
-  onProviderRegistered?(workspaceRef: WorkspaceRef, provider: P, extra: unknown): Promise<void>;
-
   // --- Workspace start ---
 
   /** Start the agent server for a workspace, running `binary`. */
@@ -420,11 +413,7 @@ export function createAgentModuleProvider<P extends AgentProvider>(
   // Server callback wiring
   // ===========================================================================
 
-  async function handleServerStarted(
-    workspaceRef: WorkspaceRef,
-    port: number,
-    extra: unknown
-  ): Promise<void> {
+  async function handleServerStarted(workspaceRef: WorkspaceRef, port: number): Promise<void> {
     const log = logger.scoped({ workspace: workspaceRef });
     try {
       // Check if this is a restart (provider already exists from disconnect)
@@ -447,7 +436,6 @@ export function createAgentModuleProvider<P extends AgentProvider>(
         const provider = spec.createProvider(workspaceRef);
         await spec.connectProvider(provider, port);
         addProvider(workspaceRef, provider);
-        await spec.onProviderRegistered?.(workspaceRef, provider, extra);
       } catch (error) {
         log.error(
           "Failed to initialize agent provider",
@@ -466,8 +454,8 @@ export function createAgentModuleProvider<P extends AgentProvider>(
 
     spec.wireExtraCallbacks?.(ctx);
 
-    serverStartedCleanupFn = spec.serverManager.onServerStarted((workspaceRef, port, ...extra) => {
-      const promise = handleServerStarted(workspaceRef, port, extra[0]);
+    serverStartedCleanupFn = spec.serverManager.onServerStarted((workspaceRef, port) => {
+      const promise = handleServerStarted(workspaceRef, port);
       serverStartedPromises.set(workspaceRef, promise);
     });
 

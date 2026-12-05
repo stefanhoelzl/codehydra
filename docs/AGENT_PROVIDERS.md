@@ -135,7 +135,7 @@ src/modules/agent-module/
     hook-status.ts          # deriveStatus: the hook → status rules, as a pure reducer
     transcript-title.ts     # The session title lines in a transcript chunk
     hook-handler.ts         # SessionStart's hook POST script, run by the Claude CLI
-    wrapper.ts              # CLI wrapper (session resume, initial prompt)
+    wrapper.ts              # CLI wrapper (session resume, launch config)
 ```
 
 ---
@@ -158,20 +158,19 @@ The unified per-agent surface consumed by the generic module (`agent-module-prov
 
 Per-agent behavior is supplied via `AgentModuleSpec<P>` (generic over the concrete provider class):
 
-| Spec member              | Claude                                                              | OpenCode                                                 |
-| ------------------------ | ------------------------------------------------------------------- | -------------------------------------------------------- |
-| `binary` / `binaryEnv`   | resolver; `_CH_CLAUDE_BIN` (+ `DISABLE_AUTOUPDATER` for a download) | resolver; `_CH_OPENCODE_BIN`                             |
-| `createProvider`         | `new ClaudeCodeProvider({serverManager, workspaceRef, logger})`     | `new OpenCodeProvider(ref, path, logger, wireInfo)`      |
-| `connectProvider`        | `connect(port)`                                                     | `connect(port)` + `fetchStatus()`                        |
-| `initialStatus`          | always `"none"` (status arrives via hooks)                          | derived from `getEffectiveCounts()`                      |
-| `onProviderRegistered`   | —                                                                   | queues the pending initial prompt on the primary session |
-| `startServer`            | `startServer(ref)`                                                  | `startServer(ref, path, {initialPrompt, ...})`           |
-| `afterProviderReady`     | writes prompt file + no-session marker                              | reports the prompt delivered (if accepted)               |
-| `applyTerminalLifecycle` | WrapperStart/WrapperEnd via server manager                          | `triggerWrapperStart` / TUI detach                       |
-| `wireExtraCallbacks`     | —                                                                   | `setMarkActiveHandler` (TUI-attached tracking)           |
-| `clearWorkspaceTracking` | — (no per-workspace tracking)                                       | clears the TUI-attached entry                            |
+| Spec member              | Claude                                                              | OpenCode                                            |
+| ------------------------ | ------------------------------------------------------------------- | --------------------------------------------------- |
+| `binary` / `binaryEnv`   | resolver; `_CH_CLAUDE_BIN` (+ `DISABLE_AUTOUPDATER` for a download) | resolver; `_CH_OPENCODE_BIN`                        |
+| `createProvider`         | `new ClaudeCodeProvider({serverManager, workspaceRef, logger})`     | `new OpenCodeProvider(ref, path, logger, wireInfo)` |
+| `connectProvider`        | `connect(port)`                                                     | `connect(port)` + `fetchStatus()`                   |
+| `initialStatus`          | always `"none"` (status arrives via hooks)                          | derived from `getEffectiveCounts()`                 |
+| `startServer`            | `startServer(ref)`                                                  | `startServer(ref, path, {env, binary})`             |
+| `afterProviderReady`     | writes launch config file + no-session marker                       | —                                                   |
+| `applyTerminalLifecycle` | WrapperStart/WrapperEnd via server manager                          | `triggerWrapperStart` / TUI detach                  |
+| `wireExtraCallbacks`     | —                                                                   | `setMarkActiveHandler` (TUI-attached tracking)      |
+| `clearWorkspaceTracking` | — (no per-workspace tracking)                                       | clears the TUI-attached entry                       |
 
-The initial prompt reaches the agent in memory (Claude: a one-shot temp file named only in the server manager's state), so the agent module also keeps the workspace's `AgentSpec` in the internal `agent.pending-prompt` metadata key until the agent has taken it over — `onInitialPromptDelivered` in `WorkspaceStartOptions`: Claude's first `SessionStart` after the prompt file was written, OpenCode's `afterProviderReady` once the server has accepted the queued prompt. OpenCode queues the prompt (`promptAsync`) on the workspace's primary session — the one the TUI attaches to, so the turn it starts is the one the user watches — and a `workspace:open` never waits for that turn; a refused or failed queue leaves the key in place, so the next open delivers the prompt again. A reopen (startup, wake) that finds the key starts the agent with that prompt as a new workspace (no-session marker included); an unreadable key, or one for another agent, is dropped.
+The initial prompt is a message (see `sendMessage` below): no provider takes it at launch. The agent module's `setup` handler keeps the workspace's `AgentSpec` in the internal `agent.pending-prompt` metadata key, and on `workspace:created` dispatches `agent:send-message` with the prompt, `wake: true` and no `from` — the user's own words, so Claude gets it without the sender envelope and OpenCode without the `[from …]` tag. `wake` waits for the agent the workspace's editor is starting and reads the workspace busy from that start until the agent takes the prompt up (the `expect` overlay); a `workspace:open` never waits for the turn. A prompt the agent does not take is offered again, up to `INITIAL_PROMPT_ATTEMPTS` (5) tries of `AGENT_READY_TIMEOUT_MS` each — a Claude parked on its folder-trust dialog takes as long as the user does; stopping the agent (delete, hibernate) ends the retries. Sent, the key is cleared; otherwise it stays, and a reopen (startup, wake) that finds it starts the agent as a new workspace (no-session marker included) and sends the prompt again; an unreadable key, or one for another agent, is dropped. What a launch needs beyond the prompt goes to the provider as `WorkspaceStartOptions.launch`: Claude writes model, permission mode and named agent into a one-shot launch config file the wrapper reads; OpenCode applies a named agent and a model per message, so the prompt's message carries them (`AgentMessage.agentName` / `model`). Like any message from outside, a prompt to a Claude session in bypass-permissions mode waits for the user's approval on macOS and Linux.
 
 ### AgentServerManager
 
@@ -187,7 +186,7 @@ interface AgentServerManager {
   ): () => void;
   onServerStopped(cb: (workspaceRef: WorkspaceRef, ...args: unknown[]) => void): () => void;
   setMarkActiveHandler(handler: (workspaceRef: WorkspaceRef) => void): void;
-  setInitialPrompt?(workspaceRef: WorkspaceRef, config: AgentPromptConfig): Promise<void>; // Claude only
+  setLaunchConfig?(workspaceRef: WorkspaceRef, config: AgentLaunchConfig): Promise<void>; // Claude only
   setNoSessionMarker?(workspaceRef: WorkspaceRef): Promise<void>; // Claude only
   setMcpConfig(config: McpConfig): void;
   dispose(): Promise<void>;
@@ -598,7 +597,7 @@ X-CH-Workspace: ch::local::git::/path/to/project::feature-x     (HTTP hooks)
 
 ### Status Derivation
 
-Status is driven by the Claude CLI's hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `PermissionRequest`, ...) routed through a per-workspace state machine: `deriveStatus()` in `claude/hook-status.ts` is a pure reducer from (flags, current status, hook, payload) to (next status, next flags, effects), and the server manager only applies its result — status callbacks, the startup timer, logging (see `claude/types.ts` for the base hook → status mapping). It also handles compaction, background tasks (sub-agents and shells via the `Stop` payload's `background_tasks`), AskUserQuestion parking, and permission-resolution edge cases. `WrapperStart`/`WrapperEnd` are not accepted over HTTP — they are driven by the sidekick via the `agent:lifecycle` intent (`triggerWrapperLifecycle`). With a non-empty initial prompt, `WrapperStart` reads busy; if no `SessionStart` follows within `STARTUP_BUSY_TIMEOUT_MS` (60s) the workspace goes idle, since Claude fires no hook while a dialog blocks its start (folder trust), and the pending `SessionStart` turns it busy again.
+Status is driven by the Claude CLI's hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `PermissionRequest`, ...) routed through a per-workspace state machine: `deriveStatus()` in `claude/hook-status.ts` is a pure reducer from (flags, current status, hook, payload) to (next status, next flags, effects), and the server manager only applies its result — status callbacks, logging (see `claude/types.ts` for the base hook → status mapping). It also handles compaction, background tasks (sub-agents and shells via the `Stop` payload's `background_tasks`), AskUserQuestion parking, and permission-resolution edge cases. `WrapperStart`/`WrapperEnd` are not accepted over HTTP — they are driven by the sidekick via the `agent:lifecycle` intent (`triggerWrapperLifecycle`). A workspace with an initial prompt reads busy from the agent's start through the module provider's message overlay, not through these rules (see `sendMessage`).
 
 ### Session Resumption
 

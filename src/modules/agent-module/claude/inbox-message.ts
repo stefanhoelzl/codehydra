@@ -55,8 +55,12 @@ function escapeBody(text: string): string {
   return text.replace(new RegExp(`<(?=/?${TAG})`, "gi"), "<\\");
 }
 
-/** The message content: the body inside the sender envelope. */
+/**
+ * The message content: the body inside the sender envelope. A message with no
+ * sender (the user's own initial prompt) goes as it is, like typed input.
+ */
 export function inboxContent(message: AgentMessage): string {
+  if (message.from === undefined) return message.text;
   const name = inboxSenderName(message.from);
   const attribute = name === "" ? "" : ` from-name="${name}"`;
   return `<${TAG}${attribute}>\n${escapeBody(message.text)}\n</${TAG}>`;
