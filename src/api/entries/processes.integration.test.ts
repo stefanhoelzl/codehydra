@@ -28,7 +28,7 @@ function call(list: (workspace: WorkspaceRef) => Promise<WorkspaceProcesses | nu
   const registry = createRegistry(
     {
       dispatcher: createMockDispatcher(),
-      appLayer: { openPath: async () => undefined },
+      appLayer: { openPath: async () => undefined, openUrl: async () => undefined },
       awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
       locks: createLockModule({ dispatcher: createMockDispatcher(), logger: SILENT_LOGGER }).locks,
       config: createMockConfig(),

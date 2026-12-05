@@ -657,7 +657,7 @@ describe("locks tied to a CLI connection", () => {
     const registry: OperationRegistry = new OperationRegistry(
       lockEntries({
         dispatcher,
-        appLayer: { openPath: async () => undefined },
+        appLayer: { openPath: async () => undefined, openUrl: async () => undefined },
         awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
         registry: () => registry,
         locks,

@@ -31,7 +31,7 @@ function realRegistry() {
   return createRegistry(
     {
       dispatcher: createMockDispatcher(),
-      appLayer: { openPath: async () => undefined },
+      appLayer: { openPath: async () => undefined, openUrl: async () => undefined },
       awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
       locks: createLockModule({ dispatcher: createMockDispatcher(), logger: SILENT_LOGGER }).locks,
       config: createMockConfig(),
@@ -469,7 +469,7 @@ describe("API server adapter: the sidekick's workspace channels", () => {
     const registry = createRegistry(
       {
         dispatcher: dispatcher as never,
-        appLayer: { openPath: async () => undefined },
+        appLayer: { openPath: async () => undefined, openUrl: async () => undefined },
         awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
         locks: createLockModule({ dispatcher: createMockDispatcher(), logger: SILENT_LOGGER })
           .locks,

@@ -1,7 +1,7 @@
 /**
- * Local files in Simple Browser.
+ * Local files in CodeHydra's browser and in Simple Browser.
  *
- * Simple Browser renders its page in an `<iframe>` inside a webview, and the
+ * Both render their page in an `<iframe>` inside a webview, and the
  * webview lives on an https origin (`*.vscode-cdn.net`). Blink refuses to load a
  * `file:` URL into a frame of a web origin ("Not allowed to load local
  * resource") — in the renderer, before any request exists, so a session handler
@@ -10,10 +10,11 @@
  *
  * The fix has two halves:
  *
- * - A bundle patch (`SIMPLE_BROWSER_LOCAL_FILES` in `bundle-patches.ts`) rewrites
- *   `file:///a/b.html` to `https://file.codehydra.invalid/a/b.html` at the one
- *   spot where Simple Browser sets its iframe's `src`, which every entry point
- *   (address bar, `simpleBrowser.show`, `ch vscode browser`) goes through.
+ * - The page's iframe loads `https://file.codehydra.invalid/a/b.html` for
+ *   `file:///a/b.html`. CodeHydra's browser rewrites it itself (`toFrameUrl` in
+ *   `shared/browser.ts`); in Simple Browser a bundle patch
+ *   (`SIMPLE_BROWSER_LOCAL_FILES` in `bundle-patches.ts`) does, at the one spot
+ *   where it sets its iframe's `src`, which every entry point goes through.
  * - The https interceptor the IDE server module already registers on the
  *   workspace session answers that host from disk.
  *
@@ -29,10 +30,10 @@ import mime from "mime";
 
 import type { DirEntry } from "../../boundaries/platform/filesystem";
 import type { SupportedPlatform } from "../../boundaries/platform/platform-info";
+import { LOCAL_FILE_HOST } from "../../shared/browser";
 import { escapeHtml } from "../../shared/html";
 
-/** The synthetic host the patched Simple Browser rewrites `file://` URLs to. */
-export const LOCAL_FILE_HOST = "file.codehydra.invalid";
+export { LOCAL_FILE_HOST };
 
 /** A request for a local file, parsed from its rewritten URL. */
 export interface LocalFileRequest {

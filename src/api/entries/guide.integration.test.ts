@@ -38,7 +38,7 @@ function registry(): OperationRegistry {
   return createRegistry(
     {
       dispatcher: createMockDispatcher(),
-      appLayer: { openPath: async () => undefined },
+      appLayer: { openPath: async () => undefined, openUrl: async () => undefined },
       awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
       locks: createLockModule({ dispatcher: createMockDispatcher(), logger: SILENT_LOGGER }).locks,
       config: createMockConfig(),

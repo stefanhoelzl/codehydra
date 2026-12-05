@@ -21,6 +21,7 @@ import type {
   RenderProcessGoneDetails,
   UncaughtExceptionDetails,
   ChildFrameNavigation,
+  ChildFrameWillNavigate,
   ChildFrameLoadFailure,
 } from "./view";
 import type { Unsubscribe } from "../../shared/types";
@@ -104,6 +105,17 @@ export interface ViewBoundaryMockState extends MockState {
   triggerChildFrameNavigate(handle: ViewHandle, details: ChildFrameNavigation): void;
 
   /**
+   * Simulates Electron's 'will-frame-navigate' / 'will-redirect' for a child
+   * frame. Invokes all onChildFrameWillNavigate handlers for the view.
+   *
+   * @returns Object with defaultPrevented boolean (the navigation was cancelled)
+   */
+  triggerChildFrameWillNavigate(
+    handle: ViewHandle,
+    details: ChildFrameWillNavigate
+  ): { defaultPrevented: boolean };
+
+  /**
    * Simulates Electron's 'did-fail-load' for a top-level child frame.
    * Invokes all onChildFrameLoadFailed handlers for the specified view.
    */
@@ -162,6 +174,9 @@ class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
   readonly uncaughtExceptionCallbacks = new CallbackRegistry<[UncaughtExceptionDetails]>();
   readonly renderProcessGoneCallbacks = new CallbackRegistry<[RenderProcessGoneDetails]>();
   readonly childFrameNavigateCallbacks = new CallbackRegistry<[ChildFrameNavigation]>();
+  readonly childFrameWillNavigateCallbacks = new CallbackRegistry<
+    [ChildFrameWillNavigate, () => void]
+  >();
   readonly childFrameLoadFailedCallbacks = new CallbackRegistry<[ChildFrameLoadFailure]>();
   readonly deadChildFrameIds = new Map<string, readonly number[]>();
   /** Keyed by `${handle.id}::${channel}`. */
@@ -212,6 +227,17 @@ class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
 
   triggerChildFrameNavigate(handle: ViewHandle, details: ChildFrameNavigation): void {
     this.childFrameNavigateCallbacks.trigger(handle.id, details);
+  }
+
+  triggerChildFrameWillNavigate(
+    handle: ViewHandle,
+    details: ChildFrameWillNavigate
+  ): { defaultPrevented: boolean } {
+    let defaultPrevented = false;
+    this.childFrameWillNavigateCallbacks.trigger(handle.id, details, () => {
+      defaultPrevented = true;
+    });
+    return { defaultPrevented };
   }
 
   triggerChildFrameLoadFailed(handle: ViewHandle, details: ChildFrameLoadFailure): void {
@@ -300,6 +326,7 @@ export function createViewBoundaryMock(): MockViewBoundary {
     state.uncaughtExceptionCallbacks,
     state.renderProcessGoneCallbacks,
     state.childFrameNavigateCallbacks,
+    state.childFrameWillNavigateCallbacks,
     state.childFrameLoadFailedCallbacks,
     state.ipcCallbacks,
   ];
@@ -436,6 +463,14 @@ export function createViewBoundaryMock(): MockViewBoundary {
     ): Unsubscribe {
       getView(handle); // Validate handle exists
       return state.childFrameNavigateCallbacks.add(handle.id, callback);
+    },
+
+    onChildFrameWillNavigate(
+      handle: ViewHandle,
+      callback: (details: ChildFrameWillNavigate, preventDefault: () => void) => void
+    ): Unsubscribe {
+      getView(handle); // Validate handle exists
+      return state.childFrameWillNavigateCallbacks.add(handle.id, callback);
     },
 
     onChildFrameLoadFailed(

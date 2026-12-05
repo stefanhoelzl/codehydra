@@ -72,10 +72,10 @@ describe("composed agent system prompts", () => {
       expect(get()).toContain("give the user its path");
     });
 
-    it("sends pages to the workspace's browser, logins excepted", () => {
-      expect(get()).toContain("ch ws browser");
-      expect(get()).toContain("file://");
-      expect(get()).toContain("login pages excepted");
+    it("sends pages to the workspace's browser in front, logins to the OS browser", () => {
+      expect(get()).toContain("ch ws browser <url|path> --foreground");
+      expect(get()).toContain("`--tab <name>` reuses a tab");
+      expect(get()).toContain("`--system` is for logins");
     });
 
     it("tells how to opt a background sub-agent out of keeping the workspace busy", () => {

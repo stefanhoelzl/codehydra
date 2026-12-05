@@ -9,6 +9,6 @@
     "exactOptionalPropertyTypes": false,
     "types": ["node", "vscode"]
   },
-  "include": ["sidekick/src/**/*"],
+  "include": ["sidekick/src/**/*", "browser/src/**/*"],
   "exclude": ["*/node_modules", "*/dist"]
 }

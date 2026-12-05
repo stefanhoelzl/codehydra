@@ -15,6 +15,7 @@ import { createMockWindowManager } from "./window-manager.test-utils";
 import type { WindowBoundary } from "./window";
 import type { WindowManager } from "./window-manager";
 import type { AppBoundary } from "./app";
+import { browserFrameName } from "../../shared/browser";
 
 function createDeps() {
   const viewLayer = createViewBoundaryMock();
@@ -180,6 +181,48 @@ describe("UiViewManager", () => {
         url: "http://127.0.0.1:25448/?folder=/ws/ios",
         httpResponseCode: 200,
       });
+    });
+  });
+
+  describe("browser page navigation", () => {
+    const githubOnly = browserFrameName(["github.com/login/*"]);
+
+    it("sends a browser page's navigation matching its patterns to the OS browser", () => {
+      const { manager, viewLayer, appLayer } = createManager();
+
+      const result = viewLayer.$.triggerChildFrameWillNavigate(manager.getUIViewHandle(), {
+        url: "https://github.com/login/oauth/authorize?client_id=x",
+        frameName: githubOnly,
+      });
+
+      expect(result.defaultPrevented).toBe(true);
+      expect(appLayer.openUrl).toHaveBeenCalledWith(
+        "https://github.com/login/oauth/authorize?client_id=x"
+      );
+    });
+
+    it("lets a browser page's other navigations through", () => {
+      const { manager, viewLayer, appLayer } = createManager();
+
+      const result = viewLayer.$.triggerChildFrameWillNavigate(manager.getUIViewHandle(), {
+        url: "https://github.com/stefanhoelzl/codehydra",
+        frameName: githubOnly,
+      });
+
+      expect(result.defaultPrevented).toBe(false);
+      expect(appLayer.openUrl).not.toHaveBeenCalled();
+    });
+
+    it("leaves frames that are not browser pages alone", () => {
+      const { manager, viewLayer, appLayer } = createManager();
+
+      const result = viewLayer.$.triggerChildFrameWillNavigate(manager.getUIViewHandle(), {
+        url: "https://github.com/login/oauth/authorize",
+        frameName: "some-other-frame",
+      });
+
+      expect(result.defaultPrevented).toBe(false);
+      expect(appLayer.openUrl).not.toHaveBeenCalled();
     });
   });
 

@@ -424,6 +424,7 @@ export async function createApiServerEnv(
     openPath: async (path: string) => {
       openedPaths.push(path);
     },
+    openUrl: async () => {},
   };
 
   const moduleDeps: ApiServerModuleDeps = {

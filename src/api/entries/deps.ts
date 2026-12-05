@@ -322,8 +322,9 @@ export interface EntryDeps {
    * Open a path with the OS. `reveal` shows it in the file manager (selecting a
    * file's containing folder), otherwise it opens with the default application.
    * No intent covers this — the API server calls the app boundary directly.
+   * `openUrl` opens a URL in the OS browser (`ch ws browser --system`).
    */
-  readonly appLayer: Pick<AppBoundary, "openPath">;
+  readonly appLayer: Pick<AppBoundary, "openPath" | "openUrl">;
   /**
    * Wait for the terminal deletion-progress event for a workspace.
    *

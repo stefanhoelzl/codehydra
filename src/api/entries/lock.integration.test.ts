@@ -44,7 +44,7 @@ function setup() {
   const registry = createRegistry(
     {
       dispatcher,
-      appLayer: { openPath: async () => undefined },
+      appLayer: { openPath: async () => undefined, openUrl: async () => undefined },
       awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
       locks,
       config: createMockConfig(),

@@ -9,6 +9,8 @@
  * - window.open interception → system browser
  * - Child-frame focus tracker injection (cross-origin iframes can't be
  *   scripted from the host document)
+ * - CodeHydra's browser pages: the page script and the system-browser
+ *   pattern guard (`browser-frames.ts`)
  * - Child-frame witnesses: navigation and load-failure logging, and the
  *   dead-renderer read frame-watchdog-module polls
  * - Keyboard + devtools capability targets (webContents-level, so they cover
@@ -22,6 +24,7 @@
 import type { Logger } from "../platform/logging";
 import { getErrorMessage } from "../../shared/error-utils";
 import type { AppBoundary } from "./app";
+import { BROWSER_PAGE_SCRIPT, systemBrowserTarget } from "./browser-frames";
 import type { SessionBoundary } from "./session";
 import type { ViewBoundary, WindowOpenDetails } from "./view";
 import type { ViewHandle } from "./types";
@@ -233,6 +236,21 @@ export class UiViewManager implements IViewManager {
     });
 
     this.viewLayer.installChildFrameScript(uiViewHandle, CHILD_FRAME_FOCUS_TRACKER);
+
+    // CodeHydra's browser (extensions/browser): the page script its tabs talk
+    // to, and the tab's system-browser patterns, enforced before anything loads.
+    this.viewLayer.installChildFrameScript(uiViewHandle, BROWSER_PAGE_SCRIPT);
+    this.viewLayer.onChildFrameWillNavigate(uiViewHandle, ({ url, frameName }, preventDefault) => {
+      const external = systemBrowserTarget(url, frameName);
+      if (external === null) return;
+      preventDefault();
+      this.appLayer.openUrl(external).catch((error: unknown) => {
+        this.logger.warn("Failed to open external URL", {
+          url: external,
+          error: getErrorMessage(error),
+        });
+      });
+    });
 
     // Every workspace frame navigates once when it mounts or reloads; any other
     // navigation means the workbench left its own page. Logged so a blank frame

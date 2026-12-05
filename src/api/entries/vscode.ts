@@ -10,7 +10,9 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
+import { pathToFileURL } from "node:url";
 import { z } from "zod/v4";
 import { defineEntry } from "../types";
 import type { AnyOperationEntry, OperationContext } from "../types";
@@ -19,6 +21,14 @@ import type { EntryDeps } from "./deps";
 import { createTargetResolver, targetFields } from "./target";
 import type { WorkspaceRef } from "../../intents/contract";
 import { Path } from "../../utils/path/path";
+import {
+  BROWSER_LIST_COMMAND,
+  BROWSER_OPEN_COMMAND,
+  BROWSER_TAB_PATTERN,
+  type BrowserOpenArgs,
+  type BrowserOpenResult,
+  type BrowserTabInfo,
+} from "../../shared/browser";
 
 import { INTENT_VSCODE_COMMAND } from "../../intents/vscode-command";
 import type { VscodeCommandIntent } from "../../intents/vscode-command";
@@ -48,6 +58,36 @@ function uri(filePath: string): unknown {
 function selection(line: number, character: number): unknown {
   const position = { $vscode: "Position", line: line - 1, character: Math.max(0, character - 1) };
   return { $vscode: "Selection", anchor: position, active: position };
+}
+
+/**
+ * What the browser loads for a `vscode.browser` url argument. Anything with a
+ * scheme (`https://…`, `file://…`, `about:blank`) is a URL; anything else is a
+ * path, `~` expanded and relative ones resolved against the caller's
+ * directory, which only a shell has.
+ */
+export function browserUrl(input: string, cwd: string | null): string {
+  // Two letters at least, so a Windows drive (`C:\x`) reads as a path.
+  if (/^[a-z][a-z0-9+.-]+:/i.test(input)) {
+    try {
+      return new URL(input).href;
+    } catch {
+      throw new ApiError("usage", `Not a valid url: ${input}`);
+    }
+  }
+  let path: Path;
+  if (input === "~" || input.startsWith("~/") || input.startsWith("~\\")) {
+    path = input === "~" ? new Path(homedir()) : new Path(homedir(), input.slice(2));
+  } else if (isAbsolute(input)) {
+    path = new Path(input);
+  } else if (cwd !== null) {
+    path = new Path(cwd, input);
+  } else {
+    throw new ApiError("usage", "A relative path needs a caller directory: pass an absolute one.");
+  }
+  // Path drops a trailing slash, which a folder URL keeps so its links resolve inside it.
+  const href = pathToFileURL(path.toNative()).href;
+  return /[\\/]$/.test(input) && !href.endsWith("/") ? `${href}/` : href;
 }
 
 /** Split `file:line:col`, tolerating a bare path and a Windows drive letter. */
@@ -429,14 +469,74 @@ export function vscodeEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
   const browser = defineEntry({
     name: "vscode.browser",
     kind: "command",
-    description: "Open a url in the workspace's built-in simple browser.",
+    description: "Open a url or a local file in a tab of the workspace's browser.",
+    instructions:
+      "Returns { tab }: the tab's name. Pass it (or a name of your choice) as tab to show " +
+      "another url in that same tab later; without tab every call opens a new tab. A tab " +
+      "opens or updates behind the active editor unless foreground is set, which brings it " +
+      "to the front without taking keyboard focus; tab with foreground and no url only " +
+      "brings it forward. url may be a path (relative to the caller's directory). system " +
+      "opens the url in the OS browser instead (returns { tab: null }). list returns " +
+      "{ tabs: [{ tab, url, title }] }.",
     input: z.object({
       ...targetFields,
-      url: z.url().describe("Url to open"),
+      url: z.string().min(1).optional().describe("Url, or the path of a local file or folder"),
+      tab: z
+        .string()
+        .regex(BROWSER_TAB_PATTERN, "letters, digits, - and _ only")
+        .optional()
+        .describe("Tab to show it in: a name of your choice or one returned earlier"),
+      foreground: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Bring the tab to the front (keyboard focus stays where it is)"),
+      system: z.boolean().optional().default(false).describe("Open in the OS browser instead"),
+      list: z.boolean().optional().default(false).describe("List the open tabs instead"),
     }),
     requiresWorkspace: true,
-    handler: async (ctx, input) =>
-      run(await targetOf(ctx, input), "simpleBrowser.show", [input.url]),
+    handler: async (ctx, input) => {
+      if (input.list) {
+        if (
+          input.url !== undefined ||
+          input.tab !== undefined ||
+          input.foreground ||
+          input.system
+        ) {
+          throw new ApiError("usage", "list takes no url, tab, foreground or system.");
+        }
+        const tabs = await run(await targetOf(ctx, input), BROWSER_LIST_COMMAND);
+        return { tabs: (tabs ?? []) as readonly BrowserTabInfo[] };
+      }
+      if (input.system) {
+        if (input.tab !== undefined || input.foreground) {
+          throw new ApiError("usage", "system opens the OS browser: drop tab and foreground.");
+        }
+        if (input.url === undefined) throw new ApiError("usage", "system needs a url.");
+        await appLayer.openUrl(browserUrl(input.url, ctx.cwd));
+        return { tab: null };
+      }
+      if (input.url === undefined && input.tab === undefined) {
+        throw new ApiError("usage", "Give a url, or a tab to bring forward.");
+      }
+      const args: BrowserOpenArgs = {
+        ...(input.url !== undefined && { url: browserUrl(input.url, ctx.cwd) }),
+        ...(input.tab !== undefined && { tab: input.tab }),
+        foreground: input.foreground,
+      };
+      const result = (await run(await targetOf(ctx, input), BROWSER_OPEN_COMMAND, [args])) as
+        BrowserOpenResult | undefined | null;
+      switch (result?.status) {
+        case "opened":
+          return { tab: result.tab };
+        case "external":
+          return { tab: null };
+        case "not-found":
+          throw new ApiError("not-found", `No browser tab "${input.tab ?? ""}" is open.`);
+        default:
+          throw new ApiError("failed", "The workspace's browser did not answer.");
+      }
+    },
   });
 
   const diff = defineEntry({

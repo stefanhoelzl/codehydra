@@ -1910,13 +1910,16 @@ Agents are told to show you pages inside the workspace rather than in your OS
 browser:
 
 - **What they open** — a dev server, docs, a PR page, a report they
-  generated — goes to the editor's Simple Browser with `ch ws browser`. Login
-  and OAuth pages are the exception; they need your signed-in browser. An agent
-  opens a page unasked only when it made it for you to look at (a report, a dev
-  server showing its change) and prints other links.
+  generated — goes to a tab of the workspace's [browser](#the-browser) with
+  `ch ws browser … --foreground`, so it comes to the front. They name a tab
+  they keep coming back to (`--tab devserver`) and show the next change in it.
+  Login and OAuth pages are the exception: they go to your signed-in OS
+  browser (`--system`). An agent opens a page unasked only when it made it for
+  you to look at (a report, a dev server showing its change) and prints other
+  links.
 - **Claude Code cannot publish claude.ai Artifacts**: CodeHydra launches it
   with `--disallowedTools=Artifact`, so pages it builds stay on disk and open
-  in Simple Browser.
+  in a browser tab.
 
 This is guidance, not enforcement: a tool that opens a browser by itself
 (`gh … --web`, a dev server) still uses your OS browser, and so does anything
@@ -1942,6 +1945,48 @@ never sends a title to the agent.
 To show only titles you set, turn `agent.use-title` off (settings dialog, group
 **agent**). The `agent-title` is still kept up to date, so turning it back on
 shows the current one at once.
+
+### The browser
+
+Each workspace's editor has CodeHydra's own browser: every page is an editor
+tab, so pages can be split, moved and closed like files, and any number can be
+open. Pages open in it from `ch ws browser` (and the MCP tool
+`workspace_open_browser`) or the command palette (**CodeHydra: Open Browser**).
+VS Code's own Simple Browser is still there for extensions that use it.
+
+- **Toolbar** — back, forward, reload, the address bar, the zoom level (shown
+  when not 100%; click to reset) and **Open in system browser**. The address
+  bar and the tab's title and icon follow the page as you click around, and
+  reload reloads the page you are on. Alt+Left / Alt+Right go back and
+  forward; Ctrl + / Ctrl - / Ctrl 0 zoom the page (per tab). The address bar
+  takes a URL, a host (`localhost:3000` opens over http, other hosts over
+  https) or an absolute path (`/…`, `~/…`).
+- **Local files** — a `file://` URL or a path opens from disk, with the
+  page's relative links, stylesheets and scripts. A folder shows its
+  `index.html`, or else a listing. A file that is missing or unreadable shows a
+  "site can't be reached" error. PDFs do not display — VS Code sandboxes the
+  pages its tabs show, and Chromium's PDF viewer refuses to run sandboxed —
+  open them with `ch ws open <path>` instead.
+- **New windows** — a link meant for a new window (`target=_blank`, a Ctrl or
+  middle click) or a page's `window.open` opens a new browser tab in front. A
+  popup that talks back to the page that opened it (some OAuth logins) does not
+  work in a tab; send such sites to your OS browser (next item). Alerts and
+  other dialogs a page raises do not show.
+- **Sites for the OS browser** — the VS Code setting
+  `codehydra.browser.openExternally` lists pages that always open in your OS
+  browser instead: a host, optionally with a path, where `*` matches anything
+  (`*.github.com`, `localhost:8080`, `github.com/login/*`). A host without a
+  port matches any port. It applies to every page a tab would open — a new tab,
+  a link, a redirect — and the tab stays where it was. Set it for yourself or
+  per repository (`.vscode/settings.json`); empty by default.
+- **Restore** — tabs come back when the workspace's editor reloads, wakes from
+  hibernation or CodeHydra restarts, with their name, page and zoom. The page
+  loads afresh: scroll position and form input are gone.
+- **Downloads** — a download asks where to save it, starting in the folder of
+  the workspace on screen.
+
+A page cannot reach the editor: it runs on its own origin, and only
+CodeHydra's address bar, reload and zoom reach into it.
 
 ### What agents are told
 
@@ -2025,7 +2070,7 @@ exits 0 when it is running (or starting) and 3 when it is not.
 | `ws notify`, `ws status-bar`                                       | For you: a toast or status-bar text in the editor; neither waits                                                                                                                                                                          |
 | `ws ask`, `ws select`, `ws input`, `ws pick-file`                  | For you: a question that waits for your answer, see [Asking you](#asking-you)                                                                                                                                                             |
 | `notification show <title>`, `notification close <id>`             | For you: a card in CodeHydra's sidebar, see below                                                                                                                                                                                         |
-| `ws goto`, `ws diff`, `ws preview`, `ws browser`                   | Open a file (`file:line:col`), a diff, a markdown preview, a URL in the editor                                                                                                                                                            |
+| `ws goto`, `ws diff`, `ws preview`, `ws browser`                   | Open a file (`file:line:col`), a diff, a markdown preview, a page in a browser tab (see below)                                                                                                                                            |
 | `ws vscode-command <command>`                                      | Run a VS Code command                                                                                                                                                                                                                     |
 | `ws open <path>`                                                   | Open with the OS (`--reveal` shows it in the file manager)                                                                                                                                                                                |
 | `project list`, `project open <target>`, `project close <project>` | Projects (a path, a git URL or `org/repo`; `--remove-local-repo`)                                                                                                                                                                         |
@@ -2077,14 +2122,18 @@ ch guide plugins
   target starts (`ws create`, `project open`).
 - Exit codes: 0 ok, 1 failed, 2 usage, 3 CodeHydra not reachable, 4 not in a
   workspace, 5 conflict, 6 not found.
-- `ws browser` opens the URL in the editor's Simple Browser. `file://` URLs
-  work there too, however they are opened (including typed into its address
-  bar): CodeHydra serves the file from disk, so the page's relative links,
-  stylesheets and scripts load. A directory shows its `index.html`, or else a
-  listing. A file that is missing or unreadable shows a "site can't be reached"
-  error. PDFs do not display: Simple Browser sandboxes its page, and Chromium's
-  PDF viewer refuses to run in a sandboxed frame — open them with
-  `ch ws open <path>` instead.
+- `ws browser <url|path>` opens a page in a tab of the workspace's
+  [browser](#the-browser) and prints the tab's name (`{ "tab": "tab-1" }`).
+  A path (relative to where you stand, or `~/…`) opens that local file or
+  folder. Every call opens a new tab unless `--tab <name>` names one: a tab of
+  that name shows the URL (reloading it when it already shows it), and a name
+  no open tab has opens a new tab under it, so you can pick the name up front.
+  A tab opens or updates behind the active editor; `--foreground` brings it to
+  the front without taking keyboard focus, and `--tab <name> --foreground`
+  with no URL only brings that tab forward (exit 6 when no tab has the name).
+  A tab that has never been in front loads its page the first time it is.
+  `--system` opens the URL in your OS browser instead, and `--list` prints the
+  open tabs with their URL and title.
 
 ### Workspace and project refs
 
