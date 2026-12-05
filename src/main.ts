@@ -168,6 +168,7 @@ import { createWindowsFileLockModule } from "./modules/windows-file-lock-module"
 import { createPosixProcessCleanupModule } from "./modules/posix-process-cleanup-module";
 import { createWindowTitleModule } from "./modules/window-title-module";
 import { createTerminalFocusModule } from "./modules/terminal-focus-module";
+import { createDownloadFolderModule } from "./modules/download-folder-module";
 import { createTelemetryModule } from "./modules/telemetry-module";
 import { createPostHogBoundary } from "./boundaries/platform/posthog";
 import { createAutoUpdaterModule } from "./modules/auto-updater-module";
@@ -1193,6 +1194,14 @@ dispatcher.registerModule(extensionModule);
 dispatcher.registerModule(ideServerModule.module);
 dispatcher.registerModule(workspaceAgentResolverModule);
 dispatcher.registerModule(terminalFocusModule);
+dispatcher.registerModule(
+  createDownloadFolderModule({
+    dispatcher,
+    sessionLayer,
+    sessionPartition: GLOBAL_SESSION_PARTITION,
+    logger: loggingService.createLogger("view"),
+  })
+);
 // A repository's open hooks run at their own hook points ("provision",
 // "prepare"), which precede the agents' "setup" — so the tree is set up and its
 // environment known before an agent server starts, whatever the order here.

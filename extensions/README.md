@@ -30,6 +30,13 @@ extensions/
 │   ├── tests/                # Vitest unit tests
 │   ├── vite.config.ts        # Webview build configuration
 │   └── tsconfig.json         # TypeScript configuration
+├── browser/                  # CodeHydra's browser: a webview tab per page
+│   ├── src/
+│   │   ├── extension.ts      # Commands, panels, restore (VS Code API)
+│   │   ├── manager.ts        # Tab handles and what opening a URL does
+│   │   └── webview-html.ts   # The tab: toolbar + page iframe
+│   ├── media/                # The default tab icon
+│   └── vite.config.ts        # Vite build configuration
 └── README.md                 # This file
 ```
 

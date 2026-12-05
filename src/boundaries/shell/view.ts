@@ -75,6 +75,17 @@ export interface ChildFrameLoadFailure {
 }
 
 /**
+ * A child frame, at any depth, about to navigate or being redirected — before
+ * anything commits, so the navigation can still be cancelled.
+ */
+export interface ChildFrameWillNavigate {
+  /** The URL the frame is about to load (the redirect target for a redirect). */
+  readonly url: string;
+  /** The navigating frame's name (its iframe's `name`); `""` when unreadable. */
+  readonly frameName: string;
+}
+
+/**
  * Details about an uncaught JavaScript exception in a view's page.
  */
 export interface UncaughtExceptionDetails {
@@ -335,6 +346,21 @@ export interface ViewBoundary {
    * @throws ShellError with code VIEW_NOT_FOUND if handle is invalid
    */
   installChildFrameScript(handle: ViewHandle, script: string): void;
+
+  /**
+   * Subscribe to navigations a child frame (at any depth) is about to start,
+   * renderer-initiated or by server redirect. Calling `preventDefault` cancels
+   * the navigation; the frame stays on its current document.
+   *
+   * @param handle - Handle to the host view
+   * @param callback - Called with the target URL and the frame's name
+   * @returns Unsubscribe function
+   * @throws ShellError with code VIEW_NOT_FOUND if handle is invalid
+   */
+  onChildFrameWillNavigate(
+    handle: ViewHandle,
+    callback: (details: ChildFrameWillNavigate, preventDefault: () => void) => void
+  ): Unsubscribe;
 
   /**
    * Subscribe to committed navigations of this view's top-level child frames.
@@ -781,6 +807,42 @@ export class DefaultViewBoundary implements ViewBoundary {
           error: getErrorMessage(error),
         });
       }
+    });
+  }
+
+  onChildFrameWillNavigate(
+    handle: ViewHandle,
+    callback: (details: ChildFrameWillNavigate, preventDefault: () => void) => void
+  ): Unsubscribe {
+    const state = this.getView(handle);
+    // Both events carry the same params: the frame and the URL it will load.
+    // A redirect is a server-side hop of a navigation already under way;
+    // cancelling it cancels the whole navigation.
+    const handler = (
+      event: Electron.Event<Electron.WebContentsWillFrameNavigateEventParams>
+    ): void => {
+      if (event.isMainFrame) return;
+      // Same rules as the script injection: let nothing escape a native emit.
+      let frameName = "";
+      try {
+        frameName = event.frame?.name ?? "";
+      } catch {
+        // A frame mid-teardown throws on access; it has no name worth reading.
+      }
+      try {
+        callback({ url: event.url, frameName }, () => event.preventDefault());
+      } catch (error) {
+        this.logger.debug("Child frame will-navigate skipped", {
+          id: handle.id,
+          error: getErrorMessage(error),
+        });
+      }
+    };
+    state.webContents.on("will-frame-navigate", handler);
+    state.webContents.on("will-redirect", handler);
+    return guardedUnsubscribe(state.webContents, () => {
+      state.webContents.off("will-frame-navigate", handler);
+      state.webContents.off("will-redirect", handler);
     });
   }
 

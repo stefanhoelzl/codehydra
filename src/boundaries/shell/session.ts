@@ -146,6 +146,19 @@ export interface SessionBoundary {
   setProtocolHandler(handle: SessionHandle, scheme: string, interceptor: ProtocolInterceptor): void;
 
   /**
+   * Choose the folder the save dialog of each download on this session opens
+   * in. The provider is asked when a download starts; `null` leaves the
+   * dialog's default (the OS downloads folder).
+   *
+   * Registration is idempotent: re-registering replaces the previous provider.
+   *
+   * @param handle - Handle to the session
+   * @param provider - Absolute folder path (native form), or null
+   * @throws ShellError with code SESSION_NOT_FOUND if handle is invalid
+   */
+  setDownloadDirectoryProvider(handle: SessionHandle, provider: () => string | null): void;
+
+  /**
    * Drop everything this session has cached for the content it loads: the HTTP
    * cache and the V8 code cache derived from it.
    *
@@ -168,11 +181,14 @@ export interface SessionBoundary {
 // Default Implementation
 // ============================================================================
 
+import { join } from "node:path";
 import { session as electronSession, type Session } from "electron";
 
 interface SessionState {
   partition: string;
   session: Session;
+  /** The will-download listener setDownloadDirectoryProvider installed, if any. */
+  downloadListener?: (event: Electron.Event, item: Electron.DownloadItem) => void;
 }
 
 /**
@@ -240,6 +256,24 @@ export class DefaultSessionBoundary implements SessionBoundary {
     });
 
     this.logger.debug("Headers received handler set", { id: handle.id });
+  }
+
+  setDownloadDirectoryProvider(handle: SessionHandle, provider: () => string | null): void {
+    const state = this.getSession(handle);
+    if (state.downloadListener) {
+      state.session.off("will-download", state.downloadListener);
+    }
+    const listener = (_event: Electron.Event, item: Electron.DownloadItem): void => {
+      const directory = provider();
+      if (directory === null) return;
+      // The dialog Electron shows when no save path is set opens at defaultPath.
+      item.setSaveDialogOptions({
+        ...item.getSaveDialogOptions(),
+        defaultPath: join(directory, item.getFilename()),
+      });
+    };
+    state.session.on("will-download", listener);
+    state.downloadListener = listener;
   }
 
   setProtocolHandler(

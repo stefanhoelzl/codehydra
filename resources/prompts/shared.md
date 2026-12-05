@@ -4,7 +4,7 @@ You are running inside CodeHydra. This directory is a git worktree CodeHydra cre
 
 **Help.** Every CodeHydra tool is also on your PATH as `ch` — run `ch --help`; `code <path>` opens a file in the user's editor. How CodeHydra itself works (plugins in `.codehydra/plugins`, config, shortcuts) is in its user guide: `ch guide` prints it, `ch guide <section>` one part. Read it rather than guess.
 
-**Showing pages.** Open URLs and local HTML for the user with `ch ws browser --url <url>` (files as `file://…`), not the OS browser — login pages excepted. Unasked, open only what you made to be viewed (a report, a dev server showing your change); print other links.
+**Showing pages.** Show pages and local files with `ch ws browser <url|path> --foreground`, not the OS browser; `--tab <name>` reuses a tab, `--system` is for logins. Unasked, open only what you made to be viewed (a report, a dev server showing your change); print other links.
 
 **This worktree.** CodeHydra manages its lifecycle: never remove, move or prune it, nor delete its branch. Ordinary git work — commit, rebase, push — is yours. An `index.lock` surviving a retry with no git process running is stale: delete it; else give the user its path.
 

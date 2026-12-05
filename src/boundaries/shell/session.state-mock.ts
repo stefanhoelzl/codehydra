@@ -57,6 +57,11 @@ export interface MockSessionState {
    */
   readonly protocolInterceptors: ReadonlyMap<string, ProtocolInterceptor>;
   /**
+   * The download folder provider, held so tests can ask it where a download's
+   * save dialog would open. Undefined until registered.
+   */
+  readonly downloadDirectoryProvider?: () => string | null;
+  /**
    * How many times the caches were dropped. A count, not a flag: whether a
    * startup clears once or not at all is the behavior under test.
    */
@@ -100,6 +105,7 @@ interface MutableSessionState {
   permissionCheckHandler?: PermissionCheckHandler;
   hasHeadersReceivedHandler: boolean;
   protocolInterceptors: Map<string, ProtocolInterceptor>;
+  downloadDirectoryProvider?: () => string | null;
   cacheClearCount: number;
 }
 
@@ -290,6 +296,11 @@ export function createSessionBoundaryMock(
     ): void {
       const session = getSession(handle);
       session.protocolInterceptors.set(scheme, interceptor);
+    },
+
+    setDownloadDirectoryProvider(handle: SessionHandle, provider: () => string | null): void {
+      const session = getSession(handle);
+      session.downloadDirectoryProvider = provider;
     },
 
     async clearCache(handle: SessionHandle): Promise<void> {

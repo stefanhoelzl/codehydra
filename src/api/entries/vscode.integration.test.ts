@@ -32,7 +32,9 @@ import {
   INTENT_VSCODE_CANCEL_MESSAGE,
   VSCODE_CANCEL_MESSAGE_OPERATION_ID,
 } from "../../intents/vscode-cancel-message";
+import { INTENT_VSCODE_COMMAND, VSCODE_COMMAND_OPERATION_ID } from "../../intents/vscode-command";
 import { Path } from "../../utils/path/path";
+import { pathToFileURL } from "node:url";
 import type { OperationName } from "../names";
 import type { OperationContext } from "../types";
 import { createRegistry } from "./index";
@@ -97,10 +99,31 @@ function setup() {
   const editor = createEditor();
   dispatcher.registerOperation(editor.show);
   dispatcher.registerOperation(editor.cancel);
+  /** Every editor command run, answered from `commandResults` (else undefined). */
+  const commands: { command: string; args: readonly unknown[] | undefined }[] = [];
+  const commandResults: unknown[] = [];
+  dispatcher.registerOperation({
+    id: VSCODE_COMMAND_OPERATION_ID,
+    schemas: anySchemas(INTENT_VSCODE_COMMAND),
+    async execute(ctx: IntentContext<{ type: string; payload: unknown }>) {
+      const { command, args } = ctx.intent.payload as {
+        command: string;
+        args?: readonly unknown[];
+      };
+      commands.push({ command, args });
+      return commandResults.shift();
+    },
+  });
+  const openedUrls: string[] = [];
   const registry = createRegistry(
     {
       dispatcher,
-      appLayer: { openPath: async () => undefined },
+      appLayer: {
+        openPath: async () => undefined,
+        openUrl: async (url: string) => {
+          openedUrls.push(url);
+        },
+      },
       awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
       locks: createLockModule({ dispatcher, logger: SILENT_LOGGER }).locks,
       config: createMockConfig(),
@@ -127,7 +150,7 @@ function setup() {
     return registry.invoke(registry.get(name), ctx, input);
   };
 
-  return { call, editor };
+  return { call, editor, commands, commandResults, openedUrls };
 }
 
 /** What a payload says, without the token minted per call. */
@@ -340,5 +363,125 @@ describe("vscode.pick-file", () => {
     await expect(call("vscode.pick-file", { save: true, folders: true })).rejects.toMatchObject({
       category: "usage",
     });
+  });
+});
+
+describe("vscode.browser", () => {
+  it("opens a url in a new tab and answers its handle", async () => {
+    const { call, commands, commandResults } = setup();
+    commandResults.push({ status: "opened", tab: "tab-1" });
+
+    const result = await call("vscode.browser", { url: "http://127.0.0.1:5173/" });
+
+    expect(result).toEqual({ tab: "tab-1" });
+    expect(commands).toEqual([
+      {
+        command: "codehydra.browser.open",
+        args: [{ url: "http://127.0.0.1:5173/", foreground: false }],
+      },
+    ]);
+  });
+
+  it("passes a chosen tab and foreground on", async () => {
+    const { call, commands, commandResults } = setup();
+    commandResults.push({ status: "opened", tab: "devserver" });
+
+    await call("vscode.browser", {
+      url: "http://127.0.0.1:5173/",
+      tab: "devserver",
+      foreground: true,
+    });
+
+    expect(commands[0]?.args).toEqual([
+      { url: "http://127.0.0.1:5173/", tab: "devserver", foreground: true },
+    ]);
+  });
+
+  it("opens a relative path as a local file, where the shell stands", async () => {
+    const { call, commands, commandResults } = setup();
+    commandResults.push({ status: "opened", tab: "tab-1" });
+    const cwd = new Path("/projects/app").toNative();
+
+    await call("vscode.browser", { url: "out/report.html" }, { cwd });
+
+    const expected = pathToFileURL(new Path("/projects/app/out/report.html").toNative()).href;
+    expect(commands[0]?.args).toEqual([{ url: expected, foreground: false }]);
+  });
+
+  it("keeps a folder's trailing slash", async () => {
+    const { call, commands, commandResults } = setup();
+    commandResults.push({ status: "opened", tab: "tab-1" });
+    const cwd = new Path("/projects/app").toNative();
+
+    await call("vscode.browser", { url: "out/" }, { cwd });
+
+    expect((commands[0]?.args?.[0] as { url: string }).url).toMatch(/\/projects\/app\/out\/$/);
+  });
+
+  it("refuses a relative path from a caller standing nowhere", async () => {
+    const { call } = setup();
+
+    await expect(call("vscode.browser", { url: "out/report.html" })).rejects.toMatchObject({
+      category: "usage",
+    });
+  });
+
+  it("brings a tab forward without a url", async () => {
+    const { call, commands, commandResults } = setup();
+    commandResults.push({ status: "opened", tab: "devserver" });
+
+    await call("vscode.browser", { tab: "devserver", foreground: true });
+
+    expect(commands[0]?.args).toEqual([{ tab: "devserver", foreground: true }]);
+  });
+
+  it("reports a tab that is not open as not found", async () => {
+    const { call, commandResults } = setup();
+    commandResults.push({ status: "not-found" });
+
+    await expect(
+      call("vscode.browser", { tab: "devserver", foreground: true })
+    ).rejects.toMatchObject({ category: "not-found" });
+  });
+
+  it("answers no tab for a url its patterns sent to the OS browser", async () => {
+    const { call, commandResults } = setup();
+    commandResults.push({ status: "external" });
+
+    expect(await call("vscode.browser", { url: "https://github.com/login" })).toEqual({
+      tab: null,
+    });
+  });
+
+  it("opens the OS browser with system, past the editor", async () => {
+    const { call, commands, openedUrls } = setup();
+
+    const result = await call("vscode.browser", { url: "https://example.com/", system: true });
+
+    expect(result).toEqual({ tab: null });
+    expect(openedUrls).toEqual(["https://example.com/"]);
+    expect(commands).toEqual([]);
+  });
+
+  it("lists the open tabs", async () => {
+    const { call, commands, commandResults } = setup();
+    const tabs = [{ tab: "devserver", url: "http://127.0.0.1:5173/", title: "App" }];
+    commandResults.push(tabs);
+
+    expect(await call("vscode.browser", { list: true })).toEqual({ tabs });
+    expect(commands[0]?.command).toBe("codehydra.browser.list");
+  });
+
+  it.each([
+    [{}],
+    [{ system: true }],
+    [{ url: "https://example.com/", system: true, tab: "x" }],
+    [{ url: "https://example.com/", system: true, foreground: true }],
+    [{ list: true, url: "https://example.com/" }],
+    [{ url: "https://example.com/", tab: "no spaces" }],
+  ])("refuses %j", async (input) => {
+    const { call } = setup();
+
+    await expect(call("vscode.browser", input)).rejects.toMatchObject({ category: "usage" });
   });
 });

@@ -1,0 +1,59 @@
+{
+  "name": "browser",
+  "displayName": "CodeHydra Browser",
+  "description": "Browser tabs for CodeHydra workspaces",
+  "version": "1.0.0-placeholder",
+  "type": "module",
+  "publisher": "codehydra",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/stefanhoelzl/codehydra"
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "activationEvents": [
+    "onWebviewPanel:codehydra.browser",
+    "onCommand:codehydra.browser.list"
+  ],
+  "main": "./dist/extension.cjs",
+  "scripts": {
+    "build": "vite build"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "codehydra.browser.open",
+        "title": "Open Browser",
+        "category": "CodeHydra"
+      },
+      {
+        "command": "codehydra.browser.list",
+        "title": "List Browser Tabs",
+        "category": "CodeHydra"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "codehydra.browser.list",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "CodeHydra Browser",
+      "properties": {
+        "codehydra.browser.openExternally": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Pages that always open in the system browser instead of a browser tab: a host, optionally with a path, where `*` matches anything (`*.github.com`, `localhost:8080`, `github.com/login/*`). Checked for every page a tab opens or navigates to, including links and redirects."
+        }
+      }
+    }
+  }
+}

@@ -22,7 +22,7 @@ function registry() {
   return createRegistry(
     {
       dispatcher: createMockDispatcher(),
-      appLayer: { openPath: async () => undefined },
+      appLayer: { openPath: async () => undefined, openUrl: async () => undefined },
       awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
       locks: createLockModule({ dispatcher: createMockDispatcher(), logger: SILENT_LOGGER }).locks,
       config: createMockConfig(),
@@ -293,7 +293,7 @@ suite("describe: git's options from its description", () => {
     const both = createRegistry(
       {
         dispatcher: createMockDispatcher(),
-        appLayer: { openPath: async () => undefined },
+        appLayer: { openPath: async () => undefined, openUrl: async () => undefined },
         awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
         locks: createLockModule({ dispatcher: createMockDispatcher(), logger: SILENT_LOGGER })
           .locks,

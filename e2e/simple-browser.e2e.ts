@@ -1,12 +1,12 @@
 /**
- * Local files in Simple Browser, against the real bundle and Chromium.
+ * Local files in CodeHydra's browser (`ch ws browser`), against the real
+ * bundle and Chromium.
  *
- * The fast tests cover the pieces: the bundle patch rewriting `file://` in
- * Simple Browser's script, and the interceptor answering the rewritten host from
- * disk. What only a real run proves is that they meet — that the patched script
- * is the one the webview actually loads (not a copy cached from before the
- * patch), and that Chromium lets the https webview frame the rewritten URL where
- * it refused `file:` outright and rendered a blank page.
+ * The fast tests cover the pieces: the browser rewriting `file://` to the
+ * local-file host, and the interceptor answering that host from disk. What only
+ * a real run proves is that they meet — that the browser extension is installed
+ * and answers, and that Chromium lets the https webview frame the rewritten URL
+ * where it refused `file:` outright and rendered a blank page.
  */
 import { expect, test } from "@playwright/test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -53,9 +53,21 @@ test.afterAll(async () => {
   if (site) rmSync(site, { recursive: true, force: true });
 });
 
-/** The frame Simple Browser loaded the rewritten local-file URL into. */
+/**
+ * The page frame of the "local" tab, which loads the rewritten local-file URL.
+ *
+ * VS Code creates a tab's page only the first time the tab is shown, and the
+ * agent terminal can come back to the front right after the tab opened (its
+ * agent turning idle focuses it). While the frame is missing, bring the tab
+ * forward again; the caller polls.
+ */
 async function localFrame() {
-  return (await app().findTarget("file.codehydra.invalid")).frame;
+  try {
+    return (await app().findTarget("file.codehydra.invalid")).frame;
+  } catch (error) {
+    ch(["ws", "browser", "--tab", "local", "--foreground"], join(workspacesDir(), "local-page"));
+    throw error;
+  }
 }
 
 test("renders a file:// page with its stylesheet and scripts", async () => {
@@ -85,7 +97,17 @@ test("renders a file:// page with its stylesheet and scripts", async () => {
     )
     .toBe(true);
 
-  const run = ch(["ws", "browser", pathToFileURL(join(site, "index.html")).href], workspace);
+  const run = ch(
+    [
+      "ws",
+      "browser",
+      "--tab",
+      "local",
+      "--foreground",
+      pathToFileURL(join(site, "index.html")).href,
+    ],
+    workspace
+  );
   expect(run.status, run.stderr).toBe(0);
 
   await expect
@@ -106,7 +128,11 @@ test("renders a file:// page with its stylesheet and scripts", async () => {
 test("lists a directory without an index.html", async () => {
   const workspace = join(workspacesDir(), "local-page");
   // No trailing slash: the listing's relative links must still land inside it.
-  const run = ch(["ws", "browser", pathToFileURL(join(site, "docs")).href], workspace);
+  // In front: a tab behind the agent terminal is hidden, and its links can't be clicked.
+  const run = ch(
+    ["ws", "browser", "--tab", "local", "--foreground", pathToFileURL(join(site, "docs")).href],
+    workspace
+  );
   expect(run.status, run.stderr).toBe(0);
 
   await expect
@@ -123,6 +149,8 @@ test("lists a directory without an index.html", async () => {
     )
     .toContain("notes.txt");
 
+  // The link must be visible to click: the tab in front, whatever took it since.
+  expect(ch(["ws", "browser", "--tab", "local", "--foreground"], workspace).status).toBe(0);
   const frame = await localFrame();
   await frame.click("text=notes.txt");
   // Mid-navigation the old document is gone and evaluate throws; poll past it.

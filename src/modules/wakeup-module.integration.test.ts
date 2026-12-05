@@ -259,7 +259,7 @@ function createSetup() {
   const registry = createRegistry(
     {
       dispatcher,
-      appLayer: { openPath: async () => undefined },
+      appLayer: { openPath: async () => undefined, openUrl: async () => undefined },
       awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
       locks: {
         take: async () => ({ acquired: true, waitedMs: 0 }),
