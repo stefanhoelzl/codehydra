@@ -19,6 +19,12 @@
  * On success, builds a Workspace return value and emits a
  * workspace:created domain event.
  *
+ * With `hidden: true` the same pipeline runs without the loading row, and ends
+ * in workspace:prepared instead: the workspace is open but shown nowhere. A
+ * later open of its name without `hidden` shows it — the "show" hook point,
+ * then the loading row and workspace:created — instead of running the
+ * pipeline again (see `showHidden`).
+ *
  * No provider dependencies - hook handlers do the actual work.
  *
  * Contract schemas (item 2): zod is the single source of truth. The payload/result/hook/event
@@ -30,7 +36,11 @@ import { z } from "zod/v4";
 import type { DomainEvent } from "./lib/types";
 import type { Operation, OperationContext, OperationSchemas, HookContext } from "./lib/operation";
 import { type IntentOf } from "./lib/operation";
-import type { ProjectRef, WorkspaceName } from "./contract";
+import type { AgentSpec, ProjectRef, WorkspaceName, WorkspaceRef } from "./contract";
+import { ApiError } from "../api/errors";
+import { INTENT_DELETE_WORKSPACE, type DeleteWorkspaceIntent } from "./delete-workspace";
+import { INTENT_GET_METADATA, type GetMetadataIntent } from "./get-metadata";
+import { INTENT_RESOLVE_WORKSPACE, type ResolveWorkspaceIntent } from "./resolve-workspace";
 import { Path } from "../utils/path/path";
 import { INTENT_OPEN_PROJECT, workspaceIdentityPayloadSchema } from "./contract";
 import {
@@ -41,6 +51,7 @@ import {
   workspaceDescriptionShape,
   workspaceNameSchema,
   workspacePathSchema,
+  workspaceRefSchema,
   workspaceSchema,
   workspaceTargetShape,
 } from "./contract";
@@ -64,6 +75,12 @@ export const OPEN_WORKSPACE_OPERATION_ID = "open-workspace";
 export const EVENT_WORKSPACE_CREATED = "workspace:created" as const;
 export const EVENT_WORKSPACE_LOADING = "workspace:loading" as const;
 export const EVENT_WORKSPACE_CREATE_FAILED = "workspace:create-failed" as const;
+/**
+ * A hidden workspace (`hidden: true`) is open: its editor URL is known, so the
+ * presenter can mount its frame without a row. Internal — not a workspace
+ * event the outside world sees.
+ */
+export const EVENT_WORKSPACE_PREPARED = "workspace:prepared" as const;
 
 /**
  * CodeHydra's defaults for the workspace environment, beneath whatever the
@@ -138,6 +155,17 @@ export const openWorkspacePayloadSchema = z
     stealFocus: z.boolean().optional(),
     /** When set, skip worktree creation and populate context from existing workspace data. */
     existingWorkspace: existingWorkspaceDataSchema.optional(),
+    /**
+     * Open a new workspace without showing it: the whole pipeline runs (its
+     * directory, hooks, agent and editor), but no row appears and nothing
+     * outside learns of it — `workspace:prepared` instead of
+     * `workspace:loading` / `workspace:created`. A later `workspace:open` of
+     * the same name, without `hidden`, shows it: no pipeline runs again; it
+     * gets its row, `workspace:created`, and the payload's title options and
+     * prompt. A hidden workspace is never persisted across a restart by core:
+     * its owner discards it.
+     */
+    hidden: z.boolean().optional(),
     /**
      * The project's ref, for a project already known to be open.
      *
@@ -303,9 +331,34 @@ export const finalizeResultSchema = z
   })
   .readonly();
 
+/**
+ * Operation-added enrichment for the "show" hook point: the hidden workspace
+ * being shown. Runs only for a `workspace:open` that shows a hidden one; its
+ * handlers act on what the showing payload adds (a type's create options, the
+ * agent spec's prompt), since nothing else of the pipeline runs again.
+ */
+const showEnrichmentSchema = z.object({
+  ...workspaceTargetShape,
+  workspaceName: workspaceNameSchema,
+  projectRef: projectRefSchema,
+  projectPath: projectPathSchema,
+});
+const showInputSchema = hookCtxSchema(openWorkspacePayloadSchema, showEnrichmentSchema.shape);
+
+/** Result from the "show" hook point: nothing; metadata a handler writes is read back after. */
+export const showResultSchema = z.object({}).readonly();
+
 // =============================================================================
 // Event payload schemas (events defined in this file)
 // =============================================================================
+
+const workspacePreparedSchema = z
+  .object({
+    workspaceRef: workspaceRefSchema,
+    projectRef: projectRefSchema,
+    workspaceUrl: z.string(),
+  })
+  .readonly();
 
 const workspaceCreatedSchema = z
   .object({
@@ -356,11 +409,13 @@ export const schemas = {
     prepare: { input: prepareInputSchema, result: prepareResultSchema },
     setup: { input: setupInputSchema, result: setupResultSchema },
     finalize: { input: finalizeInputSchema, result: finalizeResultSchema },
+    show: { input: showInputSchema, result: showResultSchema },
   },
   events: {
     [EVENT_WORKSPACE_CREATED]: workspaceCreatedSchema,
     [EVENT_WORKSPACE_LOADING]: workspaceLoadingSchema,
     [EVENT_WORKSPACE_CREATE_FAILED]: workspaceCreateFailedSchema,
+    [EVENT_WORKSPACE_PREPARED]: workspacePreparedSchema,
   },
 } satisfies OperationSchemas;
 
@@ -389,6 +444,17 @@ export type SetupHookInput = HookContext & z.infer<typeof setupEnrichmentSchema>
 /** Input context for the "finalize" hook point (enriched with create+setup results). */
 export type FinalizeHookInput = HookContext & z.infer<typeof finalizeEnrichmentSchema>;
 
+/** Input context for the "show" hook point (the hidden workspace being shown). */
+export type ShowHookInput = HookContext & z.infer<typeof showEnrichmentSchema>;
+export type ShowHookResult = z.infer<typeof showResultSchema>;
+
+export type WorkspacePreparedPayload = z.infer<typeof workspacePreparedSchema>;
+
+export interface WorkspacePreparedEvent extends DomainEvent {
+  readonly type: "workspace:prepared";
+  readonly payload: WorkspacePreparedPayload;
+}
+
 export type WorkspaceCreatedPayload = z.infer<typeof workspaceCreatedSchema>;
 export type WorkspaceLoadingPayload = z.infer<typeof workspaceLoadingSchema>;
 export type WorkspaceCreateFailedPayload = z.infer<typeof workspaceCreateFailedSchema>;
@@ -415,9 +481,42 @@ export interface WorkspaceCreateFailedEvent extends DomainEvent {
 /** See `openingShape`: decided once per open, carried on every hook context. */
 type Opening = z.infer<z.ZodObject<typeof openingShape>>;
 
+/** What a pipeline run produced: the workspace, and the agent that runs in it. */
+interface PipelineResult {
+  readonly workspace: OpenWorkspaceResult;
+  readonly agentType: AgentType | null;
+  /** Its editor URL (the pipeline fails without one). */
+  readonly workspaceUrl: string;
+}
+
+/** A workspace opened with `hidden: true`, until a later open shows it. */
+interface HiddenWorkspace {
+  /** Its pipeline run: settles once it is open (or failed to). */
+  readonly opened: Promise<PipelineResult>;
+}
+
+/**
+ * Whether a showing open may take over the hidden workspace as it is. The
+ * hidden one runs the agent it was opened with, launched without options; one
+ * asked for another agent, or with launch options (a permission mode, a model,
+ * a named agent), needs a workspace launched that way.
+ */
+function takesOver(spec: AgentSpec | undefined, agentType: AgentType | null): boolean {
+  if (spec === undefined || spec.type === "default") return true;
+  if (spec.type !== agentType) return false;
+  return (
+    spec.model === undefined &&
+    spec.agentName === undefined &&
+    !("permissionMode" in spec && spec.permissionMode !== undefined)
+  );
+}
+
 export class OpenWorkspaceOperation implements Operation<typeof schemas> {
   readonly id = OPEN_WORKSPACE_OPERATION_ID;
   readonly schemas = schemas;
+
+  /** Workspaces opened hidden and not shown yet, by ref. */
+  private readonly hidden = new Map<WorkspaceRef, HiddenWorkspace>();
 
   constructor(
     /** Every project type's options: what a creation's `options` is checked against. */
@@ -433,6 +532,26 @@ export class OpenWorkspaceOperation implements Operation<typeof schemas> {
     const project = await this.resolveProject(ctx);
     const { projectRef, projectPath } = project;
     const { existingWorkspace } = ctx.intent.payload;
+
+    if (existingWorkspace !== undefined && ctx.intent.payload.hidden === true) {
+      throw new ApiError("usage", "An existing workspace cannot be opened hidden");
+    }
+    if (existingWorkspace === undefined) {
+      const workspaceRef = makeWorkspaceRef(projectRef, ctx.intent.payload.workspaceName);
+      const held = this.hidden.get(workspaceRef);
+      if (held !== undefined) {
+        if (ctx.intent.payload.hidden === true) {
+          throw new ApiError(
+            "usage",
+            `Workspace '${ctx.intent.payload.workspaceName}' is already open, hidden`
+          );
+        }
+        const shown = await this.showHidden(ctx, project, workspaceRef, held);
+        if (shown !== undefined) return shown;
+        // Not one to take over (another agent or launch options were asked
+        // for): it is gone now, and its name is free for a workspace of its own.
+      }
+    }
 
     // A creation's options are checked against the project's type only now
     // that the type is known — a project opened from a URL has none until it
@@ -470,34 +589,200 @@ export class OpenWorkspaceOperation implements Operation<typeof schemas> {
     // or visible, depending only on whether the sidebar happened to be expanded
     // (suppress-background-focus). Focus is a separate decision, carried in the
     // payload. Reopens (wake, startup re-discovery) pass existingWorkspace and
-    // are not creations: their row already exists.
-    if (opening.fresh) {
+    // are not creations: their row already exists. A hidden open has no row.
+    if (intent.payload.hidden === true) {
+      return this.openHidden(ctx, intent, project, opening);
+    }
+    if (opening.fresh) this.emitLoading(ctx, projectRef);
+
+    try {
+      const { workspace, workspaceUrl } = await this.executeWorkspaceOpen(
+        ctx,
+        intent,
+        project,
+        opening
+      );
+      this.emitCreated(ctx, workspace, workspaceUrl, projectRef, opening.fresh);
+      return workspace;
+    } catch (error) {
+      this.emitCreateFailed(ctx, projectRef, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Run the pipeline for a workspace nobody sees yet. It is held until a
+   * showing open takes it; its frame mounts from `workspace:prepared`.
+   */
+  private async openHidden(
+    ctx: OperationContext<OpenWorkspaceIntent, typeof schemas>,
+    intent: OpenWorkspaceIntent,
+    project: ResolveProjectResult,
+    opening: Opening
+  ): Promise<OpenWorkspaceResult> {
+    const workspaceRef = makeWorkspaceRef(project.projectRef, opening.workspaceName);
+    const opened = this.executeWorkspaceOpen(ctx, intent, project, opening);
+    const held: HiddenWorkspace = { opened };
+    this.hidden.set(workspaceRef, held);
+    try {
+      const { workspace, workspaceUrl } = await opened;
       ctx.emit({
-        type: EVENT_WORKSPACE_LOADING,
-        payload: {
-          workspaceName: ctx.intent.payload.workspaceName,
-          projectRef,
-          ...(ctx.intent.payload.stealFocus !== undefined && {
-            stealFocus: ctx.intent.payload.stealFocus,
-          }),
-        },
-      } satisfies WorkspaceLoadingEvent);
+        type: EVENT_WORKSPACE_PREPARED,
+        payload: { workspaceRef, projectRef: project.projectRef, workspaceUrl },
+      } satisfies WorkspacePreparedEvent);
+      return workspace;
+    } catch (error) {
+      if (this.hidden.get(workspaceRef) === held) this.hidden.delete(workspaceRef);
+      throw error;
+    }
+  }
+
+  /**
+   * Show a hidden workspace: its row, `workspace:created`, and what the
+   * showing payload adds through the "show" hook point (a type's options, the
+   * prompt). The pipeline does not run again; a hidden open still under way is
+   * waited for, behind the loading row.
+   *
+   * Returns undefined when there is no hidden workspace to take over after all
+   * — its open failed (its own caller hears of that), or it was deleted since —
+   * or when the showing open asked for an agent the hidden one does not run
+   * (that one is deleted). Either way the caller opens a new workspace under
+   * the name.
+   */
+  private async showHidden(
+    ctx: OperationContext<OpenWorkspaceIntent, typeof schemas>,
+    project: ResolveProjectResult,
+    workspaceRef: WorkspaceRef,
+    held: HiddenWorkspace
+  ): Promise<OpenWorkspaceResult | undefined> {
+    const { projectRef, projectPath } = project;
+    const { payload } = ctx.intent;
+    ctx.setLogTarget({ project: new Path(projectPath).basename, ws: payload.workspaceName });
+    this.emitLoading(ctx, projectRef);
+
+    let opened: PipelineResult;
+    try {
+      opened = await held.opened;
+    } catch {
+      return undefined;
+    }
+    if (this.hidden.get(workspaceRef) !== held) {
+      const error = new Error(`Workspace '${payload.workspaceName}' was shown already`);
+      this.emitCreateFailed(ctx, projectRef, error);
+      throw error;
+    }
+    this.hidden.delete(workspaceRef);
+    try {
+      await ctx.dispatch<ResolveWorkspaceIntent>({
+        type: INTENT_RESOLVE_WORKSPACE,
+        payload: { workspaceRef },
+      });
+    } catch {
+      // Deleted while hidden (its owner discarded it).
+      return undefined;
+    }
+
+    if (!takesOver(payload.agent, opened.agentType)) {
+      await ctx.dispatch<DeleteWorkspaceIntent>({
+        type: INTENT_DELETE_WORKSPACE,
+        payload: { workspaceRef, removeWorktree: true, force: true, skipSwitch: true },
+      });
+      return undefined;
     }
 
     try {
-      return await this.executeWorkspaceOpen(ctx, intent, project, opening);
-    } catch (error) {
-      ctx.emit({
-        type: EVENT_WORKSPACE_CREATE_FAILED,
+      const intent: OpenWorkspaceIntent = {
+        ...ctx.intent,
         payload: {
-          workspaceName: ctx.intent.payload.workspaceName,
-          projectRef,
-          error: getErrorMessage(error),
-          ...(ctx.intent.payload.source !== undefined && { source: ctx.intent.payload.source }),
+          ...payload,
+          options: this.projectTypes.resolve(projectRef, "create", payload.options),
         },
-      } satisfies WorkspaceCreateFailedEvent);
+      };
+      const showCtx: ShowHookInput = {
+        intent,
+        workspaceRef,
+        workspacePath: opened.workspace.path,
+        workspaceName: opened.workspace.name as WorkspaceName,
+        projectRef,
+        projectPath,
+      };
+      const { errors } = await ctx.hooks.collect("show", showCtx);
+      throwHookErrors(errors, "workspace:open show hooks failed");
+      // What the "show" handlers wrote (a title, say), as the store holds it now.
+      const metadata = await ctx.dispatch<GetMetadataIntent>({
+        type: INTENT_GET_METADATA,
+        payload: { workspaceRef },
+      });
+      const workspace: OpenWorkspaceResult = { ...opened.workspace, metadata };
+      this.emitCreated(ctx, workspace, opened.workspaceUrl, projectRef, true);
+      return workspace;
+    } catch (error) {
+      this.emitCreateFailed(ctx, projectRef, error);
       throw error;
     }
+  }
+
+  /** The placeholder row: how the user learns a creation started. */
+  private emitLoading(
+    ctx: OperationContext<OpenWorkspaceIntent, typeof schemas>,
+    projectRef: ProjectRef
+  ): void {
+    ctx.emit({
+      type: EVENT_WORKSPACE_LOADING,
+      payload: {
+        workspaceName: ctx.intent.payload.workspaceName,
+        projectRef,
+        ...(ctx.intent.payload.stealFocus !== undefined && {
+          stealFocus: ctx.intent.payload.stealFocus,
+        }),
+      },
+    } satisfies WorkspaceLoadingEvent);
+  }
+
+  private emitCreateFailed(
+    ctx: OperationContext<OpenWorkspaceIntent, typeof schemas>,
+    projectRef: ProjectRef,
+    error: unknown
+  ): void {
+    ctx.emit({
+      type: EVENT_WORKSPACE_CREATE_FAILED,
+      payload: {
+        workspaceName: ctx.intent.payload.workspaceName,
+        projectRef,
+        error: getErrorMessage(error),
+        ...(ctx.intent.payload.source !== undefined && { source: ctx.intent.payload.source }),
+      },
+    } satisfies WorkspaceCreateFailedEvent);
+  }
+
+  /** `workspace:created`: the workspace is open, and shown. */
+  private emitCreated(
+    ctx: OperationContext<OpenWorkspaceIntent, typeof schemas>,
+    workspace: OpenWorkspaceResult,
+    workspaceUrl: string,
+    projectRef: ProjectRef,
+    fresh: boolean
+  ): void {
+    const { payload } = ctx.intent;
+    ctx.emit({
+      type: EVENT_WORKSPACE_CREATED,
+      payload: {
+        projectId: workspace.projectId,
+        workspaceName: workspace.name as WorkspaceName,
+        workspaceRef: workspace.ref,
+        projectRef,
+        ...descriptionOf(workspace),
+        metadata: workspace.metadata,
+        workspaceUrl,
+        ...(payload.agent !== undefined && { agent: payload.agent }),
+        ...(payload.stealFocus !== undefined && { stealFocus: payload.stealFocus }),
+        fresh,
+        ...(payload.source !== undefined && { source: payload.source }),
+      },
+    } satisfies WorkspaceCreatedEvent);
+    // No switch here: whether this lands is the presenter's call on workspace:created.
+    // Only it knows whether the user is still waiting or left, for another workspace
+    // or the creation panel (which looks the same from here).
   }
 
   /**
@@ -556,7 +841,7 @@ export class OpenWorkspaceOperation implements Operation<typeof schemas> {
     intent: OpenWorkspaceIntent,
     projResolved: ResolveProjectResult,
     opening: Opening
-  ): Promise<OpenWorkspaceResult> {
+  ): Promise<PipelineResult> {
     const { projectPath, projectRef } = projResolved;
     const resolvedProjectId = projResolved.projectId;
 
@@ -689,35 +974,8 @@ export class OpenWorkspaceOperation implements Operation<typeof schemas> {
       url: workspaceUrl,
     };
 
-    // Build and emit domain event
-    const eventPayload: WorkspaceCreatedPayload = {
-      projectId,
-      workspaceName: resolvedWorkspaceName,
-      workspaceRef,
-      projectRef,
-      ...description,
-      metadata: mergedMetadata,
-      workspaceUrl,
-      ...(ctx.intent.payload.agent !== undefined && {
-        agent: ctx.intent.payload.agent,
-      }),
-      ...(ctx.intent.payload.stealFocus !== undefined && {
-        stealFocus: ctx.intent.payload.stealFocus,
-      }),
-      fresh: opening.fresh,
-      ...(ctx.intent.payload.source !== undefined && { source: ctx.intent.payload.source }),
-    };
-
-    const event: WorkspaceCreatedEvent = {
-      type: EVENT_WORKSPACE_CREATED,
-      payload: eventPayload,
-    };
-    ctx.emit(event);
-
-    // No switch here: whether this lands is the presenter's call on workspace:created.
-    // Only it knows whether the user is still waiting or left, for another workspace
-    // or the creation panel (which looks the same from here).
-
-    return workspace;
+    // The caller announces it: workspace:created, or for a hidden open
+    // workspace:prepared.
+    return { workspace, agentType, workspaceUrl };
   }
 }

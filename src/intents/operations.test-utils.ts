@@ -76,6 +76,8 @@ export interface MockWorkspaceEntry {
   readonly active?: boolean;
   /** Raw domain metadata; when omitted, resolve defaults it to empty. */
   readonly metadata?: Readonly<Record<string, string>>;
+  /** Opened hidden and not shown yet (workspace:open with `hidden`). */
+  readonly hidden?: boolean;
 }
 
 export interface MockProjectEntry {
@@ -290,6 +292,7 @@ export function createTestMockModule(config: TestMockConfig): IntentModule {
               ...(entry.subtitle !== undefined && { subtitle: entry.subtitle }),
               ...(entry.details !== undefined && { details: entry.details }),
               metadata: entry.metadata ?? {},
+              ...(entry.hidden === true && { hidden: true }),
             },
           };
         },

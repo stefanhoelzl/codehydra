@@ -74,6 +74,7 @@ import {
   EVENT_WORKSPACE_CREATED,
   EVENT_WORKSPACE_LOADING,
   EVENT_WORKSPACE_CREATE_FAILED,
+  EVENT_WORKSPACE_PREPARED,
   INTENT_OPEN_WORKSPACE,
   type OpenWorkspacePayload,
   type WorkspaceOpenSource,
@@ -734,6 +735,12 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
    * exit is still talking over.
    */
   const framesReleased = new Set<WorkspaceRef>();
+  /**
+   * Frames of hidden workspaces (opened with `hidden`, not shown yet), keyed by
+   * ref: mounted so their editor and agent come up, with no row. Shown, a
+   * workspace's frame comes from its row like any other's.
+   */
+  const preparedFrames = new Map<WorkspaceRef, string>();
   /** Hibernation screenshot data URLs keyed by workspace ref (null = missing). */
   const screenshots = new Map<WorkspaceRef, string | null>();
   const screenshotLoads = new Set<WorkspaceRef>();
@@ -1155,6 +1162,9 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
       if (workspace.url !== undefined && isFrameMounted(workspace)) {
         frames[workspace.ref] = workspace.url;
       }
+    }
+    for (const [ref, url] of preparedFrames) {
+      if (!framesReleased.has(ref)) frames[ref] = url;
     }
 
     const main = buildMain();
@@ -1695,9 +1705,17 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
         scheduleUpdate();
       },
     },
+    [EVENT_WORKSPACE_PREPARED]: {
+      handler: async (event): Promise<void> => {
+        preparedFrames.set(event.payload.workspaceRef, event.payload.workspaceUrl);
+        scheduleUpdate();
+      },
+    },
     [EVENT_WORKSPACE_CREATED]: {
       handler: async (event): Promise<void> => {
         const p = event.payload;
+        // A hidden workspace being shown: its row carries its frame from now on.
+        preparedFrames.delete(p.workspaceRef);
         const project = model.projects.get(p.projectRef);
         if (project) {
           // Setting by ref replaces a creating placeholder in place.
@@ -1820,6 +1838,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
         model.removeWorkspace(workspaceRef);
         deletions.delete(workspaceRef);
         framesReleased.delete(workspaceRef);
+        preparedFrames.delete(workspaceRef);
         screenshots.delete(workspaceRef);
         // A card about a workspace that is gone has nothing left to point at.
         notifications.closeWorkspace(workspaceRef);

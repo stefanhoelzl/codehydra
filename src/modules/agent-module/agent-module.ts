@@ -29,7 +29,7 @@ import type {
   RegisterAgentResult,
 } from "../../intents/app-start";
 import type { SetupProgressPayload } from "../../intents/setup";
-import type { SetupHookResult } from "../../intents/open-workspace";
+import type { SetupHookResult, ShowHookResult } from "../../intents/open-workspace";
 import type { ShutdownHookResult } from "../../intents/delete-workspace";
 import type { HibernateShutdownHookResult } from "../../intents/hibernate-workspace";
 import { HIBERNATE_WORKSPACE_OPERATION_ID } from "../../intents/hibernate-workspace";
@@ -348,6 +348,7 @@ export function createAgentModule(
     // wake the workspace it was sent to.
     promptsToDeliver.delete(workspaceRef);
     deliveries.delete(workspaceRef);
+    hiddenWorkspaces.delete(workspaceRef);
     try {
       const stopResult = await provider.stopWorkspace(workspaceRef);
       provider.clearWorkspaceTracking(workspaceRef);
@@ -381,6 +382,8 @@ export function createAgentModule(
 
   /** Initial prompts to send once their workspace is open (workspace:created), by workspace. */
   const promptsToDeliver = new Map<WorkspaceRef, InitialPrompt>();
+  /** Workspaces this agent runs in that were opened hidden and not shown yet. */
+  const hiddenWorkspaces = new Set<WorkspaceRef>();
   /**
    * The delivery under way per workspace. Stopping the agent removes it, which
    * ends the delivery's retries: the prompt stays pending for the next open.
@@ -447,6 +450,17 @@ export function createAgentModule(
       [EVENT_WORKSPACE_CREATED]: {
         handler: async (event): Promise<void> => {
           const { workspaceRef } = event.payload;
+          // A hidden workspace's status was kept from everyone until now (see
+          // update-agent-status): report where its agent stands.
+          if (hiddenWorkspaces.delete(workspaceRef)) {
+            void deps.dispatcher.dispatch<UpdateAgentStatusIntent>(
+              {
+                type: INTENT_UPDATE_AGENT_STATUS,
+                payload: { workspaceRef, status: provider.getStatus(workspaceRef) },
+              },
+              { origin: "agent-hook" }
+            );
+          }
           const prompt = promptsToDeliver.get(workspaceRef);
           if (prompt === undefined) return;
           promptsToDeliver.delete(workspaceRef);
@@ -638,6 +652,8 @@ export function createAgentModule(
             // Sent as a message once the workspace is open (workspace:created).
             if (initialPrompt !== undefined) promptsToDeliver.set(workspaceRef, initialPrompt);
             else promptsToDeliver.delete(workspaceRef);
+            if (intent.payload.hidden === true) hiddenWorkspaces.add(workspaceRef);
+            else hiddenWorkspaces.delete(workspaceRef);
 
             const result = await provider.startWorkspace(workspaceRef, new Path(workspacePath), {
               ...(launch !== undefined && { launch }),
@@ -648,6 +664,22 @@ export function createAgentModule(
             return {
               result: { envVars: result.envVars, agentType: provider.type },
             };
+          },
+        },
+
+        // A hidden workspace is shown: the showing payload's prompt goes to the
+        // agent already running in it, once workspace:created announces it.
+        show: {
+          handler: async (ctx): Promise<HookOutput<ShowHookResult>> => {
+            const { workspaceRef } = ctx;
+            if (!hiddenWorkspaces.has(workspaceRef)) return { result: {} };
+            const spec = ctx.intent.payload.agent;
+            const initialPrompt = initialPromptFor(spec, provider.type);
+            if (initialPrompt !== undefined) {
+              await setPendingPrompt(workspaceRef, JSON.stringify(spec));
+              promptsToDeliver.set(workspaceRef, initialPrompt);
+            }
+            return { result: {} };
           },
         },
       },
