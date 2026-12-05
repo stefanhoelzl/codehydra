@@ -151,10 +151,19 @@ export interface AgentModuleProvider {
    * Keep the workspace busy when the agent's turn ends while `[bg]` sub-agents
    * (Claude: or workflows, and their shells) still run, until the next prompt:
    * the agent ends its turn to wait on them (`ch ws status set busy`). With no
-   * `[bg]` work left at the turn's end, it goes idle as usual. A no-op for
-   * unknown workspaces.
+   * `[bg]` work left at the turn's end, it goes idle as usual. With `notify`
+   * (`--notify`), the turn's end goes idle while background work (`[bg]` or
+   * not) still runs, so the user is told, and {@link noticeSeen} turns it busy.
+   * A no-op for unknown workspaces.
    */
-  holdBusy(workspaceRef: WorkspaceRef): void;
+  holdBusy(workspaceRef: WorkspaceRef, notify: boolean): void;
+
+  /**
+   * The user saw the workspace idle and moved on to another one. An idle left
+   * by a notifying hold turns busy until the next prompt; any other stays. A
+   * no-op for unknown workspaces.
+   */
+  noticeSeen(workspaceRef: WorkspaceRef): void;
 
   /**
    * Record whether a question from `source` is open: a modal in the workspace's

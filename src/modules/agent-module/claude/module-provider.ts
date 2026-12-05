@@ -152,8 +152,12 @@ export function createClaudeModuleProvider(deps: ClaudeModuleProviderDeps): Agen
         );
       },
 
-      holdBusy: (workspaceRef) => {
-        serverManager.holdBusy(workspaceRef);
+      holdBusy: (workspaceRef, notify) => {
+        serverManager.holdBusy(workspaceRef, notify);
+      },
+
+      noticeSeen: (workspaceRef) => {
+        serverManager.noticeSeen(workspaceRef);
       },
 
       // --- Launch options ---

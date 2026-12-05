@@ -62,6 +62,21 @@ export interface HookFlags {
    */
   readonly holdBusy: boolean;
   /**
+   * The hold asks to tell the user first (`ch ws status set busy --notify`):
+   * the Stop that consumes it goes idle — chime, halo — while background work
+   * still runs, and leaves {@link HookFlags.noticePending} behind. Armed and
+   * dropped with holdBusy.
+   */
+  readonly holdNotify: boolean;
+  /**
+   * The last Stop went idle as a notice: an update for the user while
+   * background work (`[bg]` or not) runs on. Once the user has seen it and
+   * moved on ({@link deriveNoticeSeen}), the workspace turns busy until the
+   * next prompt. Like idleBesideBackgroundAgents, the sub-agents' hooks are
+   * ignored meanwhile. Dropped by the main agent working again.
+   */
+  readonly noticePending: boolean;
+  /**
    * The agent terminal is open (WrapperStart, until WrapperEnd). Open without an
    * inbox means `claude` is still starting.
    */
@@ -76,6 +91,8 @@ export const INITIAL_HOOK_FLAGS: HookFlags = {
   busyForBackgroundTasks: false,
   idleBesideBackgroundAgents: false,
   holdBusy: false,
+  holdNotify: false,
+  noticePending: false,
   terminalOpen: false,
 };
 
@@ -216,7 +233,9 @@ export type HookSuppression =
     }
   | { readonly reason: "ask-user-question" }
   /** The Stop stayed busy for `ch ws status set busy`, beside these `[bg]` tasks. */
-  | { readonly reason: "held-busy"; readonly tasks: string };
+  | { readonly reason: "held-busy"; readonly tasks: string }
+  /** The Stop went idle as a notice (`--notify`) beside these background tasks. */
+  | { readonly reason: "notice"; readonly tasks: string };
 
 /** A hook that does not drive the main status at all. */
 export interface IgnoredHook {
@@ -309,6 +328,8 @@ export function deriveStatus(
     busyForBackgroundTasks,
     idleBesideBackgroundAgents,
     holdBusy,
+    holdNotify,
+    noticePending,
     terminalOpen,
   } = input.flags;
   let startupTimer: DerivedStatus["startupTimer"] = null;
@@ -467,7 +488,19 @@ export function deriveStatus(
     // does not count).
     idleBesideBackgroundAgents =
       busyTasks.length === 0 && !ignoreNextSessionStart && optedOutTasks.length > 0;
-    if (busyTasks.length > 0) {
+    const backgroundTasks = [...busyTasks, ...optedOutTasks];
+    noticePending = holdBusy && holdNotify && !ignoreNextSessionStart && backgroundTasks.length > 0;
+    if (noticePending) {
+      // `ch ws status set busy --notify`: the turn ended on an update for the
+      // user while work runs on, unmarked or `[bg]`. Go idle so the update
+      // notifies like any finished turn; the user seeing it and moving on
+      // turns the workspace busy (deriveNoticeSeen). Until then it waits on
+      // the user, so every sub-agent's hooks are ignored as beside `[bg]` work.
+      busyForBackgroundTasks = false;
+      idleBesideBackgroundAgents = true;
+      status = "idle";
+      suppressed.push({ reason: "notice", tasks: backgroundTasks.map(describeTask).join(", ") });
+    } else if (busyTasks.length > 0) {
       status = wasParked ? "busy" : null;
       suppressed.push({
         reason: "background-tasks",
@@ -484,16 +517,22 @@ export function deriveStatus(
       suppressed.push({ reason: "held-busy", tasks: optedOutTasks.map(describeTask).join(", ") });
     }
     // This Stop consumes the hold, unless compaction holds the Stop back.
-    if (!ignoreNextSessionStart) holdBusy = false;
+    if (!ignoreNextSessionStart) {
+      holdBusy = false;
+      holdNotify = false;
+    }
   } else if (hookName === "StopFailure") {
     busyForBackgroundTasks = false;
     idleBesideBackgroundAgents = false;
     holdBusy = false;
+    holdNotify = false;
+    noticePending = false;
   }
   if (hookName === "UserPromptSubmit") {
     busyForBackgroundTasks = false;
     awaitingUserInputResolution = false;
     holdBusy = false;
+    holdNotify = false;
   }
 
   // The main agent working again ends the idle beside `[bg]` sub-agents — a
@@ -507,6 +546,7 @@ export function deriveStatus(
     hookName === "SessionStart"
   ) {
     idleBesideBackgroundAgents = false;
+    noticePending = false;
   }
 
   // Terminal hooks clear background-task state as defensive cleanup.
@@ -515,6 +555,8 @@ export function deriveStatus(
     awaitingUserInputResolution = false;
     idleBesideBackgroundAgents = false;
     holdBusy = false;
+    holdNotify = false;
+    noticePending = false;
   }
 
   // While parked on an AskUserQuestion the main agent is blocked on the user;
@@ -543,11 +585,34 @@ export function deriveStatus(
       busyForBackgroundTasks,
       idleBesideBackgroundAgents,
       holdBusy,
+      holdNotify,
+      noticePending,
       terminalOpen,
     },
     status,
     startupTimer,
     untrackedTurn,
     suppressed,
+  };
+}
+
+/**
+ * The user saw a notice (`ch ws status set busy --notify`) and moved on: the
+ * workspace turns busy for the background work still running, as a held Stop
+ * would have, until the next prompt. Null when no notice is pending — the
+ * idle was a plain one, or the agent has worked since.
+ */
+export function deriveNoticeSeen(
+  flags: HookFlags
+): { readonly flags: HookFlags; readonly status: AgentActivity } | null {
+  if (!flags.noticePending) return null;
+  return {
+    flags: {
+      ...flags,
+      noticePending: false,
+      idleBesideBackgroundAgents: false,
+      busyForBackgroundTasks: true,
+    },
+    status: "busy",
   };
 }

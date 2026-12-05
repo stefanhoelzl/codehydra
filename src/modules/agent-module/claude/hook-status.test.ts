@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  deriveNoticeSeen,
   deriveStatus,
   INITIAL_BACKGROUND_OWNERS,
   INITIAL_HOOK_FLAGS,
@@ -521,6 +522,92 @@ describe("deriveStatus", () => {
     it("stays armed through the turn's own tool calls", () => {
       const result = derive(held("busy"), "PostToolUse", { tool_name: "Bash" });
       expect(result.flags.holdBusy).toBe(true);
+    });
+  });
+
+  describe("notifying first (status set busy --notify)", () => {
+    const bgAgent = { type: "subagent", status: "running", description: "[bg] review auth" };
+    const agent = { type: "subagent", status: "running", description: "review auth" };
+    const notifying = (status: AgentActivity, flags: Partial<HookFlags> = {}) =>
+      input(status, { holdBusy: true, holdNotify: true, ...flags });
+
+    it("goes idle as a notice on a Stop beside [bg] sub-agents", () => {
+      const result = derive(notifying("busy"), "Stop", { background_tasks: [bgAgent] });
+      expect(result).toMatchObject({
+        status: "idle",
+        flags: {
+          noticePending: true,
+          idleBesideBackgroundAgents: true,
+          busyForBackgroundTasks: false,
+          holdBusy: false,
+          holdNotify: false,
+        },
+        suppressed: [{ reason: "notice", tasks: "subagent" }],
+      });
+    });
+
+    it("goes idle as a notice beside unmarked background work too", () => {
+      const result = derive(notifying("busy"), "Stop", { background_tasks: [agent] });
+      expect(result).toMatchObject({
+        status: "idle",
+        flags: { noticePending: true, idleBesideBackgroundAgents: true },
+      });
+    });
+
+    it("ignores the sub-agents' hooks while the notice waits", () => {
+      const stop = derive(notifying("busy"), "Stop", { background_tasks: [agent] });
+      const result = deriveStatus(input("idle", stop.flags), "PostToolUse", { agent_id: "a1" });
+      expect(result).toEqual({ kind: "ignored", reason: "background-subagent" });
+    });
+
+    it("goes idle as usual, with no notice, when no background work is left", () => {
+      const result = derive(notifying("busy"), "Stop", { background_tasks: [] });
+      expect(result).toMatchObject({ status: "idle", flags: { noticePending: false } });
+    });
+
+    it("is dropped by the main agent working again", () => {
+      const stop = derive(notifying("busy"), "Stop", { background_tasks: [bgAgent] });
+      const woken = derive(input("idle", stop.flags), "UserPromptSubmit");
+      expect(woken).toMatchObject({ status: "busy", flags: { noticePending: false } });
+    });
+
+    it("leaves the plain hold silent", () => {
+      const result = derive(input("busy", { holdBusy: true }), "Stop", {
+        background_tasks: [bgAgent],
+      });
+      expect(result).toMatchObject({ status: "busy", flags: { noticePending: false } });
+    });
+
+    describe("deriveNoticeSeen", () => {
+      it("turns a pending notice busy, as a held Stop", () => {
+        const stop = derive(notifying("busy"), "Stop", { background_tasks: [bgAgent] });
+        const seen = deriveNoticeSeen(stop.flags);
+        expect(seen).toMatchObject({
+          status: "busy",
+          flags: {
+            noticePending: false,
+            idleBesideBackgroundAgents: false,
+            busyForBackgroundTasks: true,
+          },
+        });
+      });
+
+      it("then suppresses the lagging idle_prompt and ends with the next prompt", () => {
+        const stop = derive(notifying("busy"), "Stop", { background_tasks: [bgAgent] });
+        const seen = deriveNoticeSeen(stop.flags);
+        if (seen === null) throw new Error("no notice pending");
+        const echo = derive(input("busy", seen.flags), "Notification", {
+          notification_type: "idle_prompt",
+        });
+        expect(echo.status).toBeNull();
+        const woken = derive(input("busy", seen.flags), "UserPromptSubmit");
+        expect(woken.flags.busyForBackgroundTasks).toBe(false);
+      });
+
+      it("leaves a plain idle alone", () => {
+        const stop = derive(input("busy"), "Stop", { background_tasks: [bgAgent] });
+        expect(deriveNoticeSeen(stop.flags)).toBeNull();
+      });
     });
   });
 

@@ -115,8 +115,19 @@ export class OpenCodeClient implements IDisposable {
    */
   private holdArmed = false;
 
+  /** The armed hold asks to notify first (`ch ws status set busy --notify`). */
+  private holdNotify = false;
+
   /** The root went idle with the hold armed: busy while `[bg]` children run. */
   private holding = false;
+
+  /**
+   * The root went idle with a notifying hold armed while children (`[bg]` or
+   * not) ran: the workspace reads idle until the user has seen it
+   * ({@link noticeSeen}), then busy as a hold. Dropped when the root turns
+   * busy or no child is busy any more.
+   */
+  private noticePending = false;
 
   /** The status the root session last reported. */
   private rootStatus: ClientStatus = "idle";
@@ -193,8 +204,20 @@ export class OpenCodeClient implements IDisposable {
    * until the root next turns busy, or until no `[bg]` child is busy; a root
    * going idle with none busy goes idle as usual.
    */
-  holdBusy(): void {
+  holdBusy(notify: boolean): void {
     this.holdArmed = true;
+    this.holdNotify = notify;
+  }
+
+  /**
+   * The user saw the workspace idle and moved on: a pending notice turns into
+   * a hold, busy while children still run. Any other idle stays.
+   */
+  noticeSeen(): void {
+    if (!this.noticePending) return;
+    this.noticePending = false;
+    this.holding = this.busyOptedOutChildSessions.size > 0;
+    this.recomputeStatus();
   }
 
   /**
@@ -337,7 +360,9 @@ export class OpenCodeClient implements IDisposable {
     this.busyChildSessions.clear();
     this.busyOptedOutChildSessions.clear();
     this.holdArmed = false;
+    this.holdNotify = false;
     this.holding = false;
+    this.noticePending = false;
   }
 
   /**
@@ -404,10 +429,19 @@ export class OpenCodeClient implements IDisposable {
     if (this.rootStatus === "idle" && status === "busy") {
       // A new turn: the hold has done its job, or was never needed.
       this.holdArmed = false;
+      this.holdNotify = false;
       this.holding = false;
+      this.noticePending = false;
     } else if (this.rootStatus === "busy" && status === "idle" && this.holdArmed) {
       this.holdArmed = false;
-      this.holding = this.busyOptedOutChildSessions.size > 0;
+      if (this.holdNotify) {
+        // Idle first, so the update notifies; busy once the user has seen it.
+        this.noticePending =
+          this.busyOptedOutChildSessions.size > 0 || this.busyChildSessions.size > 0;
+      } else {
+        this.holding = this.busyOptedOutChildSessions.size > 0;
+      }
+      this.holdNotify = false;
     }
     this.rootStatus = status;
     this.recomputeStatus();
@@ -415,7 +449,10 @@ export class OpenCodeClient implements IDisposable {
 
   private recomputeStatus(): void {
     if (this.busyOptedOutChildSessions.size === 0) this.holding = false;
-    const busy = this.busyChildSessions.size > 0 || this.holding;
+    if (this.busyOptedOutChildSessions.size === 0 && this.busyChildSessions.size === 0) {
+      this.noticePending = false;
+    }
+    const busy = !this.noticePending && (this.busyChildSessions.size > 0 || this.holding);
     this.updateCurrentStatus(busy ? "busy" : this.rootStatus);
   }
 

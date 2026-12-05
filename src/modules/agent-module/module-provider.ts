@@ -165,9 +165,13 @@ export interface AgentModuleSpec<P extends AgentProvider> {
 
   /**
    * Keep the workspace busy when the agent's turn ends while `[bg]` work still
-   * runs, until the next prompt (`ch ws status set busy`).
+   * runs, until the next prompt (`ch ws status set busy`); with `notify`, idle
+   * as a notice first, busy once the user has seen it (`--notify`).
    */
-  holdBusy(workspaceRef: WorkspaceRef, ctx: SpecContext<P>): void;
+  holdBusy(workspaceRef: WorkspaceRef, notify: boolean, ctx: SpecContext<P>): void;
+
+  /** The user saw the workspace idle and moved on: a pending notice turns busy. */
+  noticeSeen(workspaceRef: WorkspaceRef, ctx: SpecContext<P>): void;
 
   /** Wire agent-specific server callbacks (called once, alongside core wiring). */
   wireExtraCallbacks?(ctx: SpecContext<P>): void;
@@ -591,8 +595,12 @@ export function createAgentModuleProvider<P extends AgentProvider>(
       spec.applyTerminalLifecycle(workspaceRef, event, ctx);
     },
 
-    holdBusy(workspaceRef: WorkspaceRef): void {
-      spec.holdBusy(workspaceRef, ctx);
+    holdBusy(workspaceRef: WorkspaceRef, notify: boolean): void {
+      spec.holdBusy(workspaceRef, notify, ctx);
+    },
+
+    noticeSeen(workspaceRef: WorkspaceRef): void {
+      spec.noticeSeen(workspaceRef, ctx);
     },
 
     setModalOpen(workspaceRef: WorkspaceRef, source: ModalSource, open: boolean): void {

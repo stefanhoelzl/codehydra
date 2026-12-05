@@ -36,6 +36,10 @@ import type {
   schemas as agentHoldBusySchemas,
 } from "./agent-hold-busy";
 import type {
+  AGENT_NOTICE_SEEN_OPERATION_ID,
+  schemas as agentNoticeSeenSchemas,
+} from "./agent-notice-seen";
+import type {
   AGENT_LIFECYCLE_OPERATION_ID,
   schemas as agentLifecycleSchemas,
 } from "./agent-lifecycle";
@@ -157,6 +161,7 @@ interface Entry<Id extends string, S extends OperationSchemas> {
 type Operations =
   | Entry<typeof GET_LAUNCH_OPTIONS_OPERATION_ID, typeof agentLaunchOptionsSchemas>
   | Entry<typeof AGENT_HOLD_BUSY_OPERATION_ID, typeof agentHoldBusySchemas>
+  | Entry<typeof AGENT_NOTICE_SEEN_OPERATION_ID, typeof agentNoticeSeenSchemas>
   | Entry<typeof AGENT_LIFECYCLE_OPERATION_ID, typeof agentLifecycleSchemas>
   | Entry<typeof APP_READY_OPERATION_ID, typeof appReadySchemas>
   | Entry<typeof APP_RESUME_OPERATION_ID, typeof appResumeSchemas>

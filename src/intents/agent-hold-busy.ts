@@ -5,7 +5,9 @@
  * its turn to wait on its `[bg]` sub-agents would otherwise go idle with that
  * turn's end, since its own nudge is overwritten by the provider's next status.
  * The provider keeps the workspace busy across the turn's end while `[bg]` work
- * still runs, until the next prompt. No domain event is emitted here — the
+ * still runs, until the next prompt. With `notify` (`--notify`) it goes idle
+ * first, so the user is told, and turns busy once they have seen it (see
+ * agent:notice-seen). No domain event is emitted here — the
  * provider's own status change propagates via agent:update-status. The "hold"
  * hook is resolved per-workspace agent by the workspace-agent resolver, then
  * handled by the matching agent module.
@@ -33,6 +35,11 @@ export const AGENT_HOLD_BUSY_OPERATION_ID = "agent-hold-busy";
 export const agentHoldBusyPayloadSchema = z
   .object({
     workspaceRef: workspaceRefSchema,
+    /**
+     * Notify first (`--notify`): the turn's end goes idle while background work
+     * still runs, and turns busy once the user has seen it (agent:notice-seen).
+     */
+    notify: z.boolean(),
   })
   .readonly();
 
