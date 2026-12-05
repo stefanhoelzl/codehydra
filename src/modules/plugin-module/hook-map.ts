@@ -321,6 +321,7 @@ export const OPEN_WORKSPACE_HOOKS = {
   prepare: BEFORE_WORKSPACE_OPENED,
   setup: null,
   finalize: null,
+  show: null,
 } as const satisfies HookPointMap<typeof openWorkspaceSchemas>;
 
 /**

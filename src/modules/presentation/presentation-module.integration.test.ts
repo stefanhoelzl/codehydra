@@ -63,6 +63,7 @@ import type { CloseConfirmHookResult } from "../../intents/close-project";
 import {
   EVENT_WORKSPACE_CREATED,
   EVENT_WORKSPACE_LOADING,
+  EVENT_WORKSPACE_PREPARED,
   EVENT_WORKSPACE_CREATE_FAILED,
   INTENT_OPEN_WORKSPACE,
   type OpenWorkspacePayload,
@@ -874,6 +875,62 @@ describe("PresentationModule - ui:state snapshots", () => {
     ]);
     expect(snapshot.frames).toEqual({ [keyOf("feat")]: "http://127.0.0.1:1/feat" });
     expect(snapshot.main).toEqual({ kind: "workspace", frameKey: keyOf("feat") });
+  });
+
+  it("mounts a hidden workspace's frame with no row, then gives it a row once shown", async () => {
+    const deps = createDeps();
+    const module = await startModule(deps);
+    await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([]) });
+
+    await emit(module, EVENT_WORKSPACE_PREPARED, {
+      workspaceRef: makeWorkspaceRef(PROJECT_REF, "warm"),
+      projectRef: PROJECT_REF,
+      workspaceUrl: "http://127.0.0.1:1/warm",
+    });
+    await flush();
+
+    let snapshot = lastSnapshot(deps);
+    expect(snapshot.sidebar.projects[0]!.workspaces).toEqual([]);
+    expect(snapshot.frames).toEqual({ [keyOf("warm")]: "http://127.0.0.1:1/warm" });
+
+    await emit(module, EVENT_WORKSPACE_LOADING, { workspaceName: "warm", projectRef: PROJECT_REF });
+    await emit(module, EVENT_WORKSPACE_CREATED, {
+      projectId: PROJECT_ID,
+      workspaceName: "warm" as WorkspaceName,
+      workspaceRef: makeWorkspaceRef(PROJECT_REF, "warm"),
+      projectRef: PROJECT_REF,
+      metadata: {},
+      workspaceUrl: "http://127.0.0.1:1/warm",
+      fresh: true,
+    });
+    await flush();
+
+    snapshot = lastSnapshot(deps);
+    expect(snapshot.sidebar.projects[0]!.workspaces.map((ws) => ws.key)).toEqual([keyOf("warm")]);
+    expect(snapshot.frames).toEqual({ [keyOf("warm")]: "http://127.0.0.1:1/warm" });
+    expect(snapshot.main).toEqual({ kind: "workspace", frameKey: keyOf("warm") });
+  });
+
+  it("drops a hidden workspace's frame when it is deleted", async () => {
+    const deps = createDeps();
+    const module = await startModule(deps);
+    await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([]) });
+    await emit(module, EVENT_WORKSPACE_PREPARED, {
+      workspaceRef: makeWorkspaceRef(PROJECT_REF, "warm"),
+      projectRef: PROJECT_REF,
+      workspaceUrl: "http://127.0.0.1:1/warm",
+    });
+
+    await emit(module, EVENT_WORKSPACE_DELETED, {
+      projectId: PROJECT_ID,
+      workspaceName: "warm" as WorkspaceName,
+      workspaceRef: makeWorkspaceRef(PROJECT_REF, "warm"),
+      projectRef: PROJECT_REF,
+      workspacePath: "/w/warm",
+    });
+    await flush();
+
+    expect(lastSnapshot(deps).frames).toEqual({});
   });
 
   it("a background workspace:loading shows the placeholder without taking the view", async () => {

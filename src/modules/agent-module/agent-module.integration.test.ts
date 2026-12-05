@@ -11,7 +11,7 @@ import { createMockDispatcher } from "../../intents/lib/dispatcher.test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { z } from "zod/v4";
 import { Dispatcher } from "../../intents/lib/dispatcher";
-import type { Operation, OperationSchemas } from "../../intents/lib/operation";
+import type { HookContext, Operation, OperationSchemas } from "../../intents/lib/operation";
 import {
   createMinimalOperation,
   createStreamingMinimalOperation,
@@ -1149,6 +1149,81 @@ describe("createAgentModule", () => {
         expect(startOptions(mockProvider)).toEqual({
           isNewWorkspace: false,
         });
+      });
+    });
+
+    describe("a workspace opened hidden, then shown", () => {
+      /** Run the module's workspace:open "show" handler, as a showing open does. */
+      async function show(agentModule: IntentModule, agent?: unknown): Promise<void> {
+        const handler = agentModule.hooks?.[OPEN_WORKSPACE_OPERATION_ID]?.["show"]?.handler;
+        if (handler === undefined) throw new Error("the agent module has no show handler");
+        await handler({
+          intent: {
+            type: INTENT_OPEN_WORKSPACE,
+            payload: { ...(agent !== undefined && { agent }) },
+          },
+          workspaceRef: TEST_WS_REF,
+        } as unknown as HookContext);
+      }
+
+      async function openHidden() {
+        const ctx = createTestSetup();
+        await activateModule(ctx.dispatcher, ctx.agentConfig);
+        registerSetup(ctx.dispatcher);
+        await openWorkspace(ctx.dispatcher, {
+          projectId: "test-12345678",
+          workspaceName: "warm",
+          hidden: true,
+        });
+        return ctx;
+      }
+
+      const statusDispatches = (dispatcher: Dispatcher) =>
+        vi
+          .mocked(dispatcher.dispatch)
+          .mock.calls.filter(([intent]) => intent.type === INTENT_UPDATE_AGENT_STATUS);
+
+      it("sends the showing open's prompt to the agent already running", async () => {
+        const { agentModule, messages, metadata } = await openHidden();
+
+        await show(agentModule, { type: "claude", prompt: "What is a monad?" });
+        await announceCreated(agentModule);
+
+        await vi.waitFor(() => expect(messages.map((m) => m.text)).toEqual(["What is a monad?"]));
+        await vi.waitFor(() => expect(metadata.has("agent.pending-prompt")).toBe(false));
+      });
+
+      it("reports the agent's status once shown, which was kept back while hidden", async () => {
+        const { agentModule, moduleDeps, mockProvider } = await openHidden();
+        vi.mocked(mockProvider.getStatus).mockReturnValue({
+          status: "idle",
+          counts: { idle: 1, busy: 0 },
+        });
+
+        await announceCreated(agentModule);
+
+        expect(statusDispatches(moduleDeps.dispatcher)).toEqual([
+          [
+            {
+              type: INTENT_UPDATE_AGENT_STATUS,
+              payload: {
+                workspaceRef: TEST_WS_REF,
+                status: { status: "idle", counts: { idle: 1, busy: 0 } },
+              },
+            },
+            { origin: "agent-hook" },
+          ],
+        ]);
+      });
+
+      it("reports nothing extra for a workspace that was never hidden", async () => {
+        const { dispatcher, agentModule, moduleDeps } = createTestSetup();
+        registerSetup(dispatcher);
+        await openWorkspace(dispatcher, { projectId: "test-12345678", workspaceName: "a" });
+
+        await announceCreated(agentModule);
+
+        expect(statusDispatches(moduleDeps.dispatcher)).toEqual([]);
       });
     });
 

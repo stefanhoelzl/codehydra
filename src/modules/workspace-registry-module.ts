@@ -18,6 +18,10 @@
  * - close-project     → close:           forget the project and its workspaces
  * - open-workspace    → create:          refuse a name the project already has
  * - open-workspace    → finalize:        the metadata as it stands once opened
+ * - open-workspace    → show:            a hidden workspace is shown from now on
+ *
+ * A workspace a hidden open (`hidden: true`) creates is held hidden until it is
+ * shown: it resolves (with `hidden`), but switch and list leave it out.
  *
  * Where a workspace's metadata file lives is its type's call (a locator handed
  * to `track`). A type that names none gets `<project record dir>/
@@ -48,7 +52,11 @@ import {
   type ListWorkspacesHookResult,
 } from "../intents/list-projects";
 import { CLOSE_PROJECT_OPERATION_ID, type CloseResolveHookResult } from "../intents/close-project";
-import { OPEN_WORKSPACE_OPERATION_ID, type FinalizeHookResult } from "../intents/open-workspace";
+import {
+  OPEN_WORKSPACE_OPERATION_ID,
+  type FinalizeHookResult,
+  type ShowHookResult,
+} from "../intents/open-workspace";
 import { HIBERNATED_METADATA_KEY } from "../intents/hibernate-workspace";
 import { defineHooks } from "../intents/declarations";
 import { getErrorMessage, WorkspaceError } from "../shared/errors/service-errors";
@@ -157,6 +165,11 @@ interface HeldWorkspace {
   readonly description: WorkspaceDescription;
   /** Its file is the registry's default location, so it goes with the workspace. */
   readonly defaultLocation: Path | undefined;
+  /**
+   * Opened hidden and not shown yet: it resolves, but switch, list and the
+   * rest leave it out. Cleared by workspace:open's "show".
+   */
+  hidden: boolean;
 }
 
 interface ProjectEntry {
@@ -188,6 +201,11 @@ export function createWorkspaceRegistryModule(
   const { fs, logger } = deps;
   const projects = new Map<ProjectRef, ProjectEntry>();
   const store = new WorkspaceMetadataStore(fs);
+  /**
+   * Workspaces a hidden workspace:open is creating: its "create" handler notes
+   * the ref, and the type's trackCreated holds the workspace hidden.
+   */
+  const creatingHidden = new Set<WorkspaceRef>();
 
   const workspacePathOf = (ws: HeldWorkspace): WorkspacePath =>
     workspacePathSchema.parse(ws.path.toString());
@@ -230,11 +248,14 @@ export function createWorkspaceRegistryModule(
     const entry = openProject(project);
     const key = workspace.path.toString();
     if (entry.workspaces.has(key)) return false;
+    const ref = makeWorkspaceRef(project.ref, workspace.name);
+    const hidden = creatingHidden.delete(ref);
     entry.workspaces.set(key, {
       name: workspace.name,
       path: workspace.path,
       description: descriptionOf(workspace),
       defaultLocation: defaultFile,
+      hidden,
     });
     return true;
   }
@@ -266,6 +287,7 @@ export function createWorkspaceRegistryModule(
       workspaceName: workspaceNameSchema.parse(ws.name),
       ...ws.description,
       metadata: metadataOf(ws),
+      ...(ws.hidden && { hidden: true }),
     };
   }
 
@@ -424,6 +446,7 @@ export function createWorkspaceRegistryModule(
             for (const [projectRef, project] of projects) {
               const projectName = new Path(project.path).basename;
               for (const ws of project.workspaces.values()) {
+                if (ws.hidden) continue;
                 const hibernated = metadataOf(ws)[HIBERNATED_METADATA_KEY] === "true";
                 candidates.push({
                   projectRef,
@@ -444,9 +467,14 @@ export function createWorkspaceRegistryModule(
           handler: async (): Promise<HookOutput<ListWorkspacesHookResult>> => {
             const entries: ListWorkspacesHookEntry[] = [];
             for (const [projectRef, project] of projects) {
+              const shown = new Set(
+                [...project.workspaces.values()].filter((ws) => !ws.hidden).map((ws) => ws.name)
+              );
               entries.push({
                 projectPath: project.path,
-                workspaces: toDiscoveredWorkspaces(registry.workspacesOf(projectRef) ?? []),
+                workspaces: toDiscoveredWorkspaces(
+                  (registry.workspacesOf(projectRef) ?? []).filter((ws) => shown.has(ws.name))
+                ),
               });
             }
             return { result: { entries } };
@@ -497,8 +525,22 @@ export function createWorkspaceRegistryModule(
               if (taken) {
                 throw new WorkspaceError(`Workspace '${workspaceName}' already exists`);
               }
+              // A hidden open that failed before its type tracked the
+              // workspace leaves its note behind: a visible open drops it.
+              const ref = makeWorkspaceRef(projectRef, workspaceName);
+              if (ctx.intent.payload.hidden === true) creatingHidden.add(ref);
+              else creatingHidden.delete(ref);
             }
             return { provides: { [WORKSPACE_NAME_FREE_CAPABILITY]: true } };
+          },
+        },
+
+        // show: the hidden workspace is shown from here on.
+        show: {
+          handler: async (ctx): Promise<HookOutput<ShowHookResult>> => {
+            const held = find(new Path(ctx.workspacePath));
+            if (held !== undefined) held.ws.hidden = false;
+            return { result: {} };
           },
         },
 
