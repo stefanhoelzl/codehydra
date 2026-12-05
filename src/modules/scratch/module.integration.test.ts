@@ -318,6 +318,7 @@ describe("the scratch project type", () => {
       await emit(setup.module, EVENT_WORKSPACE_CREATED, {
         workspaceRef: refOf(first),
         workspaceName: first,
+        fresh: true,
       });
       await vi.advanceTimersByTimeAsync(0);
 
@@ -365,9 +366,42 @@ describe("the scratch project type", () => {
       await emit(setup.module, EVENT_WORKSPACE_CREATED, {
         workspaceRef: refOf("cold"),
         workspaceName: "cold",
+        fresh: true,
       });
       await vi.advanceTimersByTimeAsync(0);
       expect(hiddenOpens(setup)).toHaveLength(2 + WARM_RETRY_DELAYS_MS.length);
+    });
+
+    it("keeps this run's warm workspace when the project is discovered again", async () => {
+      // app:started opens the project restore opened already, and project:open
+      // discovers again: the sweep of the last run's leftovers must not take
+      // this run's warm workspace, whose editor and agent are running.
+      const setup = createSetup({ [SCRATCH_DIR.toString()]: directory() });
+      await started(setup);
+      const warm = hiddenOpens(setup)[0]!.workspaceName;
+      await setup.fs.mkdir(new Path(SCRATCH_DIR, warm));
+
+      await discover(setup);
+
+      expect(setup.fs.$.entries.has(pathOf(warm))).toBe(true);
+      expect(JSON.parse(await setup.fs.readFile(new Path(SCRATCH_DIR, ".warm")))).toEqual([warm]);
+    });
+
+    it("warms nothing while startup reopens workspaces, only once the app started", async () => {
+      const setup = createSetup({ [SCRATCH_DIR.toString()]: directory() });
+      await discover(setup);
+
+      await emit(setup.module, EVENT_WORKSPACE_CREATED, {
+        workspaceRef: refOf("reopened"),
+        workspaceName: "reopened",
+        fresh: false,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(hiddenOpens(setup)).toEqual([]);
+
+      await emit(setup.module, EVENT_APP_STARTED, {});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(hiddenOpens(setup)).toHaveLength(1);
     });
 
     it("answers with a name kept until used while nothing is warm", async () => {
