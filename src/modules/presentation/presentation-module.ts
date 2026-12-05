@@ -221,6 +221,12 @@ export interface PresentationModuleDeps {
    */
   readonly projectColor: (projectRef: ProjectRef) => number | undefined;
   /**
+   * Whether an open project is permanent (its type's `permanent`, e.g. Scratch):
+   * it has no close button, and with a card of its own it leads the list.
+   * Wired in the composition root to the project types.
+   */
+  readonly isPermanentProject: (projectRef: ProjectRef) => boolean;
+  /**
    * Called when the renderer emits the `open-settings` ui event (the sidebar
    * gear). Wired in the composition root to the settings module's openSettings;
    * the presenter itself stays agnostic of the settings dialog.
@@ -945,13 +951,15 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
   }
 
   /**
-   * Projects in display order (AaBbCc), each with its rows in display order:
-   * hibernated (most recent first), then automated, then awake by name (see
-   * compareRows).
+   * Projects in display order — permanent ones (Scratch) first, then by name
+   * (AaBbCc) — each with its rows in display order: hibernated (most recent
+   * first), then automated, then awake by name (see compareRows).
    */
   function sortedProjects(): Array<[ProjectModel, WorkspaceModel[]]> {
+    const permanent = (project: ProjectModel): number =>
+      deps.isPermanentProject(project.ref) ? 0 : 1;
     return [...model.workspacesByProject()]
-      .sort(([a], [b]) => compareDisplayNames(a.name, b.name))
+      .sort(([a], [b]) => permanent(a) - permanent(b) || compareDisplayNames(a.name, b.name))
       .map(([project, workspaces]) => [
         project,
         workspaces.sort((a, b) => compareRows(a, b, compareDisplayNames)),
@@ -1133,6 +1141,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
       workspaces: workspaces.map(buildRow),
       collapsed: isCollapsed(project),
       hibernatedView: hibernatedViews.get(project.ref) ?? "hidden",
+      ...(deps.isPermanentProject(project.ref) && { permanent: true }),
     }));
 
     const frames: Record<string, string> = {};

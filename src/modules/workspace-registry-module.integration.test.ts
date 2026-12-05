@@ -520,6 +520,11 @@ describe("WorkspaceRegistryModule", () => {
       );
       expect(candidates).toEqual([]);
       expect(await listNames(setup.dispatcher, PROJECT)).toEqual([]);
+      // A client connecting from it (its own editor and agent) still finds it.
+      const all = await run<ListWorkspacesHookResult>(setup.dispatcher, INTENT_LIST_PROJECTS, {
+        includeHidden: true,
+      });
+      expect(all.entries?.[0]?.workspaces.map((ws) => ws.name)).toEqual(["warm"]);
     });
 
     it("takes its name: a visible open of the name is refused", async () => {

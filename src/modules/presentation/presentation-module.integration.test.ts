@@ -106,7 +106,7 @@ import {
   type ShowNotificationResult,
 } from "../../intents/show-notification";
 import { projPath, wsPath, testPath, workspaceRefIn } from "../../shared/test-fixtures";
-import { makeWorkspaceRef } from "../../utils/ref";
+import { makeProjectRef, makeWorkspaceRef } from "../../utils/ref";
 import { gitProjectRef } from "../git/ref";
 import type { ProjectPath, ProjectRef } from "../../intents/contract";
 
@@ -160,6 +160,11 @@ function createDeps() {
     /** Badge colors by project ref, as the local-project module would hand them out. */
     projectColors,
     projectColor: (projectRef: ProjectRef) => projectColors.get(projectRef),
+    /** Permanent projects (a Scratch-like type), by ref; a test adds them. */
+    permanentProjects: new Set<ProjectRef>(),
+    isPermanentProject(projectRef: ProjectRef): boolean {
+      return this.permanentProjects.has(projectRef);
+    },
     processMonitor: createFakeProcessMonitor(),
     onOpenSettings: vi.fn<() => void>(),
     onOpenHelp: vi.fn<() => void>(),
@@ -875,6 +880,38 @@ describe("PresentationModule - ui:state snapshots", () => {
     ]);
     expect(snapshot.frames).toEqual({ [keyOf("feat")]: "http://127.0.0.1:1/feat" });
     expect(snapshot.main).toEqual({ kind: "workspace", frameKey: keyOf("feat") });
+  });
+
+  it("leads with a permanent project, which has no close button", async () => {
+    const deps = createDeps();
+    const module = await startModule(deps);
+    const scratchRef = makeProjectRef("scratch", "scratch");
+    deps.permanentProjects.add(scratchRef);
+    await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([makeWorkspace("main")]) });
+    await emit(module, EVENT_PROJECT_OPENED, {
+      project: {
+        ref: scratchRef,
+        id: "scratch-12345678" as ProjectId,
+        name: "Scratch",
+        path: projPath("/root/Scratch"),
+        workspaces: [
+          {
+            ref: makeWorkspaceRef(scratchRef, "amber-fox"),
+            projectId: "scratch-12345678" as ProjectId,
+            name: "amber-fox" as WorkspaceName,
+            metadata: {},
+            path: wsPath("/root/Scratch/amber-fox"),
+          },
+        ],
+      },
+    });
+    await flush();
+
+    const projects = lastSnapshot(deps).sidebar.projects;
+    expect(projects.map((p) => [p.name, p.permanent])).toEqual([
+      ["Scratch", true],
+      ["alpha", undefined],
+    ]);
   });
 
   it("mounts a hidden workspace's frame with no row, then gives it a row once shown", async () => {

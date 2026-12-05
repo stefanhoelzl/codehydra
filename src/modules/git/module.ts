@@ -106,6 +106,11 @@ export interface GitProjectModule extends IntentModule {
   projectRefs(): Promise<ReadonlyMap<string, ProjectRef>>;
 }
 
+/** Whether a project:open payload is git's to handle: it names no other type. */
+function opensAsGit(payload: { readonly type?: string | undefined }): boolean {
+  return payload.type === undefined || payload.type === GIT_PROJECT_TYPE;
+}
+
 export function createGitProjectModule(deps: GitProjectModuleDeps): GitProjectModule {
   const { workspacesRoot, fs, gitClient, dispatcher, logger } = deps;
 
@@ -158,6 +163,7 @@ export function createGitProjectModule(deps: GitProjectModuleDeps): GitProjectMo
         // then can it have worktrees to offer. Canceling either cancels the open.
         prepare: {
           handler: async (ctx) => {
+            if (!opensAsGit(ctx.intent.payload)) return {};
             const init = await projects.offerInit(ctx.intent.payload);
             if (init.canceled) return { result: init };
             return { result: await worktrees.offerWorktrees(ctx.intent.payload) };
@@ -170,6 +176,7 @@ export function createGitProjectModule(deps: GitProjectModuleDeps): GitProjectMo
           handler: async function* (
             ctx
           ): AsyncGenerator<CloneProgressFrame, HookOutput<ResolveHookResult>, void> {
+            if (!opensAsGit(ctx.intent.payload)) return {};
             const { path, git } = ctx.intent.payload;
             if (git) return { result: yield* clones.resolveUrl(git) };
             if (path) return { result: await projects.resolveLocal(path) };

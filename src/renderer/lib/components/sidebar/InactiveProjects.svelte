@@ -175,13 +175,15 @@
         </button>
       {/if}
       <span class="spacer"></span>
-      <button
-        type="button"
-        class="ib hov"
-        data-act="closeproj"
-        title="Close project"
-        aria-label={`Close project ${project.name}`}><SidebarIcon name="trash" /></button
-      >
+      {#if !project.permanent}
+        <button
+          type="button"
+          class="ib hov"
+          data-act="closeproj"
+          title="Close project"
+          aria-label={`Close project ${project.name}`}><SidebarIcon name="trash" /></button
+        >
+      {/if}
       <button
         type="button"
         class="ib plus"

@@ -170,7 +170,17 @@ export interface ErrorReportModuleDeps {
 // Module
 // =============================================================================
 
-export function createErrorReportModule(deps: ErrorReportModuleDeps): IntentModule {
+/** The error-report module, plus a way for other modules to report an error they handled. */
+export interface ErrorReportModule extends IntentModule {
+  /**
+   * Report an error a module handled but the maintainers should know of (if
+   * telemetry is on): with the app log, as a crash report is, tagged `source`.
+   * Never throws.
+   */
+  report(error: Error, source: string): void;
+}
+
+export function createErrorReportModule(deps: ErrorReportModuleDeps): ErrorReportModule {
   let activeHandle: DialogHandle | null = null;
   let errorHandlersRegistered = false;
   const exit = deps.exit ?? ((code: number): void => void process.exit(code));
@@ -413,6 +423,7 @@ export function createErrorReportModule(deps: ErrorReportModuleDeps): IntentModu
 
   return {
     name: "error-report",
+    report: (error, source) => reportUiError(error, source),
     hooks: defineHooks({
       [APP_START_OPERATION_ID]: {
         "before-ready": {

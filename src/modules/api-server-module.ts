@@ -910,6 +910,9 @@ export function createApiServerModule(deps: ApiServerModuleDeps): ApiServerModul
    * The open projects, for resolving a client's workspace; null if they could
    * not be listed.
    *
+   * Hidden workspaces included: their own editor and agent connect before they
+   * are shown.
+   *
    * Deliberately NOT workspace:resolve: that intent throws when the path is
    * not a workspace, and the dispatcher logs the rejection at error level —
    * so a shell standing outside every worktree, which is a normal caller,
@@ -919,7 +922,7 @@ export function createApiServerModule(deps: ApiServerModuleDeps): ApiServerModul
   async function listProjects(kind: ClientKind): Promise<readonly ProjectLocation[] | null> {
     try {
       return ((await dispatcher.dispatch<ListProjectsIntent>(
-        { type: INTENT_LIST_PROJECTS, payload: {} as Record<string, never> },
+        { type: INTENT_LIST_PROJECTS, payload: { includeHidden: true } },
         { origin: kind }
       )) ?? []) as readonly ProjectLocation[];
     } catch (error) {

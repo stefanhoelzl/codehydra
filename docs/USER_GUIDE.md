@@ -76,6 +76,36 @@ HEAD) changes the branch it shows, not its name. A name stays taken while its
 workspace exists, so a new workspace cannot reuse it even when no branch is
 called that any more. Give it a different label with a title instead.
 
+### Scratch
+
+A built-in project for quick questions that belong to no project. Its
+workspaces are plain empty folders, not git worktrees, under `Scratch` in the
+[workspaces folder](#where-workspaces-live), and each has an agent and an
+editor like any other workspace. Scratch is always open and cannot be closed:
+with no awake scratch workspace it sits under
+[Inactive projects](#inactive-projects); with one, its card leads the
+sidebar.
+
+A scratch workspace is ready almost at once: CodeHydra keeps one opened in the
+background, editor and agent already up, and creating a scratch workspace
+takes that one and opens the next in the background. Choose Scratch as the
+project in the [New workspace form](#creating-a-workspace): it has no Name
+field — scratch workspaces are named with two random words, such as
+`amber-fox` — and an optional **Title** instead. Choosing another agent, a
+permission mode or a named agent than the defaults opens a workspace the
+regular way, which takes as long as any other. A Claude Code agent still asks
+to trust each new folder before it starts.
+
+Hibernate, wake and delete scratch workspaces like any other. Deleting one
+removes its folder; the delete asks first when the folder holds files. The
+workspace kept in the background is never listed; if CodeHydra quits before it
+is taken, the next start deletes it. If it cannot be opened, CodeHydra tries
+again after 5 seconds, 30 seconds and 5 minutes, then not before the next
+scratch workspace is created; with telemetry on, the failure is reported.
+
+From the command line or an agent, `ch ws create <name> --project Scratch`
+(with `--title`) creates a scratch workspace the regular way.
+
 ### Hibernation
 
 A workspace you're not using can be put to sleep to free its editor and agent
@@ -126,7 +156,7 @@ Linux).
 The sidebar is a card at the left of the window: the **Find** field on top, the
 [Inactive projects](#inactive-projects) entry below it, a card per project with
 its workspaces, notifications below them, and a footer. Projects are sorted by
-name.
+name, after [Scratch](#scratch) when it has a card.
 
 - **Collapsed**, it is a rail: each project's letter with the
   [status glyphs](#status-indicators) of its awake workspaces, below one moon
@@ -366,6 +396,8 @@ project. The form has:
   too). A remote branch that clashes like that is not offered.
 - **Base branch** — what a new branch forks from (default: the project's
   default branch). Cached branches show at once while a fetch runs.
+- For [Scratch](#scratch), no Name and no Base branch: an optional **Title**
+  instead, and the name is chosen for you.
 - **Prompt** (optional) — sent to the agent as soon as the workspace is ready.
 - **Agent**, **Agent name**, **Permission mode** — shown when there is a
   choice: more than one agent installed, a named agent or persona, Claude's
@@ -516,13 +548,16 @@ the next start.
 ### Workspace options
 
 What a workspace can be created or deleted with beyond its name depends on its
-project's type. Every project today is a git project, which takes:
+project's type. A git project takes:
 
 | Option       | When   | Meaning                                                                                                                                         |
 | ------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `base`       | create | Branch to fork from (default: the project's default branch) — the form's **Base branch**                                                        |
 | `tracking`   | create | Existing remote branch to check out with upstream set, e.g. `origin/feature-x`. Not in the form: pick the remote branch as the **Name** instead |
 | `keepBranch` | delete | Keep the git branch (default: `false`) — the dialog's **Keep branch**                                                                           |
+
+The [Scratch](#scratch) project takes one: `title` (create), the workspace's
+title — the form's **Title**.
 
 Every way of creating or deleting a workspace takes them by name, next to its
 own fields: `ch ws create <name> [base] --tracking …` and `ch ws delete

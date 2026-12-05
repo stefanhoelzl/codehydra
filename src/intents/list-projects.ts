@@ -35,7 +35,16 @@ export const LIST_PROJECTS_OPERATION_ID = "list-projects";
 // Contract schemas (single source of truth)
 // =============================================================================
 
-export const listProjectsPayloadSchema = z.object({}).readonly();
+export const listProjectsPayloadSchema = z
+  .object({
+    /**
+     * Also list hidden workspaces (opened with `hidden`, not shown yet). Only
+     * for finding the workspace a connecting client runs in: its own editor and
+     * agent connect before it is shown. Everything shown to a user leaves them out.
+     */
+    includeHidden: z.boolean().optional(),
+  })
+  .readonly();
 
 export const listProjectsResultSchema = z.array(projectSchema);
 
