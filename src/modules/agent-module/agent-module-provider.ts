@@ -17,7 +17,7 @@ import type {
   McpConfig,
   StopServerResult,
   RestartServerResult,
-  AgentPromptConfig,
+  AgentLaunchConfig,
 } from "./types";
 import type { BinaryType } from "../../utils/binary-resolution/types";
 import type { ModalSource } from "../../intents/vscode-modal-changed";
@@ -27,12 +27,12 @@ import type { DownloadProgressCallback } from "../../utils/binary-download";
  * Options for starting a workspace.
  */
 export interface WorkspaceStartOptions {
-  readonly initialPrompt?: AgentPromptConfig;
   /**
-   * Called once the agent has taken `initialPrompt` over — from then on the
-   * agent session holds it, so it no longer needs to outlive a restart.
+   * How the agent's first start launches (model, permission mode, named
+   * agent), for an agent that takes these at launch (Claude). The initial
+   * prompt is not part of it: the agent module sends it as a message.
    */
-  readonly onInitialPromptDelivered?: () => void;
+  readonly launch?: AgentLaunchConfig;
   readonly isNewWorkspace?: boolean;
   /**
    * The workspace environment (from the repository's `before-workspace-opened`

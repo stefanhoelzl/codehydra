@@ -1926,12 +1926,15 @@ tools).
 
 A prompt given when a workspace is created — in the New workspace form, with
 `ch ws create … --prompt`, by `workspace_create` from another agent, or by an
-[automation](#automations) — is sent once, when the agent
-first starts; the workspace does not wait for the work it starts. If CodeHydra
-quits before the agent takes it over, it is sent on the next start. With it you
-can choose `--agent claude|opencode`, `--model`
-(OpenCode: `provider/model`), `--permission-mode` (Claude Code, e.g. `plan`)
-and `--agent-name`; these need `--agent`.
+[automation](#automations) — is sent once, as soon as the agent is up: as a
+[message](#messages-to-a-running-agent) in your own words, with no sender
+named. The workspace reads busy from the agent's start until it takes the
+prompt up, and does not wait for the work it starts. If CodeHydra quits before
+the agent takes it, it is sent on the next start. With it you can choose
+`--agent claude|opencode`, `--model` (OpenCode: `provider/model`),
+`--permission-mode` (Claude Code, e.g. `plan`) and `--agent-name`; these need
+`--agent`. Like any message, a prompt to Claude Code in bypass-permissions
+mode on macOS and Linux waits for you to approve it in the agent's terminal.
 
 ### Messages to a running agent
 

@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * Focused tests for wrapper pure functions.
- * Tests buildInitialPromptArgs function.
+ * Tests buildLaunchArgs function.
  */
 
 import { describe, it, expect, afterEach, beforeEach } from "vitest";
@@ -9,10 +9,10 @@ import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
-  buildInitialPromptArgs,
+  buildLaunchArgs,
   buildPermissionArgs,
   consumeNoSessionMarker,
-  type InitialPromptConfig,
+  type LaunchConfig,
 } from "./wrapper";
 
 describe("buildPermissionArgs", () => {
@@ -41,61 +41,28 @@ describe("buildPermissionArgs", () => {
   });
 });
 
-describe("buildInitialPromptArgs", () => {
-  it("with prompt only returns prompt as single argument", () => {
-    const config: InitialPromptConfig = { prompt: "Hello, Claude!" };
-    const args = buildInitialPromptArgs(config);
-    expect(args).toEqual(["Hello, Claude!"]);
+describe("buildLaunchArgs", () => {
+  it("returns nothing for an empty config", () => {
+    expect(buildLaunchArgs({})).toEqual([]);
   });
 
   it("with model adds --model flag", () => {
-    const config: InitialPromptConfig = { prompt: "Hi", model: "claude-sonnet" };
-    const args = buildInitialPromptArgs(config);
-    expect(args).toEqual(["Hi", "--model", "claude-sonnet"]);
+    const config: LaunchConfig = { model: "claude-sonnet" };
+    expect(buildLaunchArgs(config)).toEqual(["--model", "claude-sonnet"]);
   });
 
   it("with agentName adds --agent flag", () => {
-    const config: InitialPromptConfig = { prompt: "Hi", agentName: "coder" };
-    const args = buildInitialPromptArgs(config);
-    expect(args).toEqual(["Hi", "--agent", "coder"]);
+    const config: LaunchConfig = { agentName: "coder" };
+    expect(buildLaunchArgs(config)).toEqual(["--agent", "coder"]);
   });
 
   it("with all options adds all flags", () => {
-    const config: InitialPromptConfig = {
-      prompt: "Implement the feature",
-      model: "claude-opus",
-      agentName: "architect",
-    };
-    const args = buildInitialPromptArgs(config);
-    expect(args).toEqual([
-      "Implement the feature",
-      "--model",
-      "claude-opus",
-      "--agent",
-      "architect",
-    ]);
+    const config: LaunchConfig = { model: "claude-opus", agentName: "architect" };
+    expect(buildLaunchArgs(config)).toEqual(["--model", "claude-opus", "--agent", "architect"]);
   });
 
-  it("preserves prompt with special characters", () => {
-    const config: InitialPromptConfig = {
-      prompt: 'Fix the "login" bug in src/auth.ts',
-    };
-    const args = buildInitialPromptArgs(config);
-    expect(args).toEqual(['Fix the "login" bug in src/auth.ts']);
-  });
-
-  it("preserves multiline prompts", () => {
-    const config: InitialPromptConfig = {
-      prompt: "Line 1\nLine 2\nLine 3",
-    };
-    const args = buildInitialPromptArgs(config);
-    expect(args).toEqual(["Line 1\nLine 2\nLine 3"]);
-  });
-
-  it("omits empty prompt but includes agent flag", () => {
-    const config: InitialPromptConfig = { prompt: "", agentName: "plan" };
-    const args = buildInitialPromptArgs(config);
-    expect(args).toEqual(["--agent", "plan"]);
+  it("omits an empty agent name", () => {
+    expect(buildLaunchArgs({ agentName: "" })).toEqual([]);
   });
 });
 

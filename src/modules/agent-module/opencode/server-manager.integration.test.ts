@@ -99,11 +99,10 @@ describe("OpenCodeServerManager integration", () => {
         { binary: TEST_BINARY }
       );
 
-      // Callback should have been fired (with undefined pending prompt)
+      // Callback should have been fired
       expect(startedCallback).toHaveBeenCalledWith(
         refOf(testPath("/workspace/feature-a").toNative()),
-        14001,
-        undefined
+        14001
       );
     });
 

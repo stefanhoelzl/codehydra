@@ -49,7 +49,7 @@ const WORKSPACE_REF = workspaceRefIn(PROJECT_ROOT, "feature-x");
 interface Delivery {
   readonly workspacePath: WorkspacePath;
   readonly text: string;
-  readonly from: string;
+  readonly from: string | undefined;
   readonly waitMs: number;
 }
 

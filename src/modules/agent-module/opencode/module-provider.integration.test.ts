@@ -4,7 +4,7 @@
  *
  * Tests the createOpenCodeModuleProvider factory and resulting AgentModuleProvider
  * implementation. Validates provider lifecycle, status tracking, workspace management,
- * and OpenCode-specific behaviors like pendingPrompt handling and getEffectiveCounts().
+ * and OpenCode-specific behaviors like TUI-attached tracking and getEffectiveCounts().
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -110,11 +110,7 @@ const WS_PATH = testPath("/workspace/feature-a").toNative();
 const WS_REF = workspaceRefSchema.parse("ch::local::git::/workspace::feature-a");
 const WS_REF_B = workspaceRefSchema.parse("ch::local::git::/workspace::feature-b");
 
-type ServerStartedHandler = (
-  workspaceRef: WorkspaceRef,
-  port: number,
-  pendingPrompt: unknown
-) => void;
+type ServerStartedHandler = (workspaceRef: WorkspaceRef, port: number) => void;
 type ServerStoppedHandler = (workspaceRef: WorkspaceRef, isRestart: boolean) => void;
 
 /**
@@ -142,17 +138,16 @@ async function initializeAndStart(
   moduleProvider: AgentModuleProvider,
   serverManager: ReturnType<typeof createMockServerManager>,
   workspaceRef: WorkspaceRef = WS_REF,
-  port = 8080,
-  pendingPrompt?: unknown
+  port = 8080
 ): Promise<InstanceType<typeof MockOpenCodeProvider>> {
   moduleProvider.initialize(null);
-  serverManager._triggerStarted(workspaceRef, port, pendingPrompt);
+  serverManager._triggerStarted(workspaceRef, port);
   // Wait for the full handleServerStarted chain to settle.
   // addProvider is called after connect+fetchStatus, and it calls onStatusChange.
   await vi.waitFor(() => {
     expect(getLatestMockProvider().onStatusChange).toHaveBeenCalled();
   });
-  // Give remaining microtasks (pendingPrompt handling) time to settle
+  // Give remaining microtasks time to settle
   await new Promise((r) => setTimeout(r, 0));
   return getLatestMockProvider();
 }
@@ -305,7 +300,7 @@ describe("OpenCode module provider", () => {
       const firstProvider = await initializeAndStart(provider, serverManager);
 
       // Trigger again for same path - should reconnect, not create new
-      serverManager._triggerStarted(WS_REF, 8081, undefined);
+      serverManager._triggerStarted(WS_REF, 8081);
       await vi.waitFor(() => {
         expect(firstProvider.reconnect).toHaveBeenCalled();
       });
@@ -341,112 +336,6 @@ describe("OpenCode module provider", () => {
 
       // Different workspace with no provider — must not throw.
       expect(() => provider.applyTerminalLifecycle(WS_REF_B, "close")).not.toThrow();
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // handleServerStarted - pendingPrompt handling
-  // ---------------------------------------------------------------------------
-
-  describe("pendingPrompt handling", () => {
-    it("queues prompt on the primary session when pendingPrompt is provided", async () => {
-      const pendingPrompt = { prompt: "hello world" };
-      const mockProv = await initializeAndStart(
-        provider,
-        serverManager,
-        WS_REF,
-        8080,
-        pendingPrompt
-      );
-
-      // The regression: the prompt must be queued, never sent as a turn —
-      // awaiting the turn held workspace:open in loading until it ended —
-      // and it must land on the primary session, the one the TUI attaches
-      // to, not on a session of its own nobody watches.
-      expect(mockProv.sendPromptAsync).toHaveBeenCalledWith("s1", "hello world", {});
-      expect(mockProv.sendPrompt).not.toHaveBeenCalled();
-      expect(mockProv.createSession).not.toHaveBeenCalled();
-    });
-
-    it("queues prompt with agent and model options", async () => {
-      const pendingPrompt = {
-        prompt: "code review",
-        agent: "coder",
-        model: { providerID: "anthropic", modelID: "claude-4" },
-      };
-      const mockProv = await initializeAndStart(
-        provider,
-        serverManager,
-        WS_REF,
-        8080,
-        pendingPrompt
-      );
-
-      expect(mockProv.sendPromptAsync).toHaveBeenCalledWith("s1", "code review", {
-        agent: "coder",
-        model: { providerID: "anthropic", modelID: "claude-4" },
-      });
-      expect(mockProv.sendPrompt).not.toHaveBeenCalled();
-    });
-
-    it("does not queue prompt when pendingPrompt is undefined", async () => {
-      const mockProv = await initializeAndStart(provider, serverManager);
-
-      expect(mockProv.createSession).not.toHaveBeenCalled();
-      expect(mockProv.sendPromptAsync).not.toHaveBeenCalled();
-      expect(mockProv.sendPrompt).not.toHaveBeenCalled();
-    });
-
-    it("falls back to creating a session when there is no primary", async () => {
-      setNextInstanceOverrides({ getSession: vi.fn().mockReturnValue(null) });
-      const pendingPrompt = { prompt: "hello world" };
-
-      const mockProv = await initializeAndStart(
-        provider,
-        serverManager,
-        WS_REF,
-        8080,
-        pendingPrompt
-      );
-
-      expect(mockProv.createSession).toHaveBeenCalledOnce();
-      expect(mockProv.sendPromptAsync).toHaveBeenCalledWith("session-1", "hello world", {});
-    });
-
-    it("logs error when the fallback session creation fails", async () => {
-      setNextInstanceOverrides({
-        getSession: vi.fn().mockReturnValue(null),
-        createSession: vi.fn().mockResolvedValue({
-          ok: false,
-          error: { message: "session creation failed" },
-        }),
-      });
-      const pendingPrompt = { prompt: "hello" };
-
-      const mockProv = await initializeAndStart(
-        provider,
-        serverManager,
-        WS_REF,
-        8080,
-        pendingPrompt
-      );
-
-      expect(mockProv.sendPromptAsync).not.toHaveBeenCalled();
-    });
-
-    it("logs error when the prompt queue is refused", async () => {
-      const pendingPrompt = { prompt: "hello" };
-      const sendPromptAsyncMock = vi.fn().mockResolvedValue({
-        ok: false,
-        error: { message: "send failed" },
-      });
-
-      setNextInstanceOverrides({ sendPromptAsync: sendPromptAsyncMock });
-
-      await initializeAndStart(provider, serverManager, WS_REF, 8080, pendingPrompt);
-
-      expect(sendPromptAsyncMock).toHaveBeenCalledOnce();
-      // sendPromptAsync returned error - provider should not throw
     });
   });
 
@@ -564,7 +453,7 @@ describe("OpenCode module provider", () => {
 
       // Now simulate restart completion - triggers reconnect on existing provider
       mockProv.getEffectiveCounts.mockReturnValue({ idle: 1, busy: 0 });
-      serverManager._triggerStarted(WS_REF, 8080, undefined);
+      serverManager._triggerStarted(WS_REF, 8080);
 
       await vi.waitFor(() => {
         expect(mockProv.reconnect).toHaveBeenCalled();
@@ -597,129 +486,29 @@ describe("OpenCode module provider", () => {
       expect(serverManager.startServer).not.toHaveBeenCalled();
     });
 
-    it("passes initialPrompt to startServer options", async () => {
+    it("starts the server without launch options: a named agent and model ride the prompt message", async () => {
       provider.initialize(null);
 
-      const initialPrompt = { prompt: "build feature X", agentName: "coder" };
-      // startServer will trigger the callback
       vi.mocked(serverManager.startServer).mockImplementation(async () => {
-        serverManager._triggerStarted(WS_REF, 8080, undefined);
+        serverManager._triggerStarted(WS_REF, 8080);
         return 8080;
-      });
-
-      await provider.startWorkspace(WS_REF, new Path(WS_PATH), { initialPrompt });
-
-      expect(serverManager.startServer).toHaveBeenCalledWith(WS_REF, new Path(WS_PATH), {
-        initialPrompt,
-        binary: BINARY,
-      });
-    });
-
-    it("reports the prompt delivered once the server has accepted it", async () => {
-      provider.initialize(null);
-      vi.mocked(serverManager.startServer).mockImplementation(async () => {
-        serverManager._triggerStarted(WS_REF, 8080, { prompt: "build feature X" });
-        return 8080;
-      });
-      const onInitialPromptDelivered = vi.fn(() => {
-        expect(getLatestMockProvider().sendPromptAsync).toHaveBeenCalled();
       });
 
       await provider.startWorkspace(WS_REF, new Path(WS_PATH), {
-        initialPrompt: { prompt: "build feature X" },
-        onInitialPromptDelivered,
+        launch: { agentName: "coder" },
       });
-
-      expect(onInitialPromptDelivered).toHaveBeenCalledOnce();
-    });
-
-    it("does not report the prompt delivered when the queue is refused", async () => {
-      // The regression: a refused or failed queue used to fire
-      // onInitialPromptDelivered anyway, clearing the pending-prompt metadata
-      // so the prompt was never delivered — on any later open either.
-      provider.initialize(null);
-      vi.mocked(serverManager.startServer).mockImplementation(async () => {
-        serverManager._triggerStarted(WS_REF, 8080, { prompt: "build feature X" });
-        return 8080;
-      });
-      setNextInstanceOverrides({
-        sendPromptAsync: vi.fn().mockResolvedValue({
-          ok: false,
-          error: { message: "send failed" },
-        }),
-      });
-      const onInitialPromptDelivered = vi.fn();
-
-      await provider.startWorkspace(WS_REF, new Path(WS_PATH), {
-        initialPrompt: { prompt: "build feature X" },
-        onInitialPromptDelivered,
-      });
-
-      expect(onInitialPromptDelivered).not.toHaveBeenCalled();
-    });
-
-    it("does not count an acceptance left over from a start that never finished", async () => {
-      provider.initialize(null);
-      // A server start whose startWorkspace never reached afterProviderReady
-      // (e.g. startServer threw after the callback) leaves an acceptance.
-      serverManager._triggerStarted(WS_REF, 8080, { prompt: "build feature X" });
-      await vi.waitFor(() => expect(getLatestMockProvider().sendPromptAsync).toHaveBeenCalled());
-      serverManager._triggerStopped(WS_REF, false);
-
-      vi.mocked(serverManager.startServer).mockImplementation(async () => {
-        serverManager._triggerStarted(WS_REF, 8080, undefined);
-        return 8080;
-      });
-      const onInitialPromptDelivered = vi.fn();
-
-      await provider.startWorkspace(WS_REF, new Path(WS_PATH), { onInitialPromptDelivered });
-
-      expect(onInitialPromptDelivered).not.toHaveBeenCalled();
-    });
-
-    it("does not report the prompt delivered when session creation fails", async () => {
-      provider.initialize(null);
-      vi.mocked(serverManager.startServer).mockImplementation(async () => {
-        serverManager._triggerStarted(WS_REF, 8080, { prompt: "build feature X" });
-        return 8080;
-      });
-      setNextInstanceOverrides({
-        getSession: vi.fn().mockReturnValue(null),
-        createSession: vi.fn().mockResolvedValue({
-          ok: false,
-          error: { message: "session creation failed" },
-        }),
-      });
-      const onInitialPromptDelivered = vi.fn();
-
-      await provider.startWorkspace(WS_REF, new Path(WS_PATH), {
-        initialPrompt: { prompt: "build feature X" },
-        onInitialPromptDelivered,
-      });
-
-      expect(onInitialPromptDelivered).not.toHaveBeenCalled();
-    });
-
-    it("calls startServer without a prompt when no initialPrompt", async () => {
-      provider.initialize(null);
-
-      vi.mocked(serverManager.startServer).mockImplementation(async () => {
-        serverManager._triggerStarted(WS_REF, 8080, undefined);
-        return 8080;
-      });
-
-      await provider.startWorkspace(WS_REF, new Path(WS_PATH));
 
       expect(serverManager.startServer).toHaveBeenCalledWith(WS_REF, new Path(WS_PATH), {
         binary: BINARY,
       });
+      expect(getLatestMockProvider().sendPromptAsync).not.toHaveBeenCalled();
     });
 
     it("passes the workspace environment to the server", async () => {
       provider.initialize(null);
 
       vi.mocked(serverManager.startServer).mockImplementation(async () => {
-        serverManager._triggerStarted(WS_REF, 8080, undefined);
+        serverManager._triggerStarted(WS_REF, 8080);
         return 8080;
       });
 
@@ -737,7 +526,7 @@ describe("OpenCode module provider", () => {
       provider.initialize(null);
 
       vi.mocked(serverManager.startServer).mockImplementation(async () => {
-        serverManager._triggerStarted(WS_REF, 8080, undefined);
+        serverManager._triggerStarted(WS_REF, 8080);
         return 8080;
       });
 
@@ -889,7 +678,7 @@ describe("OpenCode module provider", () => {
       markActiveHandler(WS_REF);
 
       // Now create the provider - should be marked active immediately in addProvider
-      serverManager._triggerStarted(WS_REF, 8080, undefined);
+      serverManager._triggerStarted(WS_REF, 8080);
       await vi.waitFor(() => {
         expect(getLatestMockProvider().onStatusChange).toHaveBeenCalled();
       });
@@ -914,7 +703,7 @@ describe("OpenCode module provider", () => {
       provider.clearWorkspaceTracking(WS_REF);
 
       // Now create a provider - should NOT be marked active
-      serverManager._triggerStarted(WS_REF, 8080, undefined);
+      serverManager._triggerStarted(WS_REF, 8080);
       await vi.waitFor(() => {
         expect(getLatestMockProvider().onStatusChange).toHaveBeenCalled();
       });
@@ -933,7 +722,7 @@ describe("OpenCode module provider", () => {
       provider.clearWorkspaceTracking(WS_REF);
 
       // Start WS_REF_B - should still be marked active
-      serverManager._triggerStarted(WS_REF_B, 8081, undefined);
+      serverManager._triggerStarted(WS_REF_B, 8081);
       await vi.waitFor(() => {
         expect(getLatestMockProvider().onStatusChange).toHaveBeenCalled();
       });
@@ -990,7 +779,7 @@ describe("OpenCode module provider", () => {
       provider.initialize(null);
 
       // Start workspace A
-      serverManager._triggerStarted(WS_REF, 8080, undefined);
+      serverManager._triggerStarted(WS_REF, 8080);
       await vi.waitFor(() => {
         expect(getLatestMockProvider().onStatusChange).toHaveBeenCalled();
       });
@@ -1000,7 +789,7 @@ describe("OpenCode module provider", () => {
       expect(callbackA).not.toBeNull();
 
       // Start workspace B
-      serverManager._triggerStarted(WS_REF_B, 8081, undefined);
+      serverManager._triggerStarted(WS_REF_B, 8081);
       await vi.waitFor(() => {
         // Wait for B's onStatusChange (different instance than A)
         expect(getLatestMockProvider()).not.toBe(provA);
