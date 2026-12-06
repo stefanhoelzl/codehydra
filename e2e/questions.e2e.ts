@@ -74,7 +74,7 @@ test("sets up a workspace whose editor is connected", async () => {
   await openProject(app(), repo.path);
   await createWorkspace(app(), "questions");
   await waitForWorkspaceFrame(app(), "questions");
-  workspace = join(workspacesDir(), "questions");
+  workspace = join(workspacesDir(repo.path), "questions");
   // Editor messages go through the workspace's sidekick extension, which
   // connects some time after the frame shows; before that they fail. The
   // sidekick's connection, which logs no kind — not the agent's `ch mcp`

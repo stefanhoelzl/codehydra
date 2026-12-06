@@ -85,7 +85,7 @@ test("stray worktrees stay out of the sidebar unless adopted in the picker", asy
   await expect(workspaceRow(ui, "repo-login")).toHaveCount(0);
   await expect(workspaceRow(ui, "agent-scratch")).toHaveCount(0);
   await expect(workspaceRow(ui, "feature/login")).toHaveCount(0);
-  expect(existsSync(join(workspacesDir(), "repo-login"))).toBe(false);
+  expect(existsSync(join(workspacesDir(repo.path), "repo-login"))).toBe(false);
 
   // The stray worktrees are untouched on disk — CodeHydra ignored them, it did not
   // clean them up.

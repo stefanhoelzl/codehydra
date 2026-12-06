@@ -18,7 +18,7 @@
  */
 import { expect, test } from "@playwright/test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { projectDirName } from "../src/boundaries/platform/paths";
 import { Path } from "../src/utils/path/path";
 import { createTestGitRepo } from "../src/utils/testing/test-utils";
@@ -39,7 +39,6 @@ import {
   waitForConnectionDetails,
   waitForWorkspaceFrame,
   workspaceRow,
-  workspacesDir,
   POLL_INTERVALS,
 } from "./fixtures";
 import { projectAgent, type Agent } from "./env.ts";
@@ -148,22 +147,23 @@ function currentAgent(): Agent {
 }
 
 /**
- * `<dataRoot>/projects/<id>/workspaces`, once opening the project has created it.
- *
- * `workspacesDir()` throws until exactly one project directory exists, and the
- * app writes it a moment after `ch project open` returns.
+ * The project's `<dataRoot>/projects/<id>` folder as the app actually wrote it,
+ * a moment after `ch project open` returns: the one of the project folders there
+ * (Scratch has one too) named after the repo's folder, then its `workspaces`.
  */
 async function resolvedWorkspacesDir(): Promise<string> {
+  const projects = join(DATA_ROOT, "projects");
+  const prefix = `${basename(repo.path)}-`;
   let dir = "";
   await expect
     .poll(
       () => {
-        try {
-          dir = workspacesDir();
-          return true;
-        } catch {
-          return false;
-        }
+        const found = existsSync(projects)
+          ? readdirSync(projects).filter((entry) => entry.startsWith(prefix))
+          : [];
+        if (found.length !== 1) return false;
+        dir = join(projects, found[0]!, "workspaces");
+        return true;
       },
       { intervals: POLL_INTERVALS, timeout: 60_000 }
     )

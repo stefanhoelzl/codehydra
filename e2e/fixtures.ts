@@ -7,6 +7,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { projectDirName } from "../src/boundaries/platform/paths";
+import { Path } from "../src/utils/path/path";
 import {
   DEV_ELECTRON,
   DRIVER_APP_ARGS,
@@ -719,14 +721,13 @@ export async function waitForWorkspaceFrame(
     .toContain(`${name}.code-workspace`);
 }
 
-/** `<dataRoot>/projects/<hash>/workspaces` for the single open project. */
-export function workspacesDir(): string {
-  const projects = join(DATA_ROOT, "projects");
-  const entries = readdirSync(projects);
-  if (entries.length !== 1) {
-    throw new Error(`expected exactly one project dir, found: ${entries.join(", ") || "none"}`);
-  }
-  return join(projects, entries[0]!, "workspaces");
+/**
+ * `<dataRoot>/projects/<name>-<hash>/workspaces` for the project opened from
+ * `repoPath`, named the way the app names it. Other projects (the built-in
+ * Scratch, a second repo) have folders there too.
+ */
+export function workspacesDir(repoPath: string): string {
+  return join(DATA_ROOT, "projects", projectDirName(new Path(repoPath).toString()), "workspaces");
 }
 
 export { CONFIG_FILE, DATA_ROOT, HOME_ROOT, ROOT_DIR, mode };

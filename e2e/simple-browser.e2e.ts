@@ -65,7 +65,10 @@ async function localFrame() {
   try {
     return (await app().findTarget("file.codehydra.invalid")).frame;
   } catch (error) {
-    ch(["ws", "browser", "--tab", "local", "--foreground"], join(workspacesDir(), "local-page"));
+    ch(
+      ["ws", "browser", "--tab", "local", "--foreground"],
+      join(workspacesDir(repo.path), "local-page")
+    );
     throw error;
   }
 }
@@ -75,7 +78,7 @@ test("renders a file:// page with its stylesheet and scripts", async () => {
   await openProject(app(), repo.path);
   await createWorkspace(app(), "local-page");
   await waitForWorkspaceFrame(app(), "local-page");
-  const workspace = join(workspacesDir(), "local-page");
+  const workspace = join(workspacesDir(repo.path), "local-page");
   await expect
     .poll(() => existsSync(workspace), { intervals: POLL_INTERVALS, timeout: 60_000 })
     .toBe(true);
@@ -126,7 +129,7 @@ test("renders a file:// page with its stylesheet and scripts", async () => {
 });
 
 test("lists a directory without an index.html", async () => {
-  const workspace = join(workspacesDir(), "local-page");
+  const workspace = join(workspacesDir(repo.path), "local-page");
   // No trailing slash: the listing's relative links must still land inside it.
   // In front: a tab behind the agent terminal is hidden, and its links can't be clicked.
   const run = ch(
