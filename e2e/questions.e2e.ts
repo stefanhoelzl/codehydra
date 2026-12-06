@@ -14,6 +14,7 @@ import { expect, test, type Frame } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createTestGitRepo } from "../src/utils/testing/test-utils";
+import { Path } from "../src/utils/path/path";
 import { chAsync, json } from "./ch.ts";
 import {
   appLogEntries,
@@ -238,6 +239,7 @@ test("pick-file browses the workspace and answers the chosen path", async () => 
   await app().key("Enter");
 
   const { answer: picked } = json(await answer) as { answer: string };
-  // VS Code reports a Windows drive letter in lower case: the same path.
-  expect(picked.replace(/^[a-z]:/, (drive) => drive.toUpperCase())).toBe(target);
+  // Compared as paths: on Windows the editor answers in the casing it knows the
+  // workspace by, which CodeHydra's Path lowercases — the same file there.
+  expect(new Path(picked).equals(new Path(target)), `picked ${picked}`).toBe(true);
 });

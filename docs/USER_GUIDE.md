@@ -1962,7 +1962,8 @@ and waits until it has reopened your projects, so a command run from inside a
 workspace finds it — up to two minutes, then it exits 3. This needs a CodeHydra
 that has run once since this version (that is when it records how to start
 itself); a development build is never started this way, nor is CodeHydra
-started from a CodeHydra terminal whose instance went away.
+started from a CodeHydra terminal whose instance went away, or from a script
+CodeHydra runs (a plugin's hook or automation, a wakeup script).
 
 `ch running` says whether CodeHydra is running, and never starts it: it prints
 `running`, `starting` (up, but still reopening projects) or `not running` —

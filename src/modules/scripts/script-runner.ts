@@ -13,6 +13,8 @@
  *   it bundles, and `CH_WORKSPACE_DIR` wherever a worktree applies;
  * - `CH_CONFIG_*`: the values of the plugin's settings — its own only, never
  *   any inherited from CodeHydra's environment;
+ * - `_CH_NO_AUTOSTART`, so a `ch` still running while CodeHydra quits fails
+ *   instead of starting a new instance (`NO_AUTOSTART_ENV_VAR`);
  * - the rest of CodeHydra's own environment, deliberately: a script wants the
  *   user's toolchain, proxy settings and credential helpers.
  *
@@ -37,6 +39,7 @@ import { prependPath } from "../../utils/env-path";
 import { writeRunLog, type RunOutcome } from "./run-log";
 import type { ShellName, ShellResolver } from "./shells";
 import { SETTING_ENV_PREFIX } from "../plugin-module/plugin-config";
+import { NO_AUTOSTART_ENV_VAR } from "../../cli/discovery";
 
 // =============================================================================
 // Types
@@ -138,6 +141,7 @@ export function createScriptRunner(deps: ScriptRunnerDeps): ScriptRunner {
     return {
       ...prependPath(inherited, deps.binDir.toNative(), platform),
       ...request.env,
+      [NO_AUTOSTART_ENV_VAR]: "1",
       ...(request.pluginDir !== undefined && { CH_PLUGIN_DIR: request.pluginDir.toNative() }),
       ...(request.workspaceDir !== undefined && {
         CH_WORKSPACE_DIR: request.workspaceDir.toNative(),

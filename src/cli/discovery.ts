@@ -115,6 +115,28 @@ export interface ConnectionEnv {
   readonly _CH_DATA_DIR?: string | undefined;
   readonly _CH_API_PORT?: string | undefined;
   readonly _CH_API_TOKEN?: string | undefined;
+  /** {@link NO_AUTOSTART_ENV_VAR}. */
+  readonly _CH_NO_AUTOSTART?: string | undefined;
+}
+
+/**
+ * Set on every script CodeHydra runs (a plugin's hook or automation, a wakeup
+ * script): a `ch` there never starts the app.
+ *
+ * Such a script belongs to the instance that ran it. One still running while
+ * that instance quits — an automation's `… | ch plugin render`, killed only
+ * after the session file is gone — would otherwise find nothing listening and
+ * start a fresh instance nobody asked for, which then outlives the quit.
+ */
+export const NO_AUTOSTART_ENV_VAR = "_CH_NO_AUTOSTART";
+
+/**
+ * Whether `ch` may start the app when it finds none running: not for an
+ * inherited port and token (they name one particular instance, and starting
+ * another would not bring it back), nor under {@link NO_AUTOSTART_ENV_VAR}.
+ */
+export function mayAutostart(env: ConnectionEnv): boolean {
+  return !inheritsConnection(env) && !env._CH_NO_AUTOSTART;
 }
 
 /**
