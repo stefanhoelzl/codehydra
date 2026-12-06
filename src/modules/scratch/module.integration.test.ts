@@ -20,6 +20,7 @@ import type { DomainEvent, Intent } from "../../intents/lib/types";
 import type { Dispatcher } from "../../intents/lib/dispatcher";
 import { APP_START_OPERATION_ID } from "../../intents/app-start";
 import { EVENT_APP_STARTED } from "../../intents/app-ready";
+import { APP_SHUTDOWN_OPERATION_ID } from "../../intents/app-shutdown";
 import { INTENT_OPEN_PROJECT, OPEN_PROJECT_OPERATION_ID } from "../../intents/open-project";
 import { CLOSE_PROJECT_OPERATION_ID } from "../../intents/close-project";
 import {
@@ -402,6 +403,45 @@ describe("the scratch project type", () => {
       await emit(setup.module, EVENT_APP_STARTED, {});
       await vi.advanceTimersByTimeAsync(0);
       expect(hiddenOpens(setup)).toHaveLength(1);
+    });
+
+    it("quitting waits for a warm-up under way, then warms no more", async () => {
+      const setup = createSetup({ [SCRATCH_DIR.toString()]: directory() });
+      let finishOpen: () => void = () => {};
+      setup.openHidden = () => new Promise((resolve) => (finishOpen = () => resolve({})));
+      await started(setup);
+      expect(hiddenOpens(setup)).toHaveLength(1);
+
+      let drained = false;
+      const drain = hook(setup.module, APP_SHUTDOWN_OPERATION_ID, "drain", {}).then(
+        () => (drained = true)
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(drained).toBe(false);
+
+      finishOpen();
+      await drain;
+      expect(drained).toBe(true);
+
+      // Taken or not, nothing warms after.
+      await emit(setup.module, EVENT_WORKSPACE_DELETED, {
+        workspaceRef: refOf(hiddenOpens(setup)[0]!.workspaceName),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(hiddenOpens(setup)).toHaveLength(1);
+    });
+
+    it("quitting stops waiting for a warm-up that hangs", async () => {
+      const setup = createSetup({ [SCRATCH_DIR.toString()]: directory() });
+      setup.openHidden = () => new Promise(() => {});
+      await started(setup);
+
+      let drained = false;
+      void hook(setup.module, APP_SHUTDOWN_OPERATION_ID, "drain", {}).then(() => (drained = true));
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(drained).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(drained).toBe(true);
     });
 
     it("answers with a name kept until used while nothing is warm", async () => {
