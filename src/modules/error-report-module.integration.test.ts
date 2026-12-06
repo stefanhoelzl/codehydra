@@ -270,6 +270,21 @@ describe("ErrorReportModule — bug-report:submitted capture", () => {
     });
   });
 
+  it("gives every report its own fingerprint, so each becomes its own issue", async () => {
+    const { module, boundary } = setup();
+
+    await emitBugReport(module, { description: "first" });
+    await emitBugReport(module, { description: "second" });
+
+    const fingerprints = boundary.$.capturedEvents
+      .filter((e) => e.event === "$exception")
+      .map((e) => e.properties["$exception_fingerprint"]);
+    expect(fingerprints).toHaveLength(2);
+    expect(fingerprints[0]).toEqual(expect.stringMatching(/^bug-report-/));
+    expect(fingerprints[1]).toEqual(expect.stringMatching(/^bug-report-/));
+    expect(fingerprints[0]).not.toBe(fingerprints[1]);
+  });
+
   it("includes the rotated archive log alongside the current log", async () => {
     const { module, boundary, deps } = setup();
     (deps.fileSystem.readFile as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
