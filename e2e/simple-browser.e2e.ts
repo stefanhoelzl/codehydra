@@ -83,18 +83,18 @@ test("renders a file:// page with its stylesheet and scripts", async () => {
     .poll(() => existsSync(workspace), { intervals: POLL_INTERVALS, timeout: 60_000 })
     .toBe(true);
   // Editor commands go through the workspace's sidekick extension, which
-  // connects some time after the frame shows; before that they fail. The
-  // sidekick's connection, which logs no kind — not the agent's `ch mcp`
-  // (kind "mcp"), a guest that connects from the same workspace and usually
-  // first.
+  // connects some time after the frame shows; before that they fail. And once
+  // connected, it sets a new workspace up: it closes every editor, then opens
+  // the agent terminal. A tab opened before that close is closed with it, so
+  // wait for the sidekick's own word that the terminal opened.
   await expect
     .poll(
       () =>
         appLogEntries().some(
           (e) =>
-            e.message === "Client connected" &&
+            e.message === "Agent terminal opened" &&
             e.scope?.["ws"] === "local-page" &&
-            e.context?.["kind"] === undefined
+            e.scope?.["origin"] === "sidekick"
         ),
       { intervals: POLL_INTERVALS, timeout: 120_000 }
     )

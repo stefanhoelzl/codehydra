@@ -21,13 +21,16 @@
  *   (WARM_RETRY_DELAYS_MS), reported once per streak, then left until the
  *   next scratch workspace is created. Never shown, it is discarded: its
  *   directory is listed in `.warm`, and the next start deletes it before
- *   anything else sees it.
+ *   anything else sees it. Quitting waits (bounded) for a warm-up under way:
+ *   its agent server, spawned once the agents had stopped, would outlive the
+ *   app.
  *
  * Hook registrations:
  * - app:start           → register-project-types: the scratch type's description
  * - project:open        → resolve:  a payload naming the scratch type
  * - project:open        → discover: the workspace directories (leftover warm ones deleted first)
  * - app:ready           → restore:  the saved scratch project → its project:open payload
+ * - app:shutdown        → drain:    no more warm-ups; the one under way finishes
  * - project:close       → resolve:  refuses: the project is permanent
  * - workspace:open      → create:   a new directory (titled), or a discovered one
  * - workspace:open      → show:     the warm workspace taken: its title
@@ -119,6 +122,9 @@ const WARM_LIST_FILE = ".warm";
 /** How long a failed warm-up waits before each retry; past the last it waits for a creation. */
 export const WARM_RETRY_DELAYS_MS: readonly number[] = [5_000, 30_000, 300_000];
 
+/** How long quitting waits for a warm-up under way. */
+const DRAIN_TIMEOUT_MS = 30_000;
+
 /** The scratch type's description: its one create option, its name, its permanence. */
 export const SCRATCH_PROJECT_OPTIONS = {
   type: SCRATCH_PROJECT_TYPE,
@@ -147,6 +153,8 @@ export interface ScratchProjectModuleDeps {
   readonly logger: Logger;
   /** Random numbers for the names; injected for tests. */
   readonly random?: Random;
+  /** How long quitting waits for a warm-up under way; injected for tests. */
+  readonly drainTimeoutMs?: number;
 }
 
 export function createScratchProjectModule(deps: ScratchProjectModuleDeps): IntentModule {
@@ -211,8 +219,18 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
     if (names.includes(name)) await writeWarmList(names.filter((n) => n !== name));
   }
 
+  /** Warm-ups under way: quitting waits for them (see drain). */
+  const warming = new Set<Promise<void>>();
+
   /** Open the next warm workspace, unless one is warm, a retry is pending, or the app quits. */
-  async function warmUp(): Promise<void> {
+  function warmUp(): Promise<void> {
+    const run = warmOnce();
+    warming.add(run);
+    void run.finally(() => warming.delete(run));
+    return run;
+  }
+
+  async function warmOnce(): Promise<void> {
     if (!started || shuttingDown || warm !== null || retryTimer !== undefined) return;
     const name = spareName ?? freshName();
     spareName = null;
@@ -380,12 +398,25 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
         },
       },
 
+      // Drain, not stop: a warm-up under way spawns its agent server late in
+      // workspace:open, so one finishing after the agents stopped would leave
+      // that server running past the app. Waiting here lets stop find it.
       [APP_SHUTDOWN_OPERATION_ID]: {
-        stop: {
+        drain: {
           handler: async (): Promise<void> => {
             shuttingDown = true;
             clearTimeout(retryTimer);
             retryTimer = undefined;
+            if (warming.size === 0) return;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const timedOut = new Promise<boolean>((resolve) => {
+              timer = setTimeout(() => resolve(true), deps.drainTimeoutMs ?? DRAIN_TIMEOUT_MS);
+            });
+            const finished = Promise.all([...warming]).then(() => false);
+            if (await Promise.race([finished, timedOut])) {
+              logger.warn("Shutting down with a scratch workspace still warming");
+            }
+            clearTimeout(timer);
           },
         },
       },
