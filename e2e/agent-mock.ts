@@ -450,11 +450,6 @@ function pathSpellings(path: string): readonly string[] {
  * Write the Claude config for this run: past first-run onboarding, past the
  * bypass-permissions warning, and trusting exactly `trusted`. Once, before any
  * Claude runs from it — see `AgentMockOptions.trustedWorkspaces`.
- *
- * The agent's one tool is allowed in the user settings, so it runs in the
- * default permission mode without stopping on a prompt. Not by bypassing
- * permissions: a session that bypasses them holds a message from outside — the
- * initial prompt CodeHydra sends — for its user's approval (macOS, Linux).
  */
 function writeClaudeConfig(configDir: string, trusted: readonly string[]): void {
   writeFileSync(
@@ -472,10 +467,6 @@ function writeClaudeConfig(configDir: string, trusted: readonly string[]): void 
         ])
       ),
     })
-  );
-  writeFileSync(
-    join(configDir, "settings.json"),
-    JSON.stringify({ permissions: { allow: [SET_TITLE_TOOL.claude] } })
   );
 }
 

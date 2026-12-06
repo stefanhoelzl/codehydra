@@ -7,7 +7,7 @@
  * It:
  * 1. Reads environment variables for configuration
  * 2. Finds the system-installed claude binary
- * 3. Reads and deletes the launch config file if present
+ * 3. Reads and deletes initial prompt file if present
  * 4. Spawns claude with CodeHydra config flags injected
  *
  * Environment variables (set by sidekick extension):
@@ -16,11 +16,8 @@
  * - _CH_CLAUDE_SYSTEM_PROMPT: Path to codehydra-prompt.md
  * - _CH_MCP_PORT: Main MCP server port
  * - _CH_WORKSPACE: Workspace ref for MCP header
- * - _CH_LAUNCH_CONFIG_FILE: Path to the launch config JSON file (optional)
+ * - _CH_INITIAL_PROMPT_FILE: Path to initial prompt JSON file (optional)
  * - _CH_CLAUDE_NO_SESSION_MARKER_PATH: Path to no-session marker (optional, new workspaces only)
- *
- * The initial prompt is not passed here: CodeHydra sends it to the running
- * session as a message.
  */
 
 import { spawnSync } from "node:child_process";
@@ -29,20 +26,21 @@ import { dirname } from "node:path";
 import { errorCode, getErrorMessage } from "../../../shared/error-utils";
 import { cmdCommandLine } from "../cmd-quote";
 
-/** Filesystem functions used to consume the one-shot launch config file. */
-export interface LaunchConfigFs {
+/**
+ * Config read from initial-prompt.json file.
+ * Model is stored as just the modelID string (not full PromptModel).
+ */
+/** Filesystem functions used to consume the one-shot initial-prompt file. */
+export interface InitialPromptFs {
   readFileSync(path: string, encoding: "utf-8"): string;
   unlinkSync(path: string): void;
   rmdirSync(path: string): void;
 }
 
-const defaultLaunchConfigFs: LaunchConfigFs = { readFileSync, unlinkSync, rmdirSync };
+const defaultInitialPromptFs: InitialPromptFs = { readFileSync, unlinkSync, rmdirSync };
 
-/**
- * Config read from the launch-config.json file.
- * Model is stored as just the modelID string (not full PromptModel).
- */
-export interface LaunchConfig {
+export interface InitialPromptConfig {
+  readonly prompt?: string;
   readonly model?: string;
   /** Claude permission mode (e.g. "plan"). Omitted = let Claude decide. */
   readonly permissionMode?: string;
@@ -51,8 +49,8 @@ export interface LaunchConfig {
 }
 
 /**
- * Read the launch config from its file and delete it.
- * Returns undefined if no launch config file is set or if reading fails.
+ * Read initial prompt config from file and delete it.
+ * Returns undefined if no initial prompt file is set or if reading fails.
  *
  * Uses synchronous Node.js APIs to match wrapper's sync execution model.
  * Deletes the file and temp directory before returning to ensure one-time use.
@@ -61,10 +59,12 @@ export interface LaunchConfig {
  * so tests can drive the failure branches without mocking `node:fs` — a module
  * mock here would fight the sibling tests that use the real filesystem.
  */
-function getLaunchConfig(fs: LaunchConfigFs = defaultLaunchConfigFs): LaunchConfig | undefined {
-  const filePath = process.env._CH_LAUNCH_CONFIG_FILE;
+function getInitialPromptConfig(
+  fs: InitialPromptFs = defaultInitialPromptFs
+): InitialPromptConfig | undefined {
+  const filePath = process.env._CH_INITIAL_PROMPT_FILE;
 
-  // No launch config file configured
+  // No initial prompt file configured
   if (!filePath) {
     return undefined;
   }
@@ -88,7 +88,7 @@ function getLaunchConfig(fs: LaunchConfigFs = defaultLaunchConfigFs): LaunchConf
     }
 
     // Parse JSON
-    const config = JSON.parse(content) as LaunchConfig;
+    const config = JSON.parse(content) as InitialPromptConfig;
     return config;
   } catch (error) {
     // File not found is expected on restart (consumed on first launch)
@@ -97,7 +97,7 @@ function getLaunchConfig(fs: LaunchConfigFs = defaultLaunchConfigFs): LaunchConf
     }
 
     // Log warning for unexpected errors but don't fail
-    console.warn(`Warning: Failed to read launch config file: ${getErrorMessage(error)}`);
+    console.warn(`Warning: Failed to read initial prompt file: ${getErrorMessage(error)}`);
 
     // Try to clean up anyway
     try {
@@ -117,10 +117,10 @@ function getLaunchConfig(fs: LaunchConfigFs = defaultLaunchConfigFs): LaunchConf
  * Always passes --allow-dangerously-skip-permissions so bypass stays reachable
  * via Shift+Tab without forcing it. The starting mode is set with
  * --permission-mode when a mode is chosen; omitting it lets Claude use its
- * default (normal prompting). On resume (no launch config) the mode is
+ * default (normal prompting). On resume (no initial-prompt config) the mode is
  * not re-applied — Claude does not restore --permission-mode across --continue.
  *
- * @param permissionMode - The permission mode from the launch config
+ * @param permissionMode - The permission mode from initial prompt config
  * @returns Array of CLI permission flags
  */
 function buildPermissionArgs(permissionMode?: string): string[] {
@@ -132,14 +132,18 @@ function buildPermissionArgs(permissionMode?: string): string[] {
 }
 
 /**
- * Build CLI arguments from the launch config.
+ * Build CLI arguments from initial prompt config.
  * Returns array of arguments to prepend to claude command.
  *
- * @param config - The launch configuration
- * @returns Array of CLI arguments (--model, --agent flags as needed)
+ * @param config - The initial prompt configuration
+ * @returns Array of CLI arguments (prompt, --model, --agent flags as needed)
  */
-function buildLaunchArgs(config: LaunchConfig): string[] {
+function buildInitialPromptArgs(config: InitialPromptConfig): string[] {
   const args: string[] = [];
+  if (config.prompt) {
+    args.push(config.prompt);
+  }
+
   if (config.model !== undefined) {
     args.push("--model", config.model);
   }
@@ -366,9 +370,9 @@ async function main(): Promise<never> {
   // 2. The claude binary CodeHydra resolved
   const claudeBinary = claudeCommand(binaryPath);
 
-  // 3. Check for a launch config (read and delete file before Claude starts)
-  const launchConfig = getLaunchConfig();
-  const launchArgs = launchConfig ? buildLaunchArgs(launchConfig) : [];
+  // 3. Check for initial prompt (read and delete file before Claude starts)
+  const initialPromptConfig = getInitialPromptConfig();
+  const initialPromptArgs = initialPromptConfig ? buildInitialPromptArgs(initialPromptConfig) : [];
 
   // 4. Build arguments
   // --ide: Enable IDE-specific features
@@ -380,11 +384,11 @@ async function main(): Promise<never> {
   //   workspace's simple browser, not published to claude.ai. The `=` form
   //   because the option is variadic: spaced, it would swallow a positional
   //   prompt in the user args that follow.
-  // Launch args come first (--model/--agent)
+  // Initial prompt args come first (prompt as positional, then --model/--agent)
   // User args can override these if they come after
   const args = [
-    ...launchArgs,
-    ...buildPermissionArgs(launchConfig?.permissionMode),
+    ...initialPromptArgs,
+    ...buildPermissionArgs(initialPromptConfig?.permissionMode),
     "--disallowedTools=Artifact",
     "--ide",
     "--settings",
@@ -439,4 +443,9 @@ export async function runClaudeWrapper(): Promise<never> {
 }
 
 // Export for testing
-export { getLaunchConfig, buildLaunchArgs, buildPermissionArgs, consumeNoSessionMarker };
+export {
+  getInitialPromptConfig,
+  buildInitialPromptArgs,
+  buildPermissionArgs,
+  consumeNoSessionMarker,
+};

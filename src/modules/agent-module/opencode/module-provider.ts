@@ -3,14 +3,15 @@
  *
  * Defines the OpenCode-specific AgentModuleSpec consumed by the generic
  * createAgentModuleProvider() core: provider construction (+ initial status
- * fetch) and TUI-attached tracking that survives provider recreation across
- * server restarts. All provider-tracking machinery lives in the core.
+ * fetch), pending-prompt delivery after registration, and TUI-attached
+ * tracking that survives provider recreation across server restarts. All
+ * provider-tracking machinery lives in the core.
  */
 
 import type { AgentModuleProvider } from "../agent-module-provider";
 import type { WorkspaceRef } from "../../../intents/contract";
 import type { Logger } from "../../../boundaries/platform/logging";
-import type { OpenCodeServerManager } from "./server-manager";
+import type { OpenCodeServerManager, PendingPrompt } from "./server-manager";
 import type { AgentBinaryResolver } from "../binary-resolver";
 import { OpenCodeProvider } from "./provider";
 import { countsToStatus } from "../status-utils";
@@ -49,6 +50,14 @@ export function createOpenCodeModuleProvider(
    * restore the attached state without waiting for a new MCP request.
    */
   const tuiAttachedWorkspaces = new Set<WorkspaceRef>();
+
+  /**
+   * Workspaces whose initial prompt the server has accepted. Cleared per start:
+   * `onProviderRegistered` fills it, `afterProviderReady` consumes it. Only an
+   * accepted prompt counts as delivered — a refused one must leave the pending
+   * prompt in the workspace's metadata, so a reopen delivers it again.
+   */
+  const initialPromptAccepted = new Set<WorkspaceRef>();
 
   return createAgentModuleProvider<OpenCodeProvider>(
     {
@@ -94,17 +103,78 @@ export function createOpenCodeModuleProvider(
         }
       },
 
+      // Queue the initial prompt (if any) once the provider is registered.
+      // Queued, never awaited as a turn: the turn a prompt starts can outlast
+      // a workspace:open by minutes, and the open must not sit in loading
+      // until it ends.
+      onProviderRegistered: async (workspaceRef, provider, extra) => {
+        // Before the early return: an acceptance left over from a start whose
+        // afterProviderReady never ran must not count for this one.
+        initialPromptAccepted.delete(workspaceRef);
+
+        const pendingPrompt = extra as PendingPrompt | undefined;
+        if (!pendingPrompt) return;
+
+        // The primary session is the one the TUI attaches to, so the prompt
+        // must be queued there — a session of its own would run the turn
+        // where nobody sees it. Creating one (which becomes the primary) is
+        // only the fallback for a connect that established no primary.
+        let sessionId = provider.getSession()?.sessionId ?? null;
+        if (sessionId === null) {
+          const sessionResult = await provider.createSession();
+          if (sessionResult.ok) {
+            sessionId = sessionResult.value.id;
+          } else {
+            logger
+              .scoped({ workspace: workspaceRef })
+              .error("Failed to create session for initial prompt", {
+                error: sessionResult.error.message,
+              });
+            return;
+          }
+        }
+
+        const promptResult = await provider.sendPromptAsync(sessionId, pendingPrompt.prompt, {
+          ...(pendingPrompt.agent !== undefined && { agent: pendingPrompt.agent }),
+          ...(pendingPrompt.model !== undefined && { model: pendingPrompt.model }),
+        });
+        if (promptResult.ok) {
+          initialPromptAccepted.add(workspaceRef);
+        } else {
+          logger
+            .scoped({ workspace: workspaceRef })
+            .error("Failed to send initial prompt", { error: promptResult.error.message });
+        }
+      },
+
       // --- Workspace start ---
-      // OpenCode applies a named agent and a model per message, so it takes
-      // no launch options: the initial prompt, a message like any other,
-      // carries them (see the agent module).
       startServer: async (workspaceRef, workspacePath, options, resolved) => {
+        // OpenCode applies the named agent/model per message, so a prompt is
+        // required to act on them; without a prompt there's nothing to send.
+        const ip = options.initialPrompt;
         await serverManager.startServer(workspaceRef, workspacePath, {
+          ...(ip?.prompt && {
+            initialPrompt: {
+              prompt: ip.prompt,
+              ...(ip.agentName !== undefined && { agentName: ip.agentName }),
+              ...(ip.model !== undefined && { model: ip.model }),
+            },
+          }),
           // The bash tool runs inside this server, so this is where the
           // workspace environment has to be for the agent's commands to see it.
           ...(options.env !== undefined && { env: options.env }),
           binary: resolved,
         });
+      },
+
+      // onProviderRegistered has queued the prompt by now (startWorkspace
+      // awaits it). Delivered means the server accepted it — from then on the
+      // session holds it; a refused or failed queue leaves the pending prompt
+      // in the workspace's metadata for the next open to deliver.
+      afterProviderReady: async (workspaceRef, options) => {
+        if (initialPromptAccepted.delete(workspaceRef)) {
+          options.onInitialPromptDelivered?.();
+        }
       },
 
       // --- Terminal lifecycle + TUI tracking ---
@@ -136,10 +206,12 @@ export function createOpenCodeModuleProvider(
 
       clearWorkspaceTracking: (workspaceRef) => {
         tuiAttachedWorkspaces.delete(workspaceRef);
+        initialPromptAccepted.delete(workspaceRef);
       },
 
       onDispose: () => {
         tuiAttachedWorkspaces.clear();
+        initialPromptAccepted.clear();
       },
     },
     { logger, binaryName: "opencode" }

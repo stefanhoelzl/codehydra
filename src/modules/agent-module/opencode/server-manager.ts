@@ -25,6 +25,7 @@ import { randomBytes } from "node:crypto";
 import type { IDisposable, Unsubscribe } from "./types";
 import { HealthCheckAbortError, waitForHealthy } from "../../../utils/health-check";
 import { Path } from "../../../utils/path/path";
+import type { PromptModel } from "../../../shared/api/types";
 import type {
   AgentServerManager,
   StopServerResult,
@@ -37,6 +38,15 @@ import { opencodeWireVersion } from "./setup-info";
 import type { WorkspaceRef } from "../../../intents/contract";
 import { prependPath } from "../../../utils/env-path";
 import { getErrorMessage } from "../../../shared/error-utils";
+
+/**
+ * A workspace's pending initial prompt to send when server becomes healthy.
+ */
+export interface PendingPrompt {
+  readonly prompt: string;
+  readonly agent?: string;
+  readonly model?: PromptModel;
+}
 
 /**
  * Which OpenCode server API a workspace's server speaks, and how to reach it.
@@ -65,7 +75,11 @@ export const OPENCODE_MCP_SERVER = "codehydra";
 /**
  * Callback types for OpenCodeServerManager.
  */
-export type ServerStartedCallback = (workspaceRef: WorkspaceRef, port: number) => void;
+export type ServerStartedCallback = (
+  workspaceRef: WorkspaceRef,
+  port: number,
+  pendingPrompt: PendingPrompt | undefined
+) => void;
 /**
  * Callback for server stopped events.
  * @param workspaceRef - The workspace
@@ -144,6 +158,13 @@ export interface OpenCodeServerManagerConfig {
  * Options for starting a server.
  */
 export interface StartServerOptions {
+  /** Initial prompt to send after server becomes healthy */
+  readonly initialPrompt?: {
+    readonly prompt: string;
+    /** Named agent to run (OpenCode's agent, e.g. "build"/"plan"/custom). */
+    readonly agentName?: string;
+    readonly model?: PromptModel;
+  };
   /**
    * Workspace environment for the server process — and so for every command
    * its bash tool runs. Kept (in memory) for restarts of this server.
@@ -182,6 +203,9 @@ export class OpenCodeServerManager implements AgentServerManager, IDisposable {
   private readonly servers = new Map<WorkspaceRef, ServerEntry>();
   private readonly startedCallbacks = new Set<ServerStartedCallback>();
   private readonly stoppedCallbacks = new Set<ServerStoppedCallback>();
+
+  /** Pending initial prompts to send when servers become healthy. */
+  private readonly pendingPrompts = new Map<WorkspaceRef, PendingPrompt>();
 
   private mcpConfig: McpConfig | null = null;
 
@@ -234,7 +258,7 @@ export class OpenCodeServerManager implements AgentServerManager, IDisposable {
    *
    * @param workspaceRef - The workspace's ref, which the agent and every `ch` it runs name it by
    * @param workspacePath - The workspace's directory, the server's working directory
-   * @param options - Optional start options (environment, binary)
+   * @param options - Optional start options (e.g., initialPrompt)
    * @returns Allocated port number
    * @throws Error if server fails to start or health check times out
    */
@@ -249,6 +273,16 @@ export class OpenCodeServerManager implements AgentServerManager, IDisposable {
       env: options.env ?? previous?.env,
       binary: options.binary ?? previous?.binary,
     });
+    // Store pending prompt if provided
+    if (options.initialPrompt) {
+      this.setPendingPrompt(
+        workspaceRef,
+        options.initialPrompt.prompt,
+        options.initialPrompt.agentName,
+        options.initialPrompt.model
+      );
+    }
+
     // Check if already running/starting
     const existing = this.servers.get(workspaceRef);
     if (existing) {
@@ -297,13 +331,17 @@ export class OpenCodeServerManager implements AgentServerManager, IDisposable {
     // Update the server entry to running state
     this.servers.set(workspaceRef, { state: "running", port, process: proc });
 
+    // Consume pending prompt before firing callback
+    const pendingPrompt = this.consumePendingPrompt(workspaceRef);
+
     // pid is guaranteed to be defined since spawnServerOnPort validates it
     this.logger
       .scoped({ workspace: workspaceRef })
       .info("Server started", { port, pid: proc.pid! });
 
+    // Fire callback with pending prompt (caller handles sending)
     for (const callback of this.startedCallbacks) {
-      callback(workspaceRef, port);
+      callback(workspaceRef, port, pendingPrompt);
     }
 
     return port;
@@ -647,9 +685,9 @@ export class OpenCodeServerManager implements AgentServerManager, IDisposable {
       .scoped({ workspace: workspaceRef })
       .info("Server started", { port, pid: proc.pid! });
 
-    // Fire callback
+    // Fire callback (no pending prompt for restart scenarios)
     for (const callback of this.startedCallbacks) {
-      callback(workspaceRef, port);
+      callback(workspaceRef, port, undefined);
     }
 
     return port;
@@ -710,6 +748,39 @@ export class OpenCodeServerManager implements AgentServerManager, IDisposable {
    */
   getSystemPromptPath(): Path {
     return this.pathProvider.runtimePath("bin/codehydra-prompt-opencode.md");
+  }
+
+  /**
+   * Store a pending initial prompt to send when the server becomes healthy.
+   */
+  private setPendingPrompt(
+    workspaceRef: WorkspaceRef,
+    prompt: string,
+    agent?: string,
+    model?: PromptModel
+  ): void {
+    this.pendingPrompts.set(workspaceRef, {
+      prompt,
+      ...(agent !== undefined && { agent }),
+      ...(model !== undefined && { model }),
+    });
+    this.logger.scoped({ workspace: workspaceRef }).debug("Pending prompt stored", {
+      promptLength: prompt.length,
+      ...(agent !== undefined && { agent }),
+      ...(model !== undefined && { model: `${model.providerID}/${model.modelID}` }),
+    });
+  }
+
+  /**
+   * Consume (retrieve and remove) a pending initial prompt.
+   */
+  private consumePendingPrompt(workspaceRef: WorkspaceRef): PendingPrompt | undefined {
+    const pending = this.pendingPrompts.get(workspaceRef);
+    if (pending) {
+      this.pendingPrompts.delete(workspaceRef);
+      this.logger.scoped({ workspace: workspaceRef }).debug("Pending prompt consumed");
+    }
+    return pending;
   }
 
   /**

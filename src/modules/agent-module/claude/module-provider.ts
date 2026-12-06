@@ -132,8 +132,12 @@ export function createClaudeModuleProvider(deps: ClaudeModuleProviderDeps): Agen
       },
 
       afterProviderReady: async (workspaceRef, options) => {
-        if (options.launch) {
-          await serverManager.setLaunchConfig(workspaceRef, options.launch);
+        if (options.initialPrompt) {
+          await serverManager.setInitialPrompt(
+            workspaceRef,
+            options.initialPrompt,
+            options.onInitialPromptDelivered
+          );
         }
         if (options.isNewWorkspace) {
           await serverManager.setNoSessionMarker(workspaceRef);

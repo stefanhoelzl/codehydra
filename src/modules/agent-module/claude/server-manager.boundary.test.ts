@@ -346,12 +346,12 @@ describe("a message from outside, to a session that prompts for permissions", ()
   });
 });
 
-describe("an initial prompt: a message with no sender", () => {
+describe("a shown workspace's prompt: a message with no sender", () => {
   const message = { text: "MESSAGE-PROBE build the feature" };
   let run: ScenarioRun;
   beforeAll(async () => {
-    // The workspace's initial prompt reaches the running session through the
-    // inbox like any message, but as the user's own words: no envelope.
+    // The prompt of a workspace shown from hidden reaches its running session
+    // through the inbox like any message, but as the user's own words: no envelope.
     run = await runScenario("message", {
       until: (r) => seen(r, "Stop"),
       permissionMode: "default",

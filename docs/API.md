@@ -184,7 +184,7 @@ const workspace = await api.workspace.create("refactor-api", {
 - The new workspace is created in the same project as the current workspace unless `project` names another
 - If `stealFocus` is `false` (the default), the UI stays on the current workspace (unless no workspace is active and the project is not collapsed); if `true`, it switches to the new one — but only when the user has not moved away (to another workspace or the creation panel) while it was being created, since a completing creation never pulls the view back. The switch lands just after the call returns
 - The new workspace appears in the sidebar as a "creating" row as soon as the call starts, regardless of `stealFocus`
-- The initial prompt is sent to the agent as a message once it is up (see [Initial prompts](USER_GUIDE.md#initial-prompts)); the call does not wait for it, nor for the turn it starts (fire-and-forget). If the agent does not take it, it is sent again on the next open
+- The initial prompt is queued on the agent's session during creation; the workspace does not wait for the turn it starts (fire-and-forget). If the agent cannot take it over, it is delivered on the next open
 
 #### Execute VS Code Commands
 
@@ -1657,7 +1657,7 @@ These variables are set when using the Claude agent provider.
 | `_CH_BRIDGE_PORT`          | HTTP bridge server port for hook notifications                                                                                                                                                                                                                                                                                 |
 | `_CH_API_TOKEN`            | Token `ch` and `ch mcp` present when connecting to the API server                                                                                                                                                                                                                                                              |
 | `_CH_WORKSPACE`            | The workspace's ref (`ch::<machine>::<type>::<identifier>::<name>`), in every terminal of the workspace (the process monitor attributes processes by it): how `ch mcp` presents its workspace, how the Claude hooks name it to the bridge, and how the sidekick recognises the agent terminal                                  |
-| `_CH_LAUNCH_CONFIG_FILE`   | (Optional) Path to the launch config JSON file. Contains `{ model?, permissionMode?, agentName? }`. The file is deleted after first read by the Claude wrapper. The initial prompt is not in it: it reaches the session as a message                                                                                           |
+| `_CH_INITIAL_PROMPT_FILE`  | (Optional) Path to initial prompt JSON file. Contains `{ prompt, model?, agent? }`. The file is deleted after first read by the Claude wrapper.                                                                                                                                                                                |
 
 ---
 

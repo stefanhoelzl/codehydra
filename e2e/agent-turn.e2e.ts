@@ -193,16 +193,12 @@ test("an agent takes a turn and renames its own workspace over MCP", async () =>
 
   // Created through the CLI rather than the panel: that is the path a caller
   // (or another agent) actually uses to hand a new workspace a prompt, and it
-  // exercises the initial prompt, sent as a message once the agent is up.
+  // exercises the initial-prompt file the wrapper consumes at launch.
   //
   // `chAsync`, never the synchronous `ch`: the mock LLM lives in this process,
-  // and the agent comes up and takes its first prompt while `ch` may still run.
+  // and OpenCode's server comes up and sends its first prompt DURING creation.
   // A blocking spawn here would stop the mock answering it, and the agent would
   // hang on a socket nobody is reading.
-  //
-  // Default permission mode for both: the MCP tool is allowed in the config the
-  // mock wrote, so no permission prompt (`PermissionRequest` maps to *idle* —
-  // the workspace would look finished).
   const created = await chAsync([
     "ws",
     "create",
@@ -213,6 +209,10 @@ test("an agent takes a turn and renames its own workspace over MCP", async () =>
     AGENT_PROMPT,
     "--agent",
     agent,
+    // Claude would otherwise stop on a permission prompt for the MCP tool, and
+    // `PermissionRequest` maps to *idle* — the workspace would look finished.
+    // OpenCode has no such flag; its grant is in the config the mock wrote.
+    ...(agent === "claude" ? ["--permission-mode", "bypassPermissions"] : []),
   ]);
   expect(created.status, `ch ws create failed: ${created.stderr}`).toBe(0);
 
@@ -256,14 +256,9 @@ test("an agent takes a turn and renames its own workspace over MCP", async () =>
 
   // Idle, and idle because the agent finished: with permissions granted there is
   // no PermissionRequest to park on, and a turn that ended any other way leaves
-  // the workspace busy. The prompt's turn runs after the workspace opened, so
-  // it may count as finished since the last visit.
+  // the workspace busy.
   await expect(
-    ui.getByRole("button", {
-      name: new RegExp(
-        `^${WORKSPACE_NAME} in .* - 1 agent idle(, finished since your last visit)?$`
-      ),
-    })
+    ui.getByRole("button", { name: new RegExp(`^${WORKSPACE_NAME} in .* - 1 agent idle$`) })
   ).toBeVisible({ timeout: TURN_TIMEOUT_MS });
 
   // The mock's own account of the conversation. Two turns: the tool call, then
