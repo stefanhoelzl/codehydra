@@ -58,8 +58,10 @@ test("an agent's workspace does not take the view from a form being filled in", 
   await expect(field).toHaveValue("half-typed");
 
   // Reset clears the form; from then on the agent's switch goes through.
+  // The reset form seeds whichever project it seeds (Scratch, with no workspace
+  // active): Reset itself going disabled is what says nothing is typed any more.
   await panel.getByRole("button", { name: "Reset" }).click();
-  await expect(nameField(ui)).toHaveValue("");
+  await expect(panel.getByRole("button", { name: "Reset" })).toHaveAttribute("disabled", /.*/);
   expect(json(await chAsync(["ws", "switch", "agent-made"]))).toEqual({ switched: true });
   await waitForWorkspaceFrame(app(), "agent-made");
 });

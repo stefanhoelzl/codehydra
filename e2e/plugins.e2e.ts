@@ -280,7 +280,7 @@ function repoPlugin(name: string): string {
 }
 
 function marker(workspace: string, name: string): boolean {
-  return existsSync(join(workspacesDir(), workspace, name));
+  return existsSync(join(workspacesDir(repo.path), workspace, name));
 }
 
 function rowOf(ui: Page, name: string): Locator {
@@ -454,13 +454,13 @@ test("the repository's title wins, and a tag set with ch in a hook shows", async
 });
 
 test("the open hook's environment is never written to the workspace file", () => {
-  const content = readFileSync(join(workspacesDir(), "alpha.code-workspace"), "utf8");
+  const content = readFileSync(join(workspacesDir(repo.path), "alpha.code-workspace"), "utf8");
   expect(content).not.toContain(ENV_VALUE);
 });
 
 test("ch plugin lists, disables and reports", async () => {
   await waitForConnectionDetails();
-  const worktree = join(workspacesDir(), "alpha");
+  const worktree = join(workspacesDir(repo.path), "alpha");
 
   const rows = json(ch(["plugin", "list"], worktree)) as { name: string; state: string }[];
   expect(rows.map((row) => [row.name, row.state])).toEqual([
@@ -512,7 +512,7 @@ test("the deletion gate refuses, and Dismiss force-deletes past it", async () =>
   await expect(ui.getByRole("button", { name: /^alpha in .* - Deletion failed$/ })).toBeVisible({
     timeout: 60_000,
   });
-  expect(existsSync(join(workspacesDir(), "alpha"))).toBe(true);
+  expect(existsSync(join(workspacesDir(repo.path), "alpha"))).toBe(true);
 
   await expandSidebar(ui);
   await workspaceRow(ui, "alpha").click();
@@ -523,7 +523,7 @@ test("the deletion gate refuses, and Dismiss force-deletes past it", async () =>
 
   await workspaceRow(ui, "alpha").waitFor({ state: "hidden", timeout: 120_000 });
   await expect
-    .poll(() => existsSync(join(workspacesDir(), "alpha")), {
+    .poll(() => existsSync(join(workspacesDir(repo.path), "alpha")), {
       intervals: POLL_INTERVALS,
       timeout: 60_000,
     })
@@ -561,7 +561,7 @@ test("Cancel on the deletion panel stops a gate that never finishes, and fails i
 
   // An uncommitted edit in the worktree is what runs: plugins are read from the
   // workspace being deleted, as it stands.
-  const worktree = join(workspacesDir(), "gamma");
+  const worktree = join(workspacesDir(repo.path), "gamma");
   writeFileSync(join(worktree, ".codehydra", "plugins", "setup.yaml"), HANGING_GATE);
   await removeViaSidebar(ui, "gamma");
 
@@ -604,7 +604,7 @@ test("a workspaces automation creates a worktree and records it", async () => {
 
   await workspaceRow(ui, "tracked-1").waitFor({ timeout: CREATE_TIMEOUT });
   await expect
-    .poll(() => existsSync(join(workspacesDir(), "tracked-1")), {
+    .poll(() => existsSync(join(workspacesDir(repo.path), "tracked-1")), {
       intervals: POLL_INTERVALS,
       timeout: CREATE_TIMEOUT,
     })
@@ -629,7 +629,7 @@ test("the tracked item disappearing keeps the entry while the workspace is there
     )
     .toBeGreaterThan(0);
   expect(Object.keys(trackedEntries())).toContain("local:default:automations/tracked/1");
-  expect(existsSync(join(workspacesDir(), "tracked-1"))).toBe(true);
+  expect(existsSync(join(workspacesDir(repo.path), "tracked-1"))).toBe(true);
 });
 
 test("an events automation creates on the first event, and a repeat refreshes it", async () => {
