@@ -17,6 +17,8 @@ import { expect } from "vitest";
 import type {
   ViewBoundary,
   WindowOpenHandler,
+  WindowOpenDetails,
+  WindowOpenAction,
   KeyboardInput,
   RenderProcessGoneDetails,
   UncaughtExceptionDetails,
@@ -122,6 +124,14 @@ export interface ViewBoundaryMockState extends MockState {
   triggerChildFrameLoadFailed(handle: ViewHandle, details: ChildFrameLoadFailure): void;
 
   /**
+   * Simulates `window.open` in the view's page or one of its frames: calls the
+   * view's window-open handler.
+   *
+   * @returns What the handler answered; undefined when the view has none
+   */
+  triggerWindowOpen(handle: ViewHandle, details: WindowOpenDetails): WindowOpenAction | undefined;
+
+  /**
    * Sets the child frame ids getDeadChildFrameIds reports for the view, as if
    * their renderer process had died. Pass `[]` once they are reloaded.
    */
@@ -179,6 +189,7 @@ class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
   >();
   readonly childFrameLoadFailedCallbacks = new CallbackRegistry<[ChildFrameLoadFailure]>();
   readonly deadChildFrameIds = new Map<string, readonly number[]>();
+  readonly windowOpenHandlers = new Map<string, WindowOpenHandler>();
   /** Keyed by `${handle.id}::${channel}`. */
   readonly ipcCallbacks = new CallbackRegistry<unknown[]>();
 
@@ -242,6 +253,10 @@ class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
 
   triggerChildFrameLoadFailed(handle: ViewHandle, details: ChildFrameLoadFailure): void {
     this.childFrameLoadFailedCallbacks.trigger(handle.id, details);
+  }
+
+  triggerWindowOpen(handle: ViewHandle, details: WindowOpenDetails): WindowOpenAction | undefined {
+    return this.windowOpenHandlers.get(handle.id)?.(details);
   }
 
   setDeadChildFrameIds(handle: ViewHandle, ids: readonly number[]): void {
@@ -398,6 +413,8 @@ export function createViewBoundaryMock(): MockViewBoundary {
     setWindowOpenHandler(handle: ViewHandle, handler: WindowOpenHandler | null): void {
       const view = getView(handle);
       view.hasWindowOpenHandler = handler !== null;
+      if (handler === null) state.windowOpenHandlers.delete(handle.id);
+      else state.windowOpenHandlers.set(handle.id, handler);
     },
 
     async executeJavaScript(_handle: ViewHandle, _code: string): Promise<unknown> {

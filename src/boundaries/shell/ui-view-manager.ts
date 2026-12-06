@@ -43,6 +43,54 @@ import { type DevtoolsTarget, type KeyboardTarget } from "./view-manager-types";
 export const GLOBAL_SESSION_PARTITION = "persist:codehydra-global";
 
 /**
+ * Script injected into every workspace iframe: a navigation of the frame
+ * itself to anything but a web page is cancelled and handed to `window.open`,
+ * which main sends to the OS.
+ *
+ * VS Code in a browser opens an external URL that is not http(s) by assigning
+ * it to its own `location.href`. In a workbench that is the whole window this
+ * leaves the app for the OS handler; in CodeHydra's iframe it shuts the
+ * workbench down (its `beforeunload` disposes the IDE connection), the frame's
+ * CSP blocks the load, and the workspace reloads with nothing opened — Simple
+ * Browser's "Open in browser" on a local file (PostHog issue 01a13e96).
+ * Cancelling in main is too late: the workbench has shut down by the time a
+ * navigation reaches it. The `navigate` event fires before `beforeunload`.
+ */
+const WORKSPACE_FRAME_EXTERNAL_NAVIGATION = `
+  (function(){
+    if (window.__chExternalNavigation) return;
+    window.__chExternalNavigation = true;
+    // Only the workspace frames: the UI page's own iframes.
+    if (window.parent === window || window.parent !== window.top) return;
+    if (typeof navigation === 'undefined') return;
+    var own = ['http:', 'https:', 'about:', 'data:', 'blob:', 'javascript:'];
+    navigation.addEventListener('navigate', function(e){
+      var url = e.destination.url;
+      var scheme = '';
+      try { scheme = new URL(url).protocol; } catch(err) { return; }
+      if (own.indexOf(scheme) !== -1 || !e.cancelable) return;
+      e.preventDefault();
+      window.open(url);
+    });
+  })();
+`;
+
+/**
+ * The URL the OS opens for one a workspace asked to open externally. A local
+ * file arrives as `vscode-remote://<ide server>/<path>`: the IDE server runs
+ * on this machine, so it is that path as a `file://` URL.
+ */
+export function externalUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  return parsed.protocol === "vscode-remote:" ? `file://${parsed.pathname}` : url;
+}
+
+/**
  * Script injected into every workspace iframe to preserve focus across
  * show/hide cycles. Records the last-focused element via `focusin` and
  * re-focuses it whenever the iframe's window receives focus (which the
@@ -226,9 +274,11 @@ export class UiViewManager implements IViewManager {
 
     // window.open from the UI or any workspace iframe opens externally.
     this.viewLayer.setWindowOpenHandler(uiViewHandle, (details: WindowOpenDetails) => {
-      this.appLayer.openUrl(details.url).catch((error: unknown) => {
+      const url = externalUrl(details.url);
+      this.logger.debug("Opening external URL", { url });
+      this.appLayer.openUrl(url).catch((error: unknown) => {
         this.logger.warn("Failed to open external URL", {
-          url: details.url,
+          url,
           error: getErrorMessage(error),
         });
       });
@@ -236,6 +286,7 @@ export class UiViewManager implements IViewManager {
     });
 
     this.viewLayer.installChildFrameScript(uiViewHandle, CHILD_FRAME_FOCUS_TRACKER);
+    this.viewLayer.installChildFrameScript(uiViewHandle, WORKSPACE_FRAME_EXTERNAL_NAVIGATION);
 
     // CodeHydra's browser (extensions/browser): the page script its tabs talk
     // to, and the tab's system-browser patterns, enforced before anything loads.
