@@ -43,6 +43,7 @@
  * platform / arch / agent and gates nothing.
  */
 
+import { randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type { IntentModule } from "../intents/lib/module";
 import type { IDispatcher } from "../intents/lib/dispatcher";
@@ -488,7 +489,10 @@ export function createErrorReportModule(deps: ErrorReportModuleDeps): ErrorRepor
           bugError.name = "BugReport";
           bugError.stack = "";
 
-          captureIncident(bugError, logs);
+          // Every report is its own issue. Without a fingerprint PostHog groups by
+          // stack, and posthog-node fills an empty stack with the capture call
+          // site, so all reports would share one issue.
+          captureIncident(bugError, logs, { $exception_fingerprint: `bug-report-${randomUUID()}` });
           await deps.boundary.flush();
         },
       },
