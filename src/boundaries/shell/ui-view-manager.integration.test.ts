@@ -226,6 +226,43 @@ describe("UiViewManager", () => {
     });
   });
 
+  describe("window.open", () => {
+    const open = (url: string) => {
+      const ctx = createManager();
+      const result = ctx.viewLayer.$.triggerWindowOpen(ctx.manager.getUIViewHandle(), {
+        url,
+        frameName: "",
+        disposition: "new-window",
+      });
+      return { ...ctx, result };
+    };
+
+    it("opens the URL in the OS instead of a window", () => {
+      const { result, appLayer } = open("https://example.com/docs");
+
+      expect(result).toEqual({ action: "deny" });
+      expect(appLayer.openUrl).toHaveBeenCalledWith("https://example.com/docs");
+    });
+
+    it("opens a workspace's local file as a file URL", () => {
+      // Simple Browser's "Open in browser" on a file:// page (PostHog issue 01a13e96).
+      const { result, appLayer } = open(
+        "vscode-remote://127.0.0.1:25448/c:/Users/me/ws/build/over%20view.html"
+      );
+
+      expect(result).toEqual({ action: "deny" });
+      expect(appLayer.openUrl).toHaveBeenCalledWith(
+        "file:///c:/Users/me/ws/build/over%20view.html"
+      );
+    });
+
+    it("passes other schemes through as they are", () => {
+      const { appLayer } = open("mailto:someone@example.com");
+
+      expect(appLayer.openUrl).toHaveBeenCalledWith("mailto:someone@example.com");
+    });
+  });
+
   describe("workspace frame load failures", () => {
     it("logs a workspace frame that failed to load", () => {
       const { manager, viewLayer, logger } = createManager();

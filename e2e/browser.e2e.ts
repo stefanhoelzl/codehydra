@@ -163,3 +163,81 @@ test("lists a directory without an index.html", async () => {
     })
     .toBe("notes");
 });
+
+/**
+ * "Open in system browser" on a local file. VS Code in a browser opens a URL
+ * that is not http(s) by navigating its own window there; inside CodeHydra's
+ * iframe that shut the workbench down and reloaded it, and nothing opened
+ * (PostHog issue 01a13e96). Only a real run has VS Code's opener, the frame
+ * script that catches it, and main's window-open handler meet.
+ */
+test("opens a local file in the OS, keeping the workspace", async () => {
+  const workspace = join(workspacesDir(repo.path), "local-page");
+  const page = pathToFileURL(join(site, "index.html")).href;
+
+  // Record what would reach the OS instead of opening it on the machine.
+  await app()
+    .electron()
+    .evaluate(({ shell }) => {
+      const store = globalThis as unknown as { __chOpened?: string[] };
+      store.__chOpened = [];
+      shell.openExternal = (url: string): Promise<void> => {
+        store.__chOpened?.push(url);
+        return Promise.resolve();
+      };
+    });
+  const opened = (): Promise<string[]> =>
+    app()
+      .electron()
+      .evaluate(() => (globalThis as unknown as { __chOpened?: string[] }).__chOpened ?? []);
+
+  // In front: the toolbar of a tab behind the agent terminal can't be clicked.
+  const run = ch(["ws", "browser", "--tab", "local", "--foreground", page], workspace);
+  expect(run.status, run.stderr).toBe(0);
+  await expect
+    .poll(
+      async () =>
+        (await localFrame().catch(() => null))
+          ?.evaluate(() => document.getElementById("title")?.textContent ?? null)
+          .catch(() => null) ?? null,
+      { intervals: POLL_INTERVALS, timeout: 60_000 }
+    )
+    .toBe("local page ü");
+
+  // A mark on the workbench's window: a reload of the frame would drop it.
+  const workbench = (await app().findTarget("local-page")).frame;
+  await workbench.evaluate(() => {
+    (window as unknown as { __chMark?: boolean }).__chMark = true;
+  });
+  const clickedAt = new Date().toISOString();
+
+  const toolbar = (await localFrame()).parentFrame();
+  if (toolbar === null) throw new Error("The browser tab's page has no toolbar frame");
+  await toolbar.click("#external");
+
+  // VS Code may spell the drive letter in another case than Node does.
+  const normalize = (url: string): string => decodeURIComponent(url).toLowerCase();
+  await expect
+    .poll(async () => (await opened()).map(normalize), {
+      intervals: POLL_INTERVALS,
+      timeout: 30_000,
+    })
+    .toContain(normalize(page));
+
+  // The workbench neither left its page nor dropped its IDE connection (it
+  // disconnected at once when it shut down; the reload came 15 s later).
+  expect(
+    await workbench.evaluate(() => (window as unknown as { __chMark?: boolean }).__chMark ?? false)
+  ).toBe(true);
+  expect(
+    appLogEntries().filter(
+      (e) =>
+        (e.timestamp ?? "") >= clickedAt &&
+        (e.message === "Workspace frame failed to load" ||
+          // The IDE's own connection; `ch` and MCP clients log a `kind`.
+          (e.message === "Client disconnected" &&
+            e.scope?.["ws"] === "local-page" &&
+            e.context?.["kind"] === undefined))
+    )
+  ).toEqual([]);
+});

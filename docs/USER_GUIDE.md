@@ -2100,7 +2100,9 @@ VS Code's own Simple Browser is still there for extensions that use it.
   `index.html`, or else a listing. A file that is missing or unreadable shows a
   "site can't be reached" error. PDFs do not display — VS Code sandboxes the
   pages its tabs show, and Chromium's PDF viewer refuses to run sandboxed —
-  open them with `ch ws open <path>` instead.
+  open them with `ch ws open <path>` instead. **Open in system browser** (here
+  or in Simple Browser) hands a local file to your OS, which opens it in the
+  default app for its type — your browser, for an `.html` file.
 - **New windows** — a link meant for a new window (`target=_blank`, a Ctrl or
   middle click) or a page's `window.open` opens a new browser tab in front. A
   popup that talks back to the page that opened it (some OAuth logins) does not
