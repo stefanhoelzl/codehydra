@@ -1,6 +1,6 @@
 Review pull request #{{number}} "{{title}}" by {{author}} with me: {{url}}
 
-This workspace (`{{workspace}}`) exists only for this review. Work through the steps below in order. Never write to GitHub (labels, title, review, merge) except where a step says to, and only after I have answered.
+This workspace (`{{workspace}}`) exists only for this review. Work through the steps below in order. Never write to GitHub (labels, title, review, merge) except where a step says to, and only after I have answered. Labelling, titling and merging are not yours: `/ship` does them when I run it here.
 
 ## 1. Check out the PR
 
@@ -26,16 +26,7 @@ Post a summary of about one screen:
 - CI status
 - whether it follows the AGENTS.md rules and updates `docs/USER_GUIDE.md` where users can see the change
 
-## 4. Label and title
-
-Before any decision, ask me two questions with your ask-user tool (AskUserQuestion in Claude Code), each with your recommendation first:
-
-1. **Label**: `enhancement` (user-facing feature), `bug` (user-facing fix) or `internal` (no user-facing change). The label puts the PR in the release notes' Features or Bug Fixes section, or leaves it out.
-2. **Title**: keep it, or rename it. Judge the current title against `.ship/pr-title.md` and offer your proposed titles as options.
-
-Apply my answers right away: `gh pr edit {{number}} --repo {{repo}} --add-label <label>` (remove a different one of those three labels if it has one) and `--title "<title>"`.
-
-## 5. Decisions, one at a time
+## 4. Decisions, one at a time
 
 List the PR's decisions, numbered. A decision is a choice a reviewer could reasonably have made differently: behavior, API or contract, architecture, naming, tests. Any break of an AGENTS.md rule is one too. Skip trivia.
 
@@ -48,17 +39,17 @@ Then take them one at a time with the ask-user tool and wait for my answer befor
 
 When my answer is a question or a push-back, note what I want said to the author.
 
-## 6. Draft the review
+## 5. Draft the review
 
 Once every decision is answered, draft one GitHub review:
 
 - an inline comment for each question and push-back, on the line it is about, in my voice, short and friendly
 - a short overall body
-- the verdict: **request changes** if anything was pushed back; **approve** if I agreed with everything; with only questions, ask me whether to approve or just comment (a comment-only review waits for the author like 7a)
+- the verdict: **request changes** if anything was pushed back; **approve** if I agreed with everything; with only questions, ask me whether to approve or just comment (a comment-only review waits for the author like 6a)
 
 Show me the whole draft and ask me to post, edit or drop it. Post it only after I confirm, as one review through the API (`gh api repos/{{repo}}/pulls/{{number}}/reviews` with `commit_id`, `event`, `body` and `comments[]`).
 
-## 7a. Requested changes (or commented): hibernate until the author reacts
+## 6a. Requested changes (or commented): hibernate until the author reacts
 
 Hibernate this workspace with the wakeup script below. Pass its text unchanged as `--wakeup`, and its variables with `--env`: `REPO={{repo}}`, `PR={{number}}`, `SHA=<the head SHA you reviewed>`, `SINCE=<the review's submitted_at, from the API response>`, `AUTHOR={{author}}`.
 
@@ -69,15 +60,8 @@ Hibernate this workspace with the wakeup script below. Pass its text unchanged a
 It wakes the workspace with a message when the PR is closed or merged, gets new commits, or the author replies. When you are woken:
 
 - **closed or merged**: tell me, and leave the workspace for me to delete
-- **new commits or a reply**: fetch the new head (step 1's commands), then go through what changed since the review the same way as step 5: my earlier push-backs and questions first (resolved or not), then any new decisions. Continue with step 6.
+- **new commits or a reply**: fetch the new head (step 1's commands), then go through what changed since the review the same way as step 4: my earlier push-backs and questions first (resolved or not), then any new decisions. Continue with step 5.
 
-## 7b. Approved: merge it
+## 6b. Approved: hand over to `/ship`
 
-1. Take the ship lock, which queues this merge behind my own `/ship` runs: `ch lock take ship --scope project --reason "merge PR #{{number}}"`. Run it as a background call; it can wait a long time.
-2. If the branch is behind `main`, update it: `gh pr update-branch {{number}} --repo {{repo}} --rebase`.
-3. `gh pr merge {{number}} --repo {{repo}} --rebase --auto`.
-4. Wait in a background call until the PR is merged, or auto-merge stops (CI fails, conflict):
-   `while sleep 30; do s=$(gh pr view {{number}} --repo {{repo}} --json state,autoMergeRequest --jq '.state + " " + (.autoMergeRequest != null | tostring)') || continue; [ "$s" = "OPEN true" ] || break; done; echo "$s"`
-5. Release the lock: `ch lock release ship`.
-6. **Merged**: check that `gh pr view {{number}} --repo {{repo}} --json state` says `MERGED`, then delete this workspace with `ch ws delete --ignore-warnings`. A rebase merge gives `main` new commit ids, so the local branch looks unmerged; with the PR merged that warning is wrong.
-7. **Anything fails** (CI red, conflict, the branch cannot be updated because the fork does not allow maintainer edits): release the lock, cancel auto-merge (`gh pr merge {{number}} --repo {{repo}} --disable-auto`), tell me what failed, and wait for me.
+Do not merge, label or retitle the PR yourself. Tell me in one line that the PR is approved and that I can merge it by running `/ship` in this workspace, then end your turn. `/ship` recognises the PR, asks for its label and title, and queues, merges and cleans up the workspace. Any commits I made here on top of the PR ship with it.
