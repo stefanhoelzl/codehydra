@@ -6,7 +6,7 @@
  * These tests verify:
  * - Environment variable validation (SETTINGS, MCP_CONFIG)
  * - Running the binary CodeHydra resolved (_CH_CLAUDE_BIN)
- * - Argument construction (permissions, --ide, launch config)
+ * - Argument construction (permissions, --ide, initial prompt)
  * - Session resume (--continue retry logic)
  * - Exit code propagation
  */
@@ -111,16 +111,13 @@ function expectLaunched(result: Awaited<ReturnType<typeof executeScript>>): Fake
   return output!;
 }
 
-/** Write a launch config file under `dir` as CodeHydra does, and return its path. */
-async function writeLaunchConfigFile(
-  dir: string,
-  content: Record<string, unknown>
-): Promise<string> {
-  const configDir = join(dir, "launch-config-dir");
-  await mkdir(configDir, { recursive: true });
-  const configFile = join(configDir, "launch-config.json");
-  await writeFile(configFile, JSON.stringify(content));
-  return configFile;
+/** Write an initial-prompt file under `dir` as CodeHydra does, and return its path. */
+async function writePromptFile(dir: string, content: Record<string, unknown>): Promise<string> {
+  const promptDir = join(dir, "prompt-dir");
+  await mkdir(promptDir, { recursive: true });
+  const promptFile = join(promptDir, "initial-prompt.json");
+  await writeFile(promptFile, JSON.stringify(content));
+  return promptFile;
 }
 
 describe("ch claude boundary tests", () => {
@@ -254,35 +251,53 @@ describe("ch claude boundary tests", () => {
     });
   });
 
-  describe("launch config", () => {
-    it("passes the named agent and model as flags", async () => {
-      const configFile = await writeLaunchConfigFile(tempDir.path, {
-        agentName: "reviewer",
-        model: "claude-opus",
+  describe("initial prompt", () => {
+    it("passes prompt as first argument", async () => {
+      const promptFile = await writePromptFile(tempDir.path, { prompt: "Hello world" });
+
+      const result = await run({ _CH_INITIAL_PROMPT_FILE: promptFile });
+
+      const output = expectLaunched(result);
+      expect(output.args).toContain("Hello world");
+    });
+
+    it("deletes prompt file after reading", async () => {
+      const promptFile = await writePromptFile(tempDir.path, { prompt: "test" });
+
+      await run({ _CH_INITIAL_PROMPT_FILE: promptFile });
+
+      expect(existsSync(promptFile)).toBe(false);
+    });
+
+    it("preserves multi-line prompt and all flags", async () => {
+      const multiLinePrompt =
+        "Please review these changes:\n\n- Fix the login bug\n- Update the tests\n\nFocus on error handling.";
+      const promptFile = await writePromptFile(tempDir.path, {
+        prompt: multiLinePrompt,
+        permissionMode: "plan",
       });
 
-      const result = await run({ _CH_LAUNCH_CONFIG_FILE: configFile });
+      const result = await run({ _CH_INITIAL_PROMPT_FILE: promptFile });
 
       const output = expectLaunched(result);
-      expect(output.args).toEqual(
-        expect.arrayContaining(["--agent", "reviewer", "--model", "claude-opus"])
-      );
+      // Verify full multi-line prompt is received as a single argument
+      expect(output.args).toContain(multiLinePrompt);
+      // Verify all CLI flags are present (not lost due to newline splitting)
+      expect(output.args).toContain("--ide");
+      expect(output.args).toContain("--settings");
+      expect(output.args).toContain("/tmp/settings.json");
+      expect(output.args).toContain("--mcp-config");
+      expect(output.args).toContain("/tmp/mcp.json");
+      expect(output.args).toContain("--allow-dangerously-skip-permissions");
+      expect(output.args).toContain("--permission-mode");
+      expect(output.args).toContain("plan");
     });
 
-    it("deletes the launch config file after reading", async () => {
-      const configFile = await writeLaunchConfigFile(tempDir.path, { agentName: "reviewer" });
-
-      await run({ _CH_LAUNCH_CONFIG_FILE: configFile });
-
-      expect(existsSync(configFile)).toBe(false);
-    });
-
-    it("passes no prompt: the first argument is a flag", async () => {
-      const configFile = await writeLaunchConfigFile(tempDir.path, { permissionMode: "plan" });
-
-      const result = await run({ _CH_LAUNCH_CONFIG_FILE: configFile });
+    it("has no prompt args when no prompt file is set", async () => {
+      const result = await run();
 
       const output = expectLaunched(result);
+      // Without initial prompt, first non-continue arg should be a flag, not a prompt string
       const firstNonContinueArg = output.args.find((a) => a !== "--continue");
       expect(firstNonContinueArg).toBe("--allow-dangerously-skip-permissions");
     });
@@ -298,11 +313,12 @@ describe("ch claude boundary tests", () => {
     });
 
     it("uses plan permission mode when permissionMode is 'plan'", async () => {
-      const configFile = await writeLaunchConfigFile(tempDir.path, {
+      const promptFile = await writePromptFile(tempDir.path, {
+        prompt: "test",
         permissionMode: "plan",
       });
 
-      const result = await run({ _CH_LAUNCH_CONFIG_FILE: configFile });
+      const result = await run({ _CH_INITIAL_PROMPT_FILE: promptFile });
 
       const output = expectLaunched(result);
       expect(output.args).toContain("--allow-dangerously-skip-permissions");
@@ -432,11 +448,11 @@ describe.skipIf(!isWindows)("ch-claude.cjs Windows .cmd shim (npm install)", () 
     expect(output.args).toContain("/tmp/mcp.json");
   });
 
-  it("forwards a launch argument through .cmd shim intact", async () => {
-    const configFile = await writeLaunchConfigFile(tempDir.path, { agentName: "hello world" });
+  it("forwards initial-prompt argument through .cmd shim intact", async () => {
+    const promptFile = await writePromptFile(tempDir.path, { prompt: "hello world" });
 
     const result = await runClaudeWrapper(tempDir.path, {
-      _CH_LAUNCH_CONFIG_FILE: configFile,
+      _CH_INITIAL_PROMPT_FILE: promptFile,
       _CH_CLAUDE_BIN: join(cmdBinDir, "claude.cmd"),
       PATH: buildPath(cmdBinDir),
     });

@@ -69,7 +69,7 @@ import type { AgentSpec, PromptModel } from "../../shared/api/types";
 import { agentSpecSchema } from "../../intents/contract";
 import { INTENT_SET_METADATA, type SetMetadataIntent } from "../../intents/set-metadata";
 import { AGENT_TITLE_METADATA_KEY } from "../../shared/api/types";
-import { AgentUnreachableError, type AgentLaunchConfig, type McpConfig } from "./types";
+import { AgentUnreachableError, type AgentPromptConfig, type McpConfig } from "./types";
 import { CLI_CONNECTION_CAPABILITY } from "../cli-module";
 import { MODAL_RECORDED_CAPABILITY } from "../terminal-focus-module";
 import type { AgentModuleProvider } from "./agent-module-provider";
@@ -118,19 +118,22 @@ interface AgentTerminalRecord {
 
 /**
  * Project the payload's AgentSpec onto the launch config for the resolved
- * provider: a matching typed arm's model, permission mode and named agent.
- * Returns undefined when there's nothing to apply (no spec, the "default" arm,
- * or an arm without launch options) so providers skip the launch file.
+ * provider. The "default" arm yields prompt-only; a matching typed arm yields
+ * its full config. Returns undefined when there's nothing to apply (no spec,
+ * or an empty arm) so providers skip prompt/marker work.
  */
-function launchConfigFor(
+function agentPromptConfigFor(
   spec: AgentSpec | undefined,
   providerType: AgentType
-): AgentLaunchConfig | undefined {
-  // Capability gating routes this hook only to the matching provider; guard anyway.
-  if (spec === undefined || spec.type === "default" || spec.type !== providerType) {
-    return undefined;
+): AgentPromptConfig | undefined {
+  if (spec === undefined) return undefined;
+  if (spec.type === "default") {
+    return spec.prompt !== undefined ? { prompt: spec.prompt } : undefined;
   }
-  const config: AgentLaunchConfig = {
+  // Capability gating routes this hook only to the matching provider; guard anyway.
+  if (spec.type !== providerType) return undefined;
+  const config: AgentPromptConfig = {
+    ...(spec.prompt !== undefined && { prompt: spec.prompt }),
     ...(spec.model !== undefined && { model: spec.model }),
     ...("permissionMode" in spec &&
       spec.permissionMode !== undefined && { permissionMode: spec.permissionMode }),
@@ -139,7 +142,19 @@ function launchConfigFor(
   return Object.keys(config).length > 0 ? config : undefined;
 }
 
-/** The initial prompt a spec carries for the resolved provider, as the message that delivers it. */
+/**
+ * Metadata key holding a new workspace's AgentSpec (JSON) until its agent has
+ * taken the prompt over. The prompt is otherwise handed to the agent in memory,
+ * so a restart before the agent starts would lose it; the reopen that follows
+ * reads it back from here. Internal: not rendered, not documented.
+ */
+const PENDING_PROMPT_METADATA_KEY = "agent.pending-prompt";
+
+/**
+ * A prompt for an agent that is already running, as the message that delivers
+ * it: the showing open's prompt for a hidden workspace (see the "show" hook),
+ * whose agent started before anyone asked it anything.
+ */
 interface InitialPrompt {
   readonly text: string;
   readonly model?: PromptModel;
@@ -162,16 +177,8 @@ function initialPromptFor(
 }
 
 /**
- * Metadata key holding a new workspace's AgentSpec (JSON) until its agent has
- * taken the initial prompt. The prompt is sent once the agent is up, so a
- * restart before then would lose it; the reopen that follows reads it back
- * from here and sends it then. Internal: not rendered, not documented.
- */
-const PENDING_PROMPT_METADATA_KEY = "agent.pending-prompt";
-
-/**
- * How many times an initial prompt is offered to an agent that does not take
- * it. Each try waits up to AGENT_READY_TIMEOUT_MS for the agent to come up (a
+ * How many times a shown workspace's prompt is offered to an agent that does
+ * not take it. Each try waits up to AGENT_READY_TIMEOUT_MS for the agent (a
  * Claude blocked on its folder-trust dialog takes as long as the user does).
  * Past the last one the prompt stays pending, and the next open sends it.
  */
@@ -634,14 +641,13 @@ export function createAgentModule(
             const { intent } = ctx;
             const { workspaceRef, workspacePath, fresh } = ctx;
 
-            // A reopened workspace whose agent never took its prompt (the app
+            // A reopened workspace whose agent never took its prompt over (the app
             // quit first) gets it again, and starts as fresh as a new one.
             const existingMetadata = intent.payload.existingWorkspace?.metadata ?? {};
             const hasPending =
               !fresh && existingMetadata[PENDING_PROMPT_METADATA_KEY] !== undefined;
             const spec = fresh ? intent.payload.agent : pendingAgentSpec(existingMetadata);
-            const initialPrompt = initialPromptFor(spec, provider.type);
-            const launch = launchConfigFor(spec, provider.type);
+            const initialPrompt = agentPromptConfigFor(spec, provider.type);
 
             if (fresh && initialPrompt !== undefined) {
               await setPendingPrompt(workspaceRef, JSON.stringify(spec));
@@ -649,14 +655,14 @@ export function createAgentModule(
               // Unreadable, or nothing this agent can use: drop it rather than keep it forever.
               await setPendingPrompt(workspaceRef, null);
             }
-            // Sent as a message once the workspace is open (workspace:created).
-            if (initialPrompt !== undefined) promptsToDeliver.set(workspaceRef, initialPrompt);
-            else promptsToDeliver.delete(workspaceRef);
             if (intent.payload.hidden === true) hiddenWorkspaces.add(workspaceRef);
             else hiddenWorkspaces.delete(workspaceRef);
 
             const result = await provider.startWorkspace(workspaceRef, new Path(workspacePath), {
-              ...(launch !== undefined && { launch }),
+              ...(initialPrompt !== undefined && {
+                initialPrompt,
+                onInitialPromptDelivered: () => void setPendingPrompt(workspaceRef, null),
+              }),
               isNewWorkspace: fresh || initialPrompt !== undefined,
               env: ctx.workspaceEnv,
             });

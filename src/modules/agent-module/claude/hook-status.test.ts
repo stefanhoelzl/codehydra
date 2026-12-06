@@ -22,9 +22,10 @@ import type { AgentActivity } from "../types";
 function input(
   status: AgentActivity,
   flags: Partial<HookFlags> = {},
+  startupTimerArmed = false,
   optedOutShells: ReadonlySet<string> = new Set()
 ): HookStatusInput {
-  return { status, flags: { ...INITIAL_HOOK_FLAGS, ...flags }, optedOutShells };
+  return { status, flags: { ...INITIAL_HOOK_FLAGS, ...flags }, startupTimerArmed, optedOutShells };
 }
 
 function derive(
@@ -68,6 +69,7 @@ describe("deriveStatus", () => {
       expect(closed).toMatchObject({
         status: "none",
         flags: { terminalOpen: false },
+        startupTimer: "clear",
       });
     });
 
@@ -76,9 +78,39 @@ describe("deriveStatus", () => {
         kind: "derived",
         flags: INITIAL_HOOK_FLAGS,
         status: "busy",
+        startupTimer: null,
         untrackedTurn: false,
         suppressed: [],
       });
+    });
+  });
+
+  describe("initial prompt", () => {
+    it("reads busy on WrapperStart and arms the startup timer", () => {
+      const result = derive(input("none", { busyOnWrapperStart: true }), "WrapperStart");
+      expect(result).toMatchObject({
+        status: "busy",
+        startupTimer: "arm",
+        flags: { busyOnWrapperStart: true, terminalOpen: true },
+      });
+    });
+
+    it("does not re-arm a timer that is already armed", () => {
+      const result = derive(input("busy", { busyOnWrapperStart: true }, true), "WrapperStart");
+      expect(result.startupTimer).toBeNull();
+    });
+
+    it("reads busy on the SessionStart, then forgets the prompt and clears the timer", () => {
+      const result = derive(input("idle", { busyOnWrapperStart: true }, true), "SessionStart");
+      expect(result).toMatchObject({
+        status: "busy",
+        startupTimer: "clear",
+        flags: { busyOnWrapperStart: false },
+      });
+    });
+
+    it("clears the startup timer on every SessionStart", () => {
+      expect(derive(input("busy"), "SessionStart").startupTimer).toBe("clear");
     });
   });
 
@@ -389,7 +421,7 @@ describe("deriveStatus", () => {
 
     it("goes idle when the only shell left was started by a [bg] sub-agent", () => {
       const shell = { id: "b1", type: "shell", status: "running", command: "sleep 60" };
-      const result = derive(input("busy", {}, new Set(["b1"])), "Stop", {
+      const result = derive(input("busy", {}, false, new Set(["b1"])), "Stop", {
         background_tasks: [shell],
       });
       expect(result).toMatchObject({
@@ -400,7 +432,7 @@ describe("deriveStatus", () => {
 
     it("stays busy for a shell no [bg] sub-agent started", () => {
       const shell = { id: "b2", type: "shell", status: "running", command: "sleep 60" };
-      const result = derive(input("busy", {}, new Set(["b1"])), "Stop", {
+      const result = derive(input("busy", {}, false, new Set(["b1"])), "Stop", {
         background_tasks: [shell],
       });
       expect(result).toMatchObject({ status: null, flags: { busyForBackgroundTasks: true } });
@@ -431,7 +463,7 @@ describe("deriveStatus", () => {
     it("holds beside a [bg] workflow and a shell a [bg] sub-agent started", () => {
       const workflow = { type: "workflow", status: "running", description: "[bg] review" };
       const shell = { id: "b1", type: "shell", status: "running", command: "sleep 60" };
-      const result = derive(input("busy", { holdBusy: true }, new Set(["b1"])), "Stop", {
+      const result = derive(input("busy", { holdBusy: true }, false, new Set(["b1"])), "Stop", {
         background_tasks: [workflow, shell],
       });
       expect(result.status).toBe("busy");
@@ -674,7 +706,7 @@ describe("trackBackgroundOwners", () => {
       ]
     );
     expect([...owners.optedOutShells]).toEqual(["m1"]);
-    const result = derive(input("busy", {}, owners.optedOutShells), "Stop", {
+    const result = derive(input("busy", {}, false, owners.optedOutShells), "Stop", {
       background_tasks: [{ id: "m1", type: "monitor", status: "running", command: "tail -f log" }],
     });
     expect(result).toMatchObject({ status: "idle", flags: { idleBesideBackgroundAgents: true } });
@@ -720,7 +752,7 @@ describe("trackBackgroundOwners", () => {
     (description, expected) => {
       const workflow = { id: "w1", type: "workflow", status: "running", description };
       const owners = track(INITIAL_BACKGROUND_OWNERS, ["PostToolUse", launchWorkflowShell(true)]);
-      const result = derive(input("busy", {}, owners.optedOutShells), "Stop", {
+      const result = derive(input("busy", {}, false, owners.optedOutShells), "Stop", {
         background_tasks: [workflow, shell],
       });
       expect(result.status ?? "busy").toBe(expected);

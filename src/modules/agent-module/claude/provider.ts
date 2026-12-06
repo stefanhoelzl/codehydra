@@ -173,7 +173,7 @@ export class ClaudeCodeProvider implements AgentProvider {
     const mcpConfig = this.serverManager.getMcpConfig();
     const hooksConfigPath = this.serverManager.getHooksConfigPath(this.workspaceRef);
     const mcpConfigPath = this.serverManager.getMcpConfigPath(this.workspaceRef);
-    const launchConfigPath = this.serverManager.getLaunchConfigPath(this.workspaceRef);
+    const initialPromptPath = this.serverManager.getInitialPromptPath(this.workspaceRef);
 
     const envVars: Record<string, string> = {
       _CH_CLAUDE_SETTINGS: hooksConfigPath.toNative(),
@@ -190,9 +190,9 @@ export class ClaudeCodeProvider implements AgentProvider {
     // (findRunningAgentTerminal) — keep it set.
     envVars._CH_WORKSPACE = this.workspaceRef;
 
-    // Only include the launch config file path if it was set
-    if (launchConfigPath !== undefined) {
-      envVars._CH_LAUNCH_CONFIG_FILE = launchConfigPath.toNative();
+    // Only include initial prompt file path if it was set
+    if (initialPromptPath !== undefined) {
+      envVars._CH_INITIAL_PROMPT_FILE = initialPromptPath.toNative();
     }
 
     // Include no-session marker path if set (new workspaces only)

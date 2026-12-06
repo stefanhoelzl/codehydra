@@ -28,6 +28,11 @@ import {
 /** The per-workspace flags the hook rules read and write. */
 export interface HookFlags {
   /**
+   * The first WrapperStart (and the SessionStart after it) should read busy:
+   * there is a non-empty initial prompt for the agent to process.
+   */
+  readonly busyOnWrapperStart: boolean;
+  /**
    * Parked on an AskUserQuestion (the main agent is blocked on the user). Set by
    * PreToolUse(AskUserQuestion), cleared by its PostToolUse. While set, busy
    * transitions from concurrent sub-agent tool activity on this shared workspace
@@ -80,6 +85,7 @@ export interface HookFlags {
 
 /** Flags of a workspace no hook has touched yet. */
 export const INITIAL_HOOK_FLAGS: HookFlags = {
+  busyOnWrapperStart: false,
   awaitingUserInputResolution: false,
   ignoreNextSessionStart: false,
   busyForBackgroundTasks: false,
@@ -212,6 +218,8 @@ export interface HookStatusInput {
   readonly flags: HookFlags;
   /** The workspace's current status. */
   readonly status: AgentActivity;
+  /** Whether the startup timer (initial prompt waiting on its session) is armed. */
+  readonly startupTimerArmed: boolean;
   /** Background shells `[bg]` sub-agents started (see {@link BackgroundOwners}). */
   readonly optedOutShells: ReadonlySet<string>;
 }
@@ -245,6 +253,8 @@ export interface DerivedStatus {
   readonly flags: HookFlags;
   /** The status the hook leads to; null = no change. May equal the current status. */
   readonly status: AgentActivity | null;
+  /** Arm or clear the startup timer; null leaves it as it is. */
+  readonly startupTimer: "arm" | "clear" | null;
   /**
    * The main agent's Stop landed on an already-idle workspace: a turn ran that
    * was never seen to start. The caller emits a synthetic busy→idle edge.
@@ -312,6 +322,7 @@ export function deriveStatus(
 
   const current = input.status;
   let {
+    busyOnWrapperStart,
     awaitingUserInputResolution,
     ignoreNextSessionStart,
     busyForBackgroundTasks,
@@ -321,12 +332,27 @@ export function deriveStatus(
     noticePending,
     terminalOpen,
   } = input.flags;
+  let startupTimer: DerivedStatus["startupTimer"] = null;
   const suppressed: HookSuppression[] = [];
 
   if (hookName === "WrapperStart") terminalOpen = true;
   else if (hookName === "WrapperEnd") terminalOpen = false;
 
   let status = getStatusChangeForHook(hookName);
+
+  // When a workspace has a non-empty initial prompt, override WrapperStart and
+  // SessionStart to busy so there is no idle blip before UserPromptSubmit.
+  if (busyOnWrapperStart && (hookName === "WrapperStart" || hookName === "SessionStart")) {
+    status = "busy";
+    if (hookName === "SessionStart") {
+      busyOnWrapperStart = false;
+    } else if (!input.startupTimerArmed) {
+      startupTimer = "arm";
+    }
+  }
+  if (hookName === "SessionStart" || hookName === "WrapperEnd") {
+    startupTimer = "clear";
+  }
 
   // A tool starting while the workspace reads idle means the agent is
   // actually working — flip to busy. Two paths reach here:
@@ -553,6 +579,7 @@ export function deriveStatus(
   return {
     kind: "derived",
     flags: {
+      busyOnWrapperStart,
       awaitingUserInputResolution,
       ignoreNextSessionStart,
       busyForBackgroundTasks,
@@ -563,6 +590,7 @@ export function deriveStatus(
       terminalOpen,
     },
     status,
+    startupTimer,
     untrackedTurn,
     suppressed,
   };

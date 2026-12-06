@@ -315,25 +315,25 @@ describe("ClaudeCodeProvider integration", () => {
       await serverManagerNoMcp.dispose();
     });
 
-    it("includes the launch config file path when a launch config is set", async () => {
+    it("includes initial prompt file path when prompt is set", async () => {
       const port = await serverManager.startServer(WORKSPACE_REF);
 
-      // Set the launch config before connecting
-      await serverManager.setLaunchConfig(WORKSPACE_REF, { permissionMode: "plan" });
+      // Set initial prompt before connecting
+      await serverManager.setInitialPrompt(WORKSPACE_REF, { prompt: "Hello!" });
 
       await provider.connect(port);
 
       const env = provider.getEnvironmentVariables();
-      expect(env).toHaveProperty("_CH_LAUNCH_CONFIG_FILE");
-      expect(env._CH_LAUNCH_CONFIG_FILE).toContain("launch-config.json");
+      expect(env).toHaveProperty("_CH_INITIAL_PROMPT_FILE");
+      expect(env._CH_INITIAL_PROMPT_FILE).toContain("initial-prompt.json");
     });
 
-    it("omits the launch config file path when none is set", async () => {
+    it("omits initial prompt file path when no prompt is set", async () => {
       const port = await serverManager.startServer(WORKSPACE_REF);
       await provider.connect(port);
 
       const env = provider.getEnvironmentVariables();
-      expect(env).not.toHaveProperty("_CH_LAUNCH_CONFIG_FILE");
+      expect(env).not.toHaveProperty("_CH_INITIAL_PROMPT_FILE");
     });
 
     it("includes no-session marker path when marker is set", async () => {

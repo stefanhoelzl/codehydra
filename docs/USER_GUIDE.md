@@ -96,6 +96,13 @@ permission mode or a named agent than the defaults opens a workspace the
 regular way, which takes as long as any other. A Claude Code agent still asks
 to trust each new folder before it starts.
 
+The agent of the workspace kept in the background is already running when you
+take it, so its **Prompt** reaches it as a
+[message](#messages-to-a-running-agent) in your own words rather than at
+launch: Claude Code shows it as sent by another session, and in
+bypass-permissions mode on macOS and Linux holds it until you approve it in
+the agent's terminal.
+
 Hibernate, wake and delete scratch workspaces like any other. Deleting one
 removes its folder; the delete asks first when the folder holds files. The
 workspace kept in the background is never listed; if CodeHydra quits before it
@@ -1961,15 +1968,13 @@ tools).
 
 A prompt given when a workspace is created — in the New workspace form, with
 `ch ws create … --prompt`, by `workspace_create` from another agent, or by an
-[automation](#automations) — is sent once, as soon as the agent is up: as a
-[message](#messages-to-a-running-agent) in your own words, with no sender
-named. The workspace reads busy from the agent's start until it takes the
-prompt up, and does not wait for the work it starts. If CodeHydra quits before
-the agent takes it, it is sent on the next start. With it you can choose
-`--agent claude|opencode`, `--model` (OpenCode: `provider/model`),
-`--permission-mode` (Claude Code, e.g. `plan`) and `--agent-name`; these need
-`--agent`. Like any message, a prompt to Claude Code in bypass-permissions
-mode on macOS and Linux waits for you to approve it in the agent's terminal.
+[automation](#automations) — is sent once, when the agent
+first starts; the workspace does not wait for the work it starts. If CodeHydra
+quits before the agent takes it over, it is sent on the next start. With it you
+can choose `--agent claude|opencode`, `--model`
+(OpenCode: `provider/model`), `--permission-mode` (Claude Code, e.g. `plan`)
+and `--agent-name`; these need `--agent`. A [scratch](#scratch) workspace taken
+from the background gets its prompt as a message instead.
 
 ### Messages to a running agent
 
