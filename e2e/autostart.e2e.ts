@@ -113,8 +113,11 @@ test("ch running does not start a stopped app, and any other command does", asyn
     if (pid !== null) {
       const tree = processTree(pid);
       // Quits through the app's own shutdown where signals exist; killLeftovers
-      // waits for that and takes down what is left.
-      if (!isWindows) process.kill(pid, "SIGTERM");
+      // waits for that and takes down what is left. Windows has no graceful
+      // signal, so the main process goes first and alone (TerminateProcess):
+      // left to killLeftovers' tree kill, it can outlive its UI renderer long
+      // enough to log that as a crash, which fails the spec's error-log check.
+      process.kill(pid, isWindows ? "SIGKILL" : "SIGTERM");
       await killLeftovers(tree);
     }
   }

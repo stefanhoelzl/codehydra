@@ -8,6 +8,7 @@ import {
   chooseConnection,
   DiscoveryError,
   inheritsConnection,
+  mayAutostart,
   LAUNCH_FILE,
   READY_FILE,
   readConnection,
@@ -197,5 +198,16 @@ describe("inheritsConnection", () => {
       inheritsConnection({ _CH_API_PORT: "43000", _CH_API_TOKEN: "t", _CH_DATA_DIR: "/d" })
     ).toBe(false);
     expect(inheritsConnection({})).toBe(false);
+  });
+});
+
+describe("mayAutostart", () => {
+  it("is true for a plain shell", () => {
+    expect(mayAutostart({})).toBe(true);
+  });
+
+  it("is false for an inherited connection, and in a script CodeHydra runs", () => {
+    expect(mayAutostart({ _CH_API_PORT: "43000", _CH_API_TOKEN: "t" })).toBe(false);
+    expect(mayAutostart({ _CH_NO_AUTOSTART: "1" })).toBe(false);
   });
 });

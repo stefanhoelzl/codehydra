@@ -19,7 +19,7 @@ import { connect } from "./client";
 import {
   chooseConnection,
   DiscoveryError,
-  inheritsConnection,
+  mayAutostart,
   readLaunchInfo,
   readReady,
   resolveDataDir,
@@ -184,7 +184,7 @@ async function main(): Promise<number> {
   const openConnection = () =>
     connectOrStart({
       ...autostart,
-      canStart: !inheritsConnection(process.env),
+      canStart: mayAutostart(process.env),
       launch: launchApp,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       now: () => Date.now(),

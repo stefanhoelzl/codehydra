@@ -15,7 +15,7 @@ Full reference: [docs/API.md](../../docs/API.md) (`ch` CLI, MCP, WebSocket hands
 
 ## Autostart (`autostart.ts`, `connectOrStart`)
 
-Every connection `run.ts` and `ch lock run` open goes through it (not `ch mcp`, `bg`, the launchers, `running`). Unreachable → launch `executable` from `launch.json` detached (`launchApp` in `main.ts`, `_CHDEV_ROOT_DIR` = `rootOverride`), then poll until `ready.json` names the running launch and a connect succeeds (120 s). Neither file is state.json, for the reason below. Skipped for an inherited port + token (`inheritsConnection`) and when no executable is published (unpackaged). An app that is up but not ready is used as is — its own startup may be the caller.
+Every connection `run.ts` and `ch lock run` open goes through it (not `ch mcp`, `bg`, the launchers, `running`). Unreachable → launch `executable` from `launch.json` detached (`launchApp` in `main.ts`, `_CHDEV_ROOT_DIR` = `rootOverride`), then poll until `ready.json` names the running launch and a connect succeeds (120 s). Neither file is state.json, for the reason below. Skipped for an inherited port + token (`inheritsConnection`), in a script the app runs (`_CH_NO_AUTOSTART`, set by `script-runner.ts`; `mayAutostart`) and when no executable is published (unpackaged). An app that is up but not ready is used as is — its own startup may be the caller.
 
 ## Finding the instance (`discovery.ts`, `chooseConnection`)
 

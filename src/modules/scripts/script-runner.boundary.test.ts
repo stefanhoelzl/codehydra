@@ -21,6 +21,7 @@ import { SILENT_LOGGER } from "../../boundaries/platform/logging.test-utils";
 import { Path } from "../../utils/path/path";
 import { createShellResolver, type ShellName } from "./shells";
 import { createScriptRunner, type ScriptRequest, type ScriptRunner } from "./script-runner";
+import { mayAutostart } from "../../cli/discovery";
 
 const isWindows = process.platform === "win32";
 
@@ -114,6 +115,12 @@ describe("bash", () => {
     expect(new Path(pluginDir!).equals(new Path(root, "plugin"))).toBe(true);
     expect(new Path(workspaceDir!).equals(new Path(cwd))).toBe(true);
     expect(path!.toLowerCase()).toContain("bin");
+  });
+
+  it("tells a ch in the script never to start CodeHydra", async () => {
+    const run = await runner.run(request("bash", 'echo "$_CH_NO_AUTOSTART"'));
+
+    expect(mayAutostart({ _CH_NO_AUTOSTART: run.result.stdout.trim() })).toBe(false);
   });
 
   it("writes the run's log with the caller's verdict and removes its temp file", async () => {

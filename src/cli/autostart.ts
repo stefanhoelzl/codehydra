@@ -39,6 +39,7 @@ export interface AutostartDeps {
    * Whether `ch` may start the app at all. False when the connection came from
    * an inherited port and token (a CodeHydra terminal, an agent): those name a
    * particular running instance, and starting another would not bring it back.
+   * False too in a script CodeHydra runs (`mayAutostart` in discovery.ts).
    */
   readonly canStart: boolean;
   /** Launch the app, detached from this process; rejects when it cannot be started. */
