@@ -106,7 +106,7 @@ test.describe("ch CLI", () => {
 
     // Poll: the sidebar row can render before git has finished writing the
     // worktree, so the directory is not there the instant creation "completes".
-    const workspace = join(workspacesDir(), "cli-target");
+    const workspace = join(workspacesDir(repo.path), "cli-target");
     await expect
       .poll(() => existsSync(workspace), { intervals: POLL_INTERVALS, timeout: 60_000 })
       .toBe(true);
@@ -204,8 +204,8 @@ test.describe("ch lock", () => {
     if (!existsSync(projects) || readdirSync(projects).length === 0) {
       await openProject(app(), repo.path);
     }
-    if (!existsSync(join(workspacesDir(), name))) await createWorkspace(app(), name);
-    const path = join(workspacesDir(), name);
+    if (!existsSync(join(workspacesDir(repo.path), name))) await createWorkspace(app(), name);
+    const path = join(workspacesDir(repo.path), name);
     await expect
       .poll(() => existsSync(path), { intervals: POLL_INTERVALS, timeout: 60_000 })
       .toBe(true);

@@ -1084,20 +1084,6 @@ describe("CreationModule", () => {
   });
 
   describe("seeding from domain events", () => {
-    it("a form that had no project takes the first one that opens", async () => {
-      const projects: Project[] = [];
-      const s = setup({ projects });
-      await s.start();
-
-      projects.push(PROJECT_B);
-      await s.emit(EVENT_PROJECT_OPENED, { project: PROJECT_B });
-
-      expect(field(currentPanel(s).config, "project")["value"]).toBe(PROJECT_B.ref);
-      expect(s.dispatcher.byType(INTENT_GET_OPTION_CHOICES).at(-1)!.payload).toMatchObject({
-        projectRef: PROJECT_B.ref,
-      });
-    });
-
     it("a freshly opened project seeds the NEXT reset, not the live form", async () => {
       const s = setup({ projects: [PROJECT_A] });
       const panel = await s.start();

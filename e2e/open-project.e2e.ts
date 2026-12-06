@@ -53,7 +53,7 @@ test("open a folder, create a workspace, and VSCodium loads in its worktree", as
 
   // The worktree exists on disk, alongside the .code-workspace file the IDE opens.
   // Poll: the sidebar row can render before git has finished writing the worktree.
-  const dir = workspacesDir();
+  const dir = workspacesDir(repo.path);
   await expect
     .poll(() => existsSync(join(dir, "solo")), { intervals: POLL_INTERVALS, timeout: 60_000 })
     .toBe(true);

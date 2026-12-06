@@ -1100,13 +1100,6 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
         // dropdown list).
         pendingSeedProjectRef = project.ref;
         await refreshProjects();
-        // A form that had no project to offer (Scratch opens just after the
-        // form at startup) takes the first one that opens.
-        if (form.projectRef === null && !form.dirty && !resetting) {
-          pendingSeedProjectRef = null;
-          selectProject(project.ref);
-          return;
-        }
         pushConfig();
       },
     },
