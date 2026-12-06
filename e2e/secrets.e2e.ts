@@ -134,17 +134,21 @@ test("an editor terminal of a workspace gets the manager's secrets", async () =>
   await waitForConnectionDetails();
   await waitForWorkspaceFrame(app(), "alpha");
   const worktree = join(workspacesDir(), "alpha");
-  // Editor commands go through the workspace's sidekick extension, which
-  // connects some time after the frame shows (the connection that logs no kind;
-  // the agent's `ch mcp` is kind "mcp").
+  // Editor commands go through the workspace's sidekick extension. Right after
+  // it connects, it opens the agent terminal and focuses it: a terminal made
+  // before that loses the focus to it, and `sendSequence` types into the
+  // active terminal — the agent's. And `terminal.new` waits for the agent's
+  // shell to start, which on a slow macOS runner outlasts the 10s command
+  // timeout. So wait until that shell has started (it reports its pid):
+  // nothing takes the focus after that, and a new terminal opens at once.
   await expect
     .poll(
       () =>
         appLogEntries().some(
           (e) =>
-            e.message === "Client connected" &&
+            e.message === "Agent lifecycle reported" &&
             e.scope?.["ws"] === "alpha" &&
-            e.context?.["kind"] === undefined
+            e.context?.["event"] === "pid"
         ),
       { intervals: POLL_INTERVALS, timeout: 120_000 }
     )
