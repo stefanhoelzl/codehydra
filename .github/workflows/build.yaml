@@ -7,6 +7,12 @@ on:
         description: "Use release versioning (YYYY.M.D or YYYY.M.D.N for same-day releases)"
         type: boolean
         default: false
+      test:
+        description: >-
+          Run the tests and package. false only fills the caches: each test job
+          stops after the steps that write them.
+        type: boolean
+        default: true
     outputs:
       version:
         description: "The computed version string"
@@ -49,7 +55,10 @@ jobs:
           (cd native && rustup target add x86_64-apple-darwin)
           node scripts/build-native.ts --target x86_64-apple-darwin
 
-      - uses: actions/upload-artifact@v7
+      # With `test: false` this job only seeds caches: the steps above fill
+      # them, everything from here on is skipped.
+      - if: inputs.test
+        uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.os }}
           path: dist/bin/codehydra-native.*.node
@@ -64,16 +73,20 @@ jobs:
       # Deliberately unpinned, like the e2e job: a release that changes which
       # hooks Claude emits should turn CI red here rather than go unnoticed.
       - name: Install the Claude CLI
+        if: inputs.test
         uses: ./.github/actions/install-claude
 
-      - run: pnpm check
-      - run: pnpm test
-      - run: git diff --exit-code
+      - if: inputs.test
+        run: pnpm check
+      - if: inputs.test
+        run: pnpm test
+      - if: inputs.test
+        run: git diff --exit-code
 
       # Per-file and per-test durations (vitest's JSON reporter, CI only), for
       # finding slow files and tests running close to their timeout.
       - name: Upload test timings
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.test }}
         uses: actions/upload-artifact@v7
         with:
           name: vitest-timings-${{ matrix.os }}
@@ -81,8 +94,10 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # Skipped with the tests; the package jobs skip with it.
   prepare:
     needs: test
+    if: inputs.test
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
