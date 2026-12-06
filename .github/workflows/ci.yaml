@@ -3,11 +3,19 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
-  # GitHub scopes a cache to the ref that wrote it: a cache written on the
-  # default branch is readable by every branch, one written on a PR by that PR
-  # alone. Running on main is therefore what seeds the pnpm stores. Without it,
-  # only release.yaml's ubuntu-only nightly seeded anything, which is why Linux
-  # hit the cache and Windows/macOS installed cold on every PR.
+  # Main runs only to seed the caches, never to test. GitHub scopes a cache to
+  # the ref that wrote it: a cache written on the default branch is readable by
+  # every branch, one written on a PR by that PR alone, and the setup action
+  # saves on main only. Without this run Windows and macOS installed cold on
+  # every PR.
+  #
+  # Testing here again would prove nothing: the ruleset merges a PR only once
+  # it is up to date with main and green, and a rebase merge keeps its tree, so
+  # main holds exactly what the PR's run tested. A push to main therefore runs
+  # each cache-writing job up to the steps that fill its caches and skips the
+  # rest; the `scope` job below decides which kind of run this is. Seeding
+  # reuses these jobs rather than a workflow of its own, so it cannot drift
+  # from what PRs restore.
   push:
     branches: [main]
 
@@ -19,24 +27,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether this run tests, decided once: every other job needs it, and gates
+  # each job and step that only tests on `if: needs.scope.outputs.test`
+  # (build.yaml gets it as its `test` input). A workflow-level `env` cannot do
+  # this: job-level `if` and a reusable workflow's `with` cannot read `env`.
+  #
+  # Only a push to main skips the tests. Both halves matter: a push to any
+  # other branch has no PR run behind it, and a dispatched run on main must
+  # test.
+  #
+  # A job output is always a string, and "false" is truthy. So the output is
+  # "true" or empty — empty is falsy — which lets `if:` take it bare.
+  scope:
+    name: Scope
+    runs-on: ubuntu-24.04
+    outputs:
+      test: ${{ steps.scope.outputs.test }}
+    steps:
+      - id: scope
+        run: echo "test=${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') && 'true' || '' }}" >> "$GITHUB_OUTPUT"
+
   # Platform-independent checks. Prettier, ESLint and the site build read the
   # same bytes on every OS, so running them once is enough.
   lint:
     name: Lint
+    needs: scope
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
 
-      - run: pnpm format:check
-      - run: pnpm lint
-      - run: pnpm site:check
-      - run: pnpm site:build
+      - if: needs.scope.outputs.test
+        run: pnpm format:check
+      - if: needs.scope.outputs.test
+        run: pnpm lint
+      - if: needs.scope.outputs.test
+        run: pnpm site:check
+      - if: needs.scope.outputs.test
+        run: pnpm site:build
 
       # The native addon. Once is enough here too: most platform branches are
       # `cfg!()` conditions, which compile on Linux, and the `#[cfg]` ones
       # (Windows' open_files.rs, Restart Manager) are linted for their own
       # targets — clippy only type-checks, so no other OS's SDK is needed.
+      #
+      # Runs on main too: it is what fills this job's Rust cache. Skipped, the
+      # rust-cache post step would save an empty target dir under the very key
+      # PRs then hit exactly.
       - name: Lint and test the native addon
         working-directory: native
         run: |
@@ -47,7 +84,8 @@ jobs:
           cargo clippy --release --locked --target aarch64-apple-darwin -- -D warnings
           cargo test --locked
 
-      - run: git diff --exit-code
+      - if: needs.scope.outputs.test
+        run: git diff --exit-code
 
   # Maximal-contamination run: --no-file-parallelism puts every file of a project
   # into one worker, so they share one module registry. Under isolate:false the
@@ -58,8 +96,14 @@ jobs:
   # land in" is not a property a reviewer can reason about. A vi.mock that another test
   # file had already defeated (by importing the module first) passed the parallel suite
   # locally and failed on the ubuntu runner; only this job reproduced it every run.
+  #
+  # This job and the e2e, demo and packages jobs below write no cache of their
+  # own (build's test job seeds the same per-OS stores), so a push to main skips
+  # them.
   canary:
     name: Test Canary
+    needs: scope
+    if: needs.scope.outputs.test
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -84,7 +128,10 @@ jobs:
           if-no-files-found: warn
 
   build:
+    needs: scope
     uses: ./.github/workflows/build.yaml
+    with:
+      test: ${{ needs.scope.outputs.test == 'true' }}
 
   # Drive the exact artifacts `build` uploaded, on the OS each ships to.
   #
@@ -93,7 +140,8 @@ jobs:
   # os.tmpdir() or RUNNER_TEMP. It also overrides the value the setup action exports.
   e2e:
     name: E2E (${{ matrix.name }})
-    needs: build
+    needs: [scope, build]
+    if: needs.scope.outputs.test
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 60
     strategy:
@@ -220,6 +268,8 @@ jobs:
   # model; no network beyond the IDE server download on this fresh root.
   demo:
     name: Demo smoke
+    needs: scope
+    if: needs.scope.outputs.test
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -258,7 +308,8 @@ jobs:
   # Install it silently, then run the download-binaries spec against the *installed* app.
   e2e-windows-installer:
     name: E2E (Windows NSIS installer)
-    needs: build
+    needs: [scope, build]
+    if: needs.scope.outputs.test
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -318,6 +369,8 @@ jobs:
 
   build-packages:
     name: Build Packages
+    needs: scope
+    if: needs.scope.outputs.test
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
