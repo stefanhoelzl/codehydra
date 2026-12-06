@@ -74,6 +74,7 @@ import {
   EVENT_WORKSPACE_CREATED,
   EVENT_WORKSPACE_LOADING,
   EVENT_WORKSPACE_CREATE_FAILED,
+  EVENT_WORKSPACE_PREPARED,
   INTENT_OPEN_WORKSPACE,
   type OpenWorkspacePayload,
   type WorkspaceOpenSource,
@@ -219,6 +220,12 @@ export interface PresentationModuleDeps {
    * and keeps it in the project's record.
    */
   readonly projectColor: (projectRef: ProjectRef) => number | undefined;
+  /**
+   * Whether an open project is permanent (its type's `permanent`, e.g. Scratch):
+   * it has no close button, and with a card of its own it leads the list.
+   * Wired in the composition root to the project types.
+   */
+  readonly isPermanentProject: (projectRef: ProjectRef) => boolean;
   /**
    * Called when the renderer emits the `open-settings` ui event (the sidebar
    * gear). Wired in the composition root to the settings module's openSettings;
@@ -734,6 +741,12 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
    * exit is still talking over.
    */
   const framesReleased = new Set<WorkspaceRef>();
+  /**
+   * Frames of hidden workspaces (opened with `hidden`, not shown yet), keyed by
+   * ref: mounted so their editor and agent come up, with no row. Shown, a
+   * workspace's frame comes from its row like any other's.
+   */
+  const preparedFrames = new Map<WorkspaceRef, string>();
   /** Hibernation screenshot data URLs keyed by workspace ref (null = missing). */
   const screenshots = new Map<WorkspaceRef, string | null>();
   const screenshotLoads = new Set<WorkspaceRef>();
@@ -938,13 +951,15 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
   }
 
   /**
-   * Projects in display order (AaBbCc), each with its rows in display order:
-   * hibernated (most recent first), then automated, then awake by name (see
-   * compareRows).
+   * Projects in display order — permanent ones (Scratch) first, then by name
+   * (AaBbCc) — each with its rows in display order: hibernated (most recent
+   * first), then automated, then awake by name (see compareRows).
    */
   function sortedProjects(): Array<[ProjectModel, WorkspaceModel[]]> {
+    const permanent = (project: ProjectModel): number =>
+      deps.isPermanentProject(project.ref) ? 0 : 1;
     return [...model.workspacesByProject()]
-      .sort(([a], [b]) => compareDisplayNames(a.name, b.name))
+      .sort(([a], [b]) => permanent(a) - permanent(b) || compareDisplayNames(a.name, b.name))
       .map(([project, workspaces]) => [
         project,
         workspaces.sort((a, b) => compareRows(a, b, compareDisplayNames)),
@@ -1126,6 +1141,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
       workspaces: workspaces.map(buildRow),
       collapsed: isCollapsed(project),
       hibernatedView: hibernatedViews.get(project.ref) ?? "hidden",
+      ...(deps.isPermanentProject(project.ref) && { permanent: true }),
     }));
 
     const frames: Record<string, string> = {};
@@ -1155,6 +1171,9 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
       if (workspace.url !== undefined && isFrameMounted(workspace)) {
         frames[workspace.ref] = workspace.url;
       }
+    }
+    for (const [ref, url] of preparedFrames) {
+      if (!framesReleased.has(ref)) frames[ref] = url;
     }
 
     const main = buildMain();
@@ -1695,9 +1714,17 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
         scheduleUpdate();
       },
     },
+    [EVENT_WORKSPACE_PREPARED]: {
+      handler: async (event): Promise<void> => {
+        preparedFrames.set(event.payload.workspaceRef, event.payload.workspaceUrl);
+        scheduleUpdate();
+      },
+    },
     [EVENT_WORKSPACE_CREATED]: {
       handler: async (event): Promise<void> => {
         const p = event.payload;
+        // A hidden workspace being shown: its row carries its frame from now on.
+        preparedFrames.delete(p.workspaceRef);
         const project = model.projects.get(p.projectRef);
         if (project) {
           // Setting by ref replaces a creating placeholder in place.
@@ -1820,6 +1847,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
         model.removeWorkspace(workspaceRef);
         deletions.delete(workspaceRef);
         framesReleased.delete(workspaceRef);
+        preparedFrames.delete(workspaceRef);
         screenshots.delete(workspaceRef);
         // A card about a workspace that is gone has nothing left to point at.
         notifications.closeWorkspace(workspaceRef);

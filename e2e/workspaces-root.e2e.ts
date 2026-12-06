@@ -61,7 +61,7 @@ test("migrating keeps existing workspaces in place and creates new ones in the n
   // --- Under the default root ---
   await openProject(app(), repo.path);
   await createWorkspace(app(), "alpha");
-  const oldAlpha = join(workspacesDir(), "alpha");
+  const oldAlpha = join(workspacesDir(repo.path), "alpha");
   expect(existsSync(oldAlpha)).toBe(true);
 
   // --- The Change dialog, from the settings row, up to the confirmation ---

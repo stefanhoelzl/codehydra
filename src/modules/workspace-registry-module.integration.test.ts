@@ -480,6 +480,77 @@ describe("WorkspaceRegistryModule", () => {
     });
   });
 
+  describe("a workspace opened hidden", () => {
+    async function openHidden(): Promise<WorkspaceRef> {
+      await openProject(setup.dispatcher, PROJECT);
+      await run(setup.dispatcher, INTENT_OPEN_WORKSPACE, {
+        project: PROJECT,
+        workspaceName: "warm",
+        hidden: true,
+      });
+      return refOf(PROJECT, "warm");
+    }
+
+    /** Run the registry's workspace:open "show" handler for the hidden workspace. */
+    async function show(): Promise<void> {
+      const handler = setup.registry.hooks?.[OPEN_WORKSPACE_OPERATION_ID]?.["show"]?.handler;
+      if (handler === undefined) throw new Error("the registry has no show handler");
+      await handler({
+        intent: { type: INTENT_OPEN_WORKSPACE, payload: {} },
+        workspacePath: `${PROJECT}/warm`,
+      } as unknown as HookContext);
+    }
+
+    it("resolves, flagged hidden: its own agent acts on it", async () => {
+      const ref = await openHidden();
+
+      const result = await resolve(setup.dispatcher, { workspaceRef: ref });
+
+      expect(result.workspacePath).toBe(`${PROJECT}/warm`);
+      expect(result.hidden).toBe(true);
+    });
+
+    it("is left out of the list and of switching", async () => {
+      await openHidden();
+
+      const { candidates } = await run<FindCandidatesHookResult>(
+        setup.dispatcher,
+        INTENT_SWITCH_WORKSPACE,
+        {}
+      );
+      expect(candidates).toEqual([]);
+      expect(await listNames(setup.dispatcher, PROJECT)).toEqual([]);
+      // A client connecting from it (its own editor and agent) still finds it.
+      const all = await run<ListWorkspacesHookResult>(setup.dispatcher, INTENT_LIST_PROJECTS, {
+        includeHidden: true,
+      });
+      expect(all.entries?.[0]?.workspaces.map((ws) => ws.name)).toEqual(["warm"]);
+    });
+
+    it("takes its name: a visible open of the name is refused", async () => {
+      await openHidden();
+
+      await expect(create(setup.dispatcher, PROJECT, "warm")).rejects.toThrow("already exists");
+    });
+
+    it("is resolved, listed and switchable like any once shown", async () => {
+      const ref = await openHidden();
+
+      await show();
+
+      expect((await resolve(setup.dispatcher, { workspaceRef: ref })).hidden).toBeUndefined();
+      expect(await listNames(setup.dispatcher, PROJECT)).toEqual(["warm"]);
+    });
+
+    it("leaves a later visible creation visible", async () => {
+      await openHidden();
+
+      await create(setup.dispatcher, PROJECT, "other");
+
+      expect(await listNames(setup.dispatcher, PROJECT)).toEqual(["other"]);
+    });
+  });
+
   describe("delete-workspace", () => {
     it("forgets a workspace once the type removed it", async () => {
       const { dispatcher, fake } = setup;

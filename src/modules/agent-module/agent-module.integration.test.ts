@@ -11,7 +11,9 @@ import { createMockDispatcher } from "../../intents/lib/dispatcher.test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { z } from "zod/v4";
 import { Dispatcher } from "../../intents/lib/dispatcher";
-import type { Operation, OperationSchemas } from "../../intents/lib/operation";
+import type { HookContext, Operation, OperationSchemas } from "../../intents/lib/operation";
+import type { IntentModule } from "../../intents/lib/module";
+import type { DomainEvent } from "../../intents/lib/types";
 import {
   createMinimalOperation,
   createStreamingMinimalOperation,
@@ -38,6 +40,7 @@ import { APP_SHUTDOWN_OPERATION_ID, INTENT_APP_SHUTDOWN } from "../../intents/ap
 import { SETUP_OPERATION_ID } from "../../intents/setup";
 import type { BinaryHookInput, SetupProgressPayload } from "../../intents/setup";
 import {
+  EVENT_WORKSPACE_CREATED,
   INTENT_OPEN_WORKSPACE,
   OPEN_WORKSPACE_OPERATION_ID,
   setupResultSchema,
@@ -69,6 +72,7 @@ import type { RestartAgentHookResult } from "../../intents/restart-agent";
 import {
   SEND_AGENT_MESSAGE_OPERATION_ID,
   INTENT_SEND_AGENT_MESSAGE,
+  type SendAgentMessageIntent,
   type SendHookResult,
 } from "../../intents/send-agent-message";
 import {
@@ -377,8 +381,14 @@ function createTestSetup(
 
   // Workspace metadata, as written through the module's workspace:set-metadata dispatches.
   const metadata = new Map<string, string>();
+  // The messages the module sent through agent:send-message (a shown workspace's prompt).
+  const messages: SendAgentMessageIntent["payload"][] = [];
   const mockDispatcher = {
     dispatch: vi.fn(async (intent: { type: string; payload: unknown }) => {
+      if (intent.type === INTENT_SEND_AGENT_MESSAGE) {
+        messages.push(intent.payload as SendAgentMessageIntent["payload"]);
+        return { sent: true };
+      }
       if (intent.type !== INTENT_SET_METADATA) return undefined;
       const { key, value } = intent.payload as SetMetadataIntent["payload"];
       if (value === null) metadata.delete(key);
@@ -414,9 +424,20 @@ function createTestSetup(
     dispatcher,
     agentModule,
     metadata,
+    messages,
     machine,
     processRunner,
   };
+}
+
+/** Tell the module the test workspace is open, as workspace:open's last step does. */
+async function announceCreated(agentModule: IntentModule): Promise<void> {
+  const handler = agentModule.events?.[EVENT_WORKSPACE_CREATED]?.handler;
+  if (handler === undefined) throw new Error("the agent module does not handle workspace:created");
+  await handler({
+    type: EVENT_WORKSPACE_CREATED,
+    payload: { workspaceRef: TEST_WS_REF },
+  } as unknown as DomainEvent);
 }
 
 /** Run app:start's "start" hook point with `apiPort` as the capability. */
@@ -1071,6 +1092,81 @@ describe("createAgentModule", () => {
         expect(startOptions(mockProvider)).toEqual({
           isNewWorkspace: false,
         });
+      });
+    });
+
+    describe("a workspace opened hidden, then shown", () => {
+      /** Run the module's workspace:open "show" handler, as a showing open does. */
+      async function show(agentModule: IntentModule, agent?: unknown): Promise<void> {
+        const handler = agentModule.hooks?.[OPEN_WORKSPACE_OPERATION_ID]?.["show"]?.handler;
+        if (handler === undefined) throw new Error("the agent module has no show handler");
+        await handler({
+          intent: {
+            type: INTENT_OPEN_WORKSPACE,
+            payload: { ...(agent !== undefined && { agent }) },
+          },
+          workspaceRef: TEST_WS_REF,
+        } as unknown as HookContext);
+      }
+
+      async function openHidden() {
+        const ctx = createTestSetup();
+        await activateModule(ctx.dispatcher, ctx.agentConfig);
+        registerSetup(ctx.dispatcher);
+        await openWorkspace(ctx.dispatcher, {
+          projectId: "test-12345678",
+          workspaceName: "warm",
+          hidden: true,
+        });
+        return ctx;
+      }
+
+      const statusDispatches = (dispatcher: Dispatcher) =>
+        vi
+          .mocked(dispatcher.dispatch)
+          .mock.calls.filter(([intent]) => intent.type === INTENT_UPDATE_AGENT_STATUS);
+
+      it("sends the showing open's prompt to the agent already running", async () => {
+        const { agentModule, messages, metadata } = await openHidden();
+
+        await show(agentModule, { type: "claude", prompt: "What is a monad?" });
+        await announceCreated(agentModule);
+
+        await vi.waitFor(() => expect(messages.map((m) => m.text)).toEqual(["What is a monad?"]));
+        await vi.waitFor(() => expect(metadata.has("agent.pending-prompt")).toBe(false));
+      });
+
+      it("reports the agent's status once shown, which was kept back while hidden", async () => {
+        const { agentModule, moduleDeps, mockProvider } = await openHidden();
+        vi.mocked(mockProvider.getStatus).mockReturnValue({
+          status: "idle",
+          counts: { idle: 1, busy: 0 },
+        });
+
+        await announceCreated(agentModule);
+
+        expect(statusDispatches(moduleDeps.dispatcher)).toEqual([
+          [
+            {
+              type: INTENT_UPDATE_AGENT_STATUS,
+              payload: {
+                workspaceRef: TEST_WS_REF,
+                status: { status: "idle", counts: { idle: 1, busy: 0 } },
+              },
+            },
+            { origin: "agent-hook" },
+          ],
+        ]);
+      });
+
+      it("reports nothing extra for a workspace that was never hidden", async () => {
+        const { dispatcher, agentModule, moduleDeps } = createTestSetup();
+        registerSetup(dispatcher);
+        await openWorkspace(dispatcher, { projectId: "test-12345678", workspaceName: "a" });
+
+        await announceCreated(agentModule);
+
+        expect(statusDispatches(moduleDeps.dispatcher)).toEqual([]);
       });
     });
 

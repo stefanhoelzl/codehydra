@@ -69,6 +69,11 @@ const workspaceIdentityShape = {
   /** The workspace's raw domain metadata. Consumers interpret it (never store
    *  it raw) — see `readTitle`/`extractTags` in shared/api/types. */
   metadata: z.record(z.string(), z.string()).readonly(),
+  /**
+   * Opened hidden (`workspace:open` with `hidden`) and not shown yet. It
+   * resolves — its own agent acts on it — but nothing reports it outward.
+   */
+  hidden: z.boolean().optional(),
 };
 
 export const resolveWorkspaceResultSchema = z

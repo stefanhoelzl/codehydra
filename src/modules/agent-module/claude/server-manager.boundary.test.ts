@@ -346,6 +346,34 @@ describe("a message from outside, to a session that prompts for permissions", ()
   });
 });
 
+describe("a shown workspace's prompt: a message with no sender", () => {
+  const message = { text: "MESSAGE-PROBE build the feature" };
+  let run: ScenarioRun;
+  beforeAll(async () => {
+    // The prompt of a workspace shown from hidden reaches its running session
+    // through the inbox like any message, but as the user's own words: no envelope.
+    run = await runScenario("message", {
+      until: (r) => seen(r, "Stop"),
+      permissionMode: "default",
+      message,
+      afterMessageUntil: (r) => seen(r, "Stop", 2),
+    });
+  }, SCENARIO_TIMEOUT_MS);
+
+  it("reaches the model as plain text, with no sender envelope", () => {
+    expect(run.deliveredMessage).toContain(message.text);
+    expect(run.deliveredMessage).not.toContain("cross-session-message");
+  });
+
+  it("starts a turn that reads busy, and ends it idle", () => {
+    const afterFirstStop = run.records.slice(
+      run.records.findIndex((record) => record.hook === "Stop") + 1
+    );
+    expect(afterFirstStop.some((record) => record.after === "busy")).toBe(true);
+    expect(run.statusAfter("Stop", 1)).toBe("idle");
+  });
+});
+
 describe("a message from outside, to a session that bypasses permission prompts", () => {
   let run: ScenarioRun;
   beforeAll(async () => {

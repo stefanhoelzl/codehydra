@@ -3,7 +3,8 @@
  *
  * Resolves the workspace and its project through `resolveWorkspaceIdentity`.
  *
- * If resolution is incomplete (unknown workspace), silently returns without emitting.
+ * If resolution is incomplete (unknown workspace), silently returns without emitting;
+ * so it does for a hidden workspace (opened with `hidden`, not shown yet).
  *
  * Contract schemas (item 2): zod is the single source of truth. The payload/event schemas are
  * declared once and hung on the operation's `schemas` field; the `Intent` and event-payload
@@ -121,6 +122,9 @@ export class UpdateAgentStatusOperation implements Operation<typeof schemas> {
     } catch {
       return; // silently bail — unknown workspace/project
     }
+    // A hidden workspace's agent is nobody's to watch yet: no row, badge or
+    // chime. Its status is reported once it is shown (the agent module re-sends it).
+    if (identity.hidden === true) return;
     // Emit domain event with fully resolved context
     const event: AgentStatusUpdatedEvent = {
       type: EVENT_AGENT_STATUS_UPDATED,

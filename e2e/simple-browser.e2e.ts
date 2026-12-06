@@ -65,7 +65,10 @@ async function localFrame() {
   try {
     return (await app().findTarget("file.codehydra.invalid")).frame;
   } catch (error) {
-    ch(["ws", "browser", "--tab", "local", "--foreground"], join(workspacesDir(), "local-page"));
+    ch(
+      ["ws", "browser", "--tab", "local", "--foreground"],
+      join(workspacesDir(repo.path), "local-page")
+    );
     throw error;
   }
 }
@@ -75,23 +78,23 @@ test("renders a file:// page with its stylesheet and scripts", async () => {
   await openProject(app(), repo.path);
   await createWorkspace(app(), "local-page");
   await waitForWorkspaceFrame(app(), "local-page");
-  const workspace = join(workspacesDir(), "local-page");
+  const workspace = join(workspacesDir(repo.path), "local-page");
   await expect
     .poll(() => existsSync(workspace), { intervals: POLL_INTERVALS, timeout: 60_000 })
     .toBe(true);
   // Editor commands go through the workspace's sidekick extension, which
-  // connects some time after the frame shows; before that they fail. The
-  // sidekick's connection, which logs no kind — not the agent's `ch mcp`
-  // (kind "mcp"), a guest that connects from the same workspace and usually
-  // first.
+  // connects some time after the frame shows; before that they fail. And once
+  // connected, it sets a new workspace up: it closes every editor, then opens
+  // the agent terminal. A tab opened before that close is closed with it, so
+  // wait for the sidekick's own word that the terminal opened.
   await expect
     .poll(
       () =>
         appLogEntries().some(
           (e) =>
-            e.message === "Client connected" &&
+            e.message === "Agent terminal opened" &&
             e.scope?.["ws"] === "local-page" &&
-            e.context?.["kind"] === undefined
+            e.scope?.["origin"] === "sidekick"
         ),
       { intervals: POLL_INTERVALS, timeout: 120_000 }
     )
@@ -126,7 +129,7 @@ test("renders a file:// page with its stylesheet and scripts", async () => {
 });
 
 test("lists a directory without an index.html", async () => {
-  const workspace = join(workspacesDir(), "local-page");
+  const workspace = join(workspacesDir(repo.path), "local-page");
   // No trailing slash: the listing's relative links must still land inside it.
   // In front: a tab behind the agent terminal is hidden, and its links can't be clicked.
   const run = ch(

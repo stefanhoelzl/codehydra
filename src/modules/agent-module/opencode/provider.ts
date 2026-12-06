@@ -164,7 +164,9 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
    * with a session, and the TUI attached. The server outlives a closed agent
    * terminal, but a message sent then would run with nobody watching, so it
    * fails the same way as for Claude. The sender is named in a tag on the first
-   * line — OpenCode has no envelope for it.
+   * line — OpenCode has no envelope for it; the user's own words (an initial
+   * prompt, no sender) go untagged. OpenCode applies a model and a named agent
+   * per message, so the message carries them.
    */
   async sendMessage(message: AgentMessage, options: AgentMessageOptions): Promise<void> {
     const reachable = await this.readyWaiters.waitUntil(
@@ -181,12 +183,16 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
 
     const result = await this.client.sendPromptAsync(
       sessionId,
-      `[from ${message.from}] ${message.text}`
+      message.from === undefined ? message.text : `[from ${message.from}] ${message.text}`,
+      {
+        ...(message.agentName !== undefined && { agent: message.agentName }),
+        ...(message.model !== undefined && { model: message.model }),
+      }
     );
     if (!result.ok) throw result.error;
     this.logger.info("Message queued on OpenCode session", {
       sessionId,
-      from: message.from,
+      from: message.from ?? "(the user)",
       length: message.text.length,
     });
   }

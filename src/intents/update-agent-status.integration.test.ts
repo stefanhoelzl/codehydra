@@ -120,6 +120,24 @@ describe("UpdateAgentStatus Operation", () => {
       expect(event.payload.status).toEqual(status);
     });
 
+    it("reports nothing for a hidden workspace: no row, badge or chime is its yet", async () => {
+      const dispatcher = createMockDispatcher();
+      dispatcher.registerOperation(new UpdateAgentStatusOperation());
+      registerTestInfrastructure(dispatcher, {
+        workspaces: { [wsPath("/workspace/test")]: { ...TEST_WORKSPACE_ENTRY, hidden: true } },
+        projects: { [TEST_PROJECT_PATH]: { projectId: TEST_PROJECT_ID } },
+      });
+      const receivedEvents: DomainEvent[] = [];
+      dispatcher.subscribe(EVENT_AGENT_STATUS_UPDATED, (event) => {
+        receivedEvents.push(event);
+      });
+
+      const status: AggregatedAgentStatus = { status: "idle", counts: { idle: 1, busy: 0 } };
+      await dispatcher.dispatch(updateStatusIntent(TEST_WORKSPACE_REF, status));
+
+      expect(receivedEvents).toEqual([]);
+    });
+
     it("silently returns when the workspace is unknown", async () => {
       const dispatcher = createMockDispatcher();
       dispatcher.registerOperation(new UpdateAgentStatusOperation());

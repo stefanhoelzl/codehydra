@@ -133,7 +133,7 @@ test("an editor terminal of a workspace gets the manager's secrets", async () =>
   await createWorkspace(app(), "alpha");
   await waitForConnectionDetails();
   await waitForWorkspaceFrame(app(), "alpha");
-  const worktree = join(workspacesDir(), "alpha");
+  const worktree = join(workspacesDir(repo.path), "alpha");
   // Editor commands go through the workspace's sidekick extension. Right after
   // it connects, it opens the agent terminal and focuses it: a terminal made
   // before that loses the focus to it, and `sendSequence` types into the

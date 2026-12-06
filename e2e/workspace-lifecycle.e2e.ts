@@ -42,7 +42,7 @@ test("two workspaces coexist, each with its own worktree", async () => {
   await expect(workspaceRow(ui, "alpha")).toBeVisible();
   await expect(workspaceRow(ui, "beta")).toBeVisible();
 
-  const dir = workspacesDir();
+  const dir = workspacesDir(repo.path);
   await expect
     .poll(() => existsSync(join(dir, "alpha")), { intervals: POLL_INTERVALS, timeout: 60_000 })
     .toBe(true);
@@ -71,7 +71,7 @@ test("switching workspaces swaps the active iframe", async () => {
 
 test("removing a workspace deletes its git worktree", async () => {
   const ui = app().uiPage();
-  const dir = workspacesDir();
+  const dir = workspacesDir(repo.path);
 
   await removeWorkspace(ui, "beta");
 

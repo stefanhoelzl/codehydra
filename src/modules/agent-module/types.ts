@@ -149,8 +149,14 @@ export interface AgentMessage {
   /**
    * Who sent it, as the agent should see it (e.g. "CodeHydra · workspace foo").
    * Set by CodeHydra from where the call came from, never by the caller.
+   * Absent for the user's own words (the prompt of a workspace shown from
+   * hidden, whose agent was already running): no sender is named.
    */
-  readonly from: string;
+  readonly from?: string;
+  /** Model for the turn it starts, where the agent applies one per message (OpenCode). */
+  readonly model?: PromptModel;
+  /** Named agent for the turn it starts, where the agent applies one per message (OpenCode). */
+  readonly agentName?: string;
 }
 
 /**

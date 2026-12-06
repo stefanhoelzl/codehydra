@@ -312,6 +312,22 @@ describe("Git module: local projects, restore and close", () => {
       expect(gitWorktreeProvider.validateRepository).toHaveBeenCalledWith(new Path(PROJECT_PATH));
     });
 
+    it("leaves a path to open as another project type alone: no git-init offer, no validation", async () => {
+      const { openHooks, gitWorktreeProvider, gitClient } = createTestSetup();
+      const intent: OpenProjectIntent = {
+        type: INTENT_OPEN_PROJECT,
+        payload: { path: projPath(PROJECT_PATH), type: "scratch" },
+      };
+
+      const prepared = await openHooks.collect("prepare", { intent });
+      const resolved = await openHooks.collect("resolve", { intent });
+
+      expect(prepared.results.filter((r) => Object.keys(r).length > 0)).toEqual([]);
+      expect(resolved.results.filter((r) => Object.keys(r).length > 0)).toEqual([]);
+      expect(gitClient.isRepositoryRoot).not.toHaveBeenCalled();
+      expect(gitWorktreeProvider.validateRepository).not.toHaveBeenCalled();
+    });
+
     it("clones a git URL payload rather than validating it as a local path", async () => {
       const { openHooks, gitWorktreeProvider, gitClient } = createTestSetup();
 

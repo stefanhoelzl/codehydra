@@ -177,6 +177,7 @@ import { createWorkspacesRootModule } from "./modules/workspaces-root/module";
 import { createStateModule } from "./modules/state-module";
 import { createProjectStoreModule } from "./modules/project-store-module";
 import { createGitProjectModule } from "./modules/git/module";
+import { createScratchProjectModule } from "./modules/scratch/module";
 import { createWorkspaceRegistryModule } from "./modules/workspace-registry-module";
 import { createWorkspaceLifecycleModule } from "./modules/workspace-lifecycle-module";
 import { createBadgeModule } from "./modules/badge-module";
@@ -619,6 +620,9 @@ const presentationModule = createPresentationModule({
   stateService,
   // Built further down; read only once a project is open.
   projectColor: (projectRef) => projectStoreModule.projectColor(projectRef),
+  // Read only once a project is open, after app:start sealed the project types.
+  isPermanentProject: (projectRef) =>
+    projectTypes.isSealed() && projectTypes.of(projectTypes.typeOf(projectRef))?.permanent === true,
   onOpenSettings: () => openSettings(),
   onOpenHelp: () => openHelp(),
   onOpenNewWorkspace: (projectRef, deselecting) => {
@@ -983,6 +987,17 @@ const gitProjectModule = createGitProjectModule({
   logger: lifecycleLogger,
   workspaceLogger: apiLogger,
 });
+// The scratch project type: the one Scratch project, and its warm workspace.
+const scratchProjectModule = createScratchProjectModule({
+  workspacesRoot,
+  fs: fileSystemLayer,
+  store: projectStoreModule,
+  registry: workspaceRegistryModule,
+  dispatcher,
+  // Built further down; called only once a warm-up fails, long after startup.
+  reportError: (error) => errorReportModule.report(error, "scratch-warm-up"),
+  logger: lifecycleLogger,
+});
 const badgeModule = createBadgeModule({
   platformInfo,
   appLayer,
@@ -1254,6 +1269,7 @@ dispatcher.registerModule(projectStoreModule);
 dispatcher.registerModule(workspaceRegistryModule);
 // Its add-project button (clone) follows the folder picker's (viewModule, above).
 dispatcher.registerModule(gitProjectModule);
+dispatcher.registerModule(scratchProjectModule);
 dispatcher.registerModule(windowTitleModule);
 dispatcher.registerModule(stateModule);
 dispatcher.registerModule(workspacesRootModule.module);

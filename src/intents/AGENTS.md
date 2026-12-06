@@ -26,6 +26,7 @@ A per-key rule with `wait` holds a duplicate until the key is released instead o
 
 - `workspace:open` creates a worktree, or with `existingWorkspace` activates a discovered one without creating it.
 - `project:open` emits `project:opened` right after discovery, before any workspace is open (so the sidebar lists them loading), then opens the awake ones one at a time, the active one first.
+- `workspace:open` with `hidden: true` runs the pipeline with no row (`workspace:prepared`, not `workspace:created`); a later open of the name without `hidden` shows it through the `show` hook point instead of re-running the pipeline (docs/INTENTS.md, Hidden workspaces).
 - Hook modules on `workspace:open` must handle both paths. The operation decides once and puts `fresh` (true = new worktree, false = reopen) and the resolved `workspaceName` on every hook context. Branch on those, never on `payload.existingWorkspace`. `workspace:created` carries `fresh` too.
 - `workspace:delete` takes `removeWorktree`: `true` = full deletion, `false` = runtime-only teardown (skips the `release` and `delete` hook points). `project:close` uses `false` unless the close confirmed `removeAll` (`removeLocalRepo` implies it).
 - `workspace:delete`, `workspace:hibernate` and `project:close` dispatch `workspace:switch` when the active workspace changes.

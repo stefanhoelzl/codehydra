@@ -103,6 +103,12 @@ const choicesShape = {
   fields: z.record(z.string(), fieldChoicesSchema).readonly(),
   nameSuggestions: z.array(nameSuggestionSchema).readonly(),
   blockedNames: z.array(blockedNameSchema).readonly(),
+  /**
+   * The name the type gives the next workspace, for a type that names its
+   * workspaces itself (`namesWorkspaces` in its description): the dialog sends
+   * it and shows no Name field. Absent for a type whose workspaces the caller names.
+   */
+  name: z.string().min(1).optional(),
 };
 
 export const getOptionChoicesResultSchema = z
@@ -116,6 +122,7 @@ export const listChoicesHookResultSchema = z
     fields: choicesShape.fields.optional(),
     nameSuggestions: choicesShape.nameSuggestions.optional(),
     blockedNames: choicesShape.blockedNames.optional(),
+    name: choicesShape.name,
   })
   .readonly();
 
@@ -184,12 +191,21 @@ export class GetOptionChoicesOperation implements Operation<typeof schemas> {
       const fields: Record<string, FieldChoices> = {};
       const nameSuggestions: NameSuggestion[] = [];
       const blockedNames: BlockedName[] = [];
+      let name: string | undefined;
       for (const result of results) {
         Object.assign(fields, result.fields);
         nameSuggestions.push(...(result.nameSuggestions ?? []));
         blockedNames.push(...(result.blockedNames ?? []));
+        name ??= result.name;
       }
-      return { fields, nameSuggestions, blockedNames, projectRef, projectId };
+      return {
+        fields,
+        nameSuggestions,
+        blockedNames,
+        ...(name !== undefined && { name }),
+        projectRef,
+        projectId,
+      };
     };
 
     const first = await list(false);

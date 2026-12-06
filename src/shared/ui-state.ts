@@ -297,6 +297,8 @@ export interface UiProjectRow {
   readonly collapsed: boolean;
   /** How much of the hibernated list is shown (see HibernatedView). */
   readonly hibernatedView: HibernatedView;
+  /** The project cannot be closed (its type's `permanent`): no close button. */
+  readonly permanent?: boolean;
 }
 
 /**

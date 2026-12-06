@@ -150,6 +150,12 @@ interface FormState {
   choices: Readonly<Record<string, FieldChoices>>;
   /** The type's suggestions for the Name field. */
   nameSuggestions: readonly NameSuggestion[];
+  /**
+   * The name the selected project's type gives the next workspace, for a type
+   * that names its workspaces itself (scratch); null while unknown or for
+   * other types. Such a type's form has no Name field.
+   */
+  givenName: string | null;
   /** Names the type cannot create (git: those clashing with an existing branch). */
   blockedNames: readonly BlockedName[];
   /** Waiting for the type's choices to be confirmed by a refresh. */
@@ -194,6 +200,7 @@ function initialForm(): FormState {
     projectRef: null,
     choices: {},
     nameSuggestions: [],
+    givenName: null,
     blockedNames: [],
     choicesLoading: false,
     choicesError: null,
@@ -423,15 +430,27 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
     return blocked?.reason ?? null;
   }
 
+  /** Whether a project's type names its workspaces itself: its form has no Name field. */
+  function typeNamesWorkspaces(projectRef: ProjectRef | null = form.projectRef): boolean {
+    if (projectRef === null) return false;
+    return deps.projectTypes.of(deps.projectTypes.typeOf(projectRef))?.namesWorkspaces === true;
+  }
+
+  /** The name the form creates under: the one the type gives, or the Name field's. */
+  function workspaceNameToCreate(): string {
+    if (typeNamesWorkspaces()) return form.givenName ?? "";
+    return resolveName(form.name).trim();
+  }
+
   function isFormValid(): boolean {
     return (
       selectedProject() !== undefined &&
-      resolveName(form.name).trim() !== "" &&
+      workspaceNameToCreate() !== "" &&
       // A select always carries a value; without one there is nothing to create from.
       optionFields().every(
         ([name, field]) => field.kind !== "select" || (form.options[name] ?? "") !== ""
       ) &&
-      nameError(form.name) === null &&
+      (typeNamesWorkspaces() || nameError(form.name) === null) &&
       form.busyAction === null
     );
   }
@@ -458,13 +477,22 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
     return groups;
   }
 
-  /** One of the selected project's type's options, as a form field. */
-  function optionSection(name: string, field: OptionField, hasProject: boolean): DialogSection {
+  /**
+   * One of the selected project's type's options, as a form field. `autofocus`
+   * for the first one when the form has no Name field to take the focus.
+   */
+  function optionSection(
+    name: string,
+    field: OptionField,
+    hasProject: boolean,
+    autofocus = false
+  ): DialogSection {
     const common = {
       id: name,
       label: field.label ?? name,
       disabled: !hasProject || form.busyAction !== null,
       changeEvent: true,
+      ...(autofocus && { autofocus: true }),
     } as const;
     const value = form.options[name] ?? "";
     switch (field.kind) {
@@ -541,7 +569,14 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
               ]),
         ],
       },
-      {
+    ];
+    // A type that names its workspaces itself (scratch) has no Name field: its
+    // first option, else the prompt, takes the focus the Name field would.
+    const named = typeNamesWorkspaces();
+    const focusFirstField = named && hasProject && !suppressAutofocus;
+    const fields = optionFields();
+    if (!named) {
+      sections.push({
         type: "dropdown",
         id: FIELD_NAME,
         label: "Name",
@@ -564,8 +599,12 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
         disabled: !hasProject || busy,
         ...(hasProject && !suppressAutofocus && { autofocus: true }),
         ...(currentNameError !== null && { error: currentNameError }),
-      },
-      ...optionFields().map(([name, field]) => optionSection(name, field, hasProject)),
+      });
+    }
+    sections.push(
+      ...fields.map(([name, field], index) =>
+        optionSection(name, field, hasProject, focusFirstField && index === 0)
+      ),
       {
         type: "input",
         id: FIELD_PROMPT,
@@ -576,8 +615,9 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
         initialValue: form.prompt,
         changeEvent: true,
         placeholder: "Optional prompt — sent as soon as the workspace is ready",
-      },
-    ];
+        ...(focusFirstField && fields.length === 0 && { autofocus: true }),
+      }
+    );
 
     if (availableAgents.length > 1) {
       sections.push({
@@ -688,6 +728,7 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
     form.choices = result.fields;
     form.nameSuggestions = result.nameSuggestions;
     form.blockedNames = result.blockedNames;
+    form.givenName = result.name ?? null;
     for (const [name, field] of optionFields()) {
       if (field.kind !== "select" || field.choices !== "dynamic") continue;
       const choices = choicesOf(name, field);
@@ -712,6 +753,7 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
     form.choices = {};
     form.nameSuggestions = [];
     form.blockedNames = [];
+    form.givenName = null;
     form.choicesLoading = true;
     form.choicesError = null;
     form.options = initialOptions(projectRef);
@@ -742,6 +784,25 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
         pushConfig();
       }
     );
+  }
+
+  /** Ask the selected project's type again for the name it gives the next workspace. */
+  async function refreshGivenName(): Promise<void> {
+    const projectRef = form.projectRef;
+    if (projectRef === null) return;
+    const epoch = selectionEpoch;
+    try {
+      const intent: GetOptionChoicesIntent = {
+        type: INTENT_GET_OPTION_CHOICES,
+        payload: { projectRef },
+      };
+      const result = await dispatcher.dispatch(intent);
+      if (epoch !== selectionEpoch || form.projectRef !== projectRef) return;
+      form.givenName = result.name ?? null;
+      pushConfig();
+    } catch (error) {
+      logger.warn("Creation form: name refresh failed", { error: getErrorMessage(error) });
+    }
   }
 
   // ---- Session lifecycle ----
@@ -899,7 +960,7 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
       if (value !== undefined) form.options[name] = value;
     }
     const project = selectedProject();
-    const workspaceName = resolveName(form.name).trim();
+    const workspaceName = workspaceNameToCreate();
 
     if (project === undefined || workspaceName === "" || !isFormValid()) {
       pushConfig();
@@ -1057,6 +1118,7 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
           form.choices = {};
           form.nameSuggestions = [];
           form.blockedNames = [];
+          form.givenName = null;
           form.choicesLoading = false;
           form.choicesError = null;
           form.options = {};
@@ -1111,11 +1173,16 @@ export function createCreationModule(deps: CreationModuleDeps): CreationModule {
       },
     },
     [EVENT_WORKSPACE_CREATED]: {
-      handler: async (): Promise<void> => {
+      handler: async (event): Promise<void> => {
         if (handle === null) return;
         // Keep duplicate-name validation fresh.
         await refreshProjects();
         pushConfig();
+        // A type naming its workspaces itself gave this name away: ask for the
+        // next. After the other handlers of the event, so the type has moved on.
+        if (event.payload.projectRef === form.projectRef && typeNamesWorkspaces()) {
+          setTimeout(() => void refreshGivenName(), 0);
+        }
       },
     },
     [EVENT_WORKSPACE_DELETED]: {

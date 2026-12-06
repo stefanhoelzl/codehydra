@@ -65,6 +65,12 @@ export const EVENT_CLONE_PROGRESS = "clone:progress" as const;
 // Contract schemas (single source of truth)
 // =============================================================================
 
+/**
+ * A project type's name (e.g. "git"). The project store files each project
+ * under it and routes the project back to that type's module.
+ */
+export const projectTypeSchema = z.string().min(1);
+
 export const openProjectPayloadSchema = z
   .object({
     /** Absolute local filesystem path. Set by projects.open. */
@@ -81,6 +87,12 @@ export const openProjectPayloadSchema = z
      * is standing at the dialog.
      */
     initial: z.boolean().optional(),
+    /**
+     * The project type to open `path` as, for a type whose projects are not
+     * recognized from the path (scratch). Absent: whichever type claims the
+     * path or URL (git). A type's handlers leave a payload naming another type alone.
+     */
+    type: projectTypeSchema.optional(),
   })
   .readonly();
 
@@ -105,12 +117,6 @@ export const prepareHookResultSchema = z
     canceled: z.boolean().optional(),
   })
   .readonly();
-
-/**
- * A project type's name (e.g. "git"). The project store files each project
- * under it and routes the project back to that type's module.
- */
-export const projectTypeSchema = z.string().min(1);
 
 /**
  * A project type's own description of a project. Opaque to core: the project

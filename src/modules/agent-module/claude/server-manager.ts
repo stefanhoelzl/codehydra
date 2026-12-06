@@ -696,7 +696,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
 
     await this.localSocketClient.send(inbox.socketPath, inboxPayload(message, inbox.token));
     this.logger.scoped({ workspace: workspaceRef }).info("Message delivered to Claude inbox", {
-      from: message.from,
+      from: message.from ?? "(the user)",
       length: message.text.length,
     });
   }

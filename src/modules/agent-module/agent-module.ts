@@ -29,7 +29,7 @@ import type {
   RegisterAgentResult,
 } from "../../intents/app-start";
 import type { SetupProgressPayload } from "../../intents/setup";
-import type { SetupHookResult } from "../../intents/open-workspace";
+import type { SetupHookResult, ShowHookResult } from "../../intents/open-workspace";
 import type { ShutdownHookResult } from "../../intents/delete-workspace";
 import type { HibernateShutdownHookResult } from "../../intents/hibernate-workspace";
 import { HIBERNATE_WORKSPACE_OPERATION_ID } from "../../intents/hibernate-workspace";
@@ -37,7 +37,9 @@ import type { GetStatusHookResult } from "../../intents/get-workspace-status";
 import type { GetAgentSessionHookResult } from "../../intents/get-agent-session";
 import type { RestartAgentHookResult } from "../../intents/restart-agent";
 import {
+  INTENT_SEND_AGENT_MESSAGE,
   SEND_AGENT_MESSAGE_OPERATION_ID,
+  type SendAgentMessageIntent,
   type SendHookResult,
 } from "../../intents/send-agent-message";
 import type { UpdateAgentStatusIntent } from "../../intents/update-agent-status";
@@ -49,7 +51,7 @@ import {
   type LaunchOptionsHookResult,
 } from "../../intents/agent-launch-options";
 import { SETUP_OPERATION_ID } from "../../intents/setup";
-import { OPEN_WORKSPACE_OPERATION_ID } from "../../intents/open-workspace";
+import { EVENT_WORKSPACE_CREATED, OPEN_WORKSPACE_OPERATION_ID } from "../../intents/open-workspace";
 import {
   CAPABILITY_AGENT_STOPPED,
   DELETE_WORKSPACE_OPERATION_ID,
@@ -63,7 +65,7 @@ import { AGENT_NOTICE_SEEN_OPERATION_ID } from "../../intents/agent-notice-seen"
 import { VSCODE_MODAL_CHANGED_OPERATION_ID } from "../../intents/vscode-modal-changed";
 import { INTENT_UPDATE_AGENT_STATUS } from "../../intents/update-agent-status";
 import { SetupError, getErrorMessage } from "../../shared/errors/service-errors";
-import type { AgentSpec } from "../../shared/api/types";
+import type { AgentSpec, PromptModel } from "../../shared/api/types";
 import { agentSpecSchema } from "../../intents/contract";
 import { INTENT_SET_METADATA, type SetMetadataIntent } from "../../intents/set-metadata";
 import { AGENT_TITLE_METADATA_KEY } from "../../shared/api/types";
@@ -71,7 +73,7 @@ import { AgentUnreachableError, type AgentPromptConfig, type McpConfig } from ".
 import { CLI_CONNECTION_CAPABILITY } from "../cli-module";
 import { MODAL_RECORDED_CAPABILITY } from "../terminal-focus-module";
 import type { AgentModuleProvider } from "./agent-module-provider";
-import { defineHooks } from "../../intents/declarations";
+import { defineEvents, defineHooks } from "../../intents/declarations";
 
 // =============================================================================
 // Dependency Interfaces
@@ -147,6 +149,40 @@ function agentPromptConfigFor(
  * reads it back from here. Internal: not rendered, not documented.
  */
 const PENDING_PROMPT_METADATA_KEY = "agent.pending-prompt";
+
+/**
+ * A prompt for an agent that is already running, as the message that delivers
+ * it: the showing open's prompt for a hidden workspace (see the "show" hook),
+ * whose agent started before anyone asked it anything.
+ */
+interface InitialPrompt {
+  readonly text: string;
+  readonly model?: PromptModel;
+  readonly agentName?: string;
+}
+
+/** The spec's prompt for the provider, with what an agent applies per message (OpenCode). */
+function initialPromptFor(
+  spec: AgentSpec | undefined,
+  providerType: AgentType
+): InitialPrompt | undefined {
+  if (spec?.prompt === undefined) return undefined;
+  if (spec.type === "default") return { text: spec.prompt };
+  if (spec.type !== providerType) return undefined;
+  return {
+    text: spec.prompt,
+    ...(spec.model !== undefined && { model: spec.model }),
+    ...(spec.agentName !== undefined && { agentName: spec.agentName }),
+  };
+}
+
+/**
+ * How many times a shown workspace's prompt is offered to an agent that does
+ * not take it. Each try waits up to AGENT_READY_TIMEOUT_MS for the agent (a
+ * Claude blocked on its folder-trust dialog takes as long as the user does).
+ * Past the last one the prompt stays pending, and the next open sends it.
+ */
+const INITIAL_PROMPT_ATTEMPTS = 5;
 
 /** The AgentSpec a reopened workspace still owes its agent, if any. */
 function pendingAgentSpec(metadata: Readonly<Record<string, string>>): AgentSpec | undefined {
@@ -315,6 +351,11 @@ export function createAgentModule(
     logTag: string
   ): Promise<{ error?: string }> {
     agentTerminals.delete(workspaceRef);
+    // A prompt still on its way stays pending for the next open; it must not
+    // wake the workspace it was sent to.
+    promptsToDeliver.delete(workspaceRef);
+    deliveries.delete(workspaceRef);
+    hiddenWorkspaces.delete(workspaceRef);
     try {
       const stopResult = await provider.stopWorkspace(workspaceRef);
       provider.clearWorkspaceTracking(workspaceRef);
@@ -346,12 +387,94 @@ export function createAgentModule(
     }
   }
 
+  /** Initial prompts to send once their workspace is open (workspace:created), by workspace. */
+  const promptsToDeliver = new Map<WorkspaceRef, InitialPrompt>();
+  /** Workspaces this agent runs in that were opened hidden and not shown yet. */
+  const hiddenWorkspaces = new Set<WorkspaceRef>();
+  /**
+   * The delivery under way per workspace. Stopping the agent removes it, which
+   * ends the delivery's retries: the prompt stays pending for the next open.
+   */
+  const deliveries = new Map<WorkspaceRef, symbol>();
+
+  /**
+   * Send a workspace's initial prompt as a message — the user's own, with no
+   * sender named. `wake` waits for the agent the workspace's editor is about to
+   * start, and reads the workspace busy from that start until the agent takes
+   * the prompt up. Delivered, the prompt is no longer pending.
+   */
+  async function deliverInitialPrompt(
+    workspaceRef: WorkspaceRef,
+    prompt: InitialPrompt
+  ): Promise<void> {
+    const log = logger.scoped({ workspace: workspaceRef });
+    const delivery = Symbol("initial-prompt");
+    deliveries.set(workspaceRef, delivery);
+    for (let attempt = 1; attempt <= INITIAL_PROMPT_ATTEMPTS; attempt++) {
+      if (deliveries.get(workspaceRef) !== delivery) return;
+      let reason: string | undefined;
+      try {
+        const result = await deps.dispatcher.dispatch<SendAgentMessageIntent>({
+          type: INTENT_SEND_AGENT_MESSAGE,
+          payload: {
+            workspaceRef,
+            text: prompt.text,
+            wake: true,
+            ...(prompt.model !== undefined && { model: prompt.model }),
+            ...(prompt.agentName !== undefined && { agentName: prompt.agentName }),
+          },
+        });
+        if (result.sent) {
+          if (deliveries.get(workspaceRef) === delivery) deliveries.delete(workspaceRef);
+          await setPendingPrompt(workspaceRef, null);
+          log.info("Initial prompt delivered", { attempt });
+          return;
+        }
+        reason = result.reason;
+      } catch (error) {
+        // The workspace is gone, or the hand-over failed: the prompt stays pending.
+        log.warn("Initial prompt not delivered", { error: getErrorMessage(error) });
+        if (deliveries.get(workspaceRef) === delivery) deliveries.delete(workspaceRef);
+        return;
+      }
+      log.info("Initial prompt not taken yet", { attempt, reason: reason ?? null });
+    }
+    if (deliveries.get(workspaceRef) === delivery) deliveries.delete(workspaceRef);
+    log.warn("Initial prompt left pending for the next open", {
+      attempts: INITIAL_PROMPT_ATTEMPTS,
+    });
+  }
+
   // =========================================================================
   // Build the IntentModule
   // =========================================================================
 
   return {
     name: `${provider.type}-agent`,
+    events: defineEvents({
+      // The workspace is open: its editor is about to start the agent, which
+      // takes the initial prompt as soon as it is up.
+      [EVENT_WORKSPACE_CREATED]: {
+        handler: async (event): Promise<void> => {
+          const { workspaceRef } = event.payload;
+          // A hidden workspace's status was kept from everyone until now (see
+          // update-agent-status): report where its agent stands.
+          if (hiddenWorkspaces.delete(workspaceRef)) {
+            void deps.dispatcher.dispatch<UpdateAgentStatusIntent>(
+              {
+                type: INTENT_UPDATE_AGENT_STATUS,
+                payload: { workspaceRef, status: provider.getStatus(workspaceRef) },
+              },
+              { origin: "agent-hook" }
+            );
+          }
+          const prompt = promptsToDeliver.get(workspaceRef);
+          if (prompt === undefined) return;
+          promptsToDeliver.delete(workspaceRef);
+          void deliverInitialPrompt(workspaceRef, prompt);
+        },
+      },
+    }),
     hooks: defineHooks({
       [APP_START_OPERATION_ID]: {
         "before-ready": {
@@ -532,6 +655,8 @@ export function createAgentModule(
               // Unreadable, or nothing this agent can use: drop it rather than keep it forever.
               await setPendingPrompt(workspaceRef, null);
             }
+            if (intent.payload.hidden === true) hiddenWorkspaces.add(workspaceRef);
+            else hiddenWorkspaces.delete(workspaceRef);
 
             const result = await provider.startWorkspace(workspaceRef, new Path(workspacePath), {
               ...(initialPrompt !== undefined && {
@@ -545,6 +670,22 @@ export function createAgentModule(
             return {
               result: { envVars: result.envVars, agentType: provider.type },
             };
+          },
+        },
+
+        // A hidden workspace is shown: the showing payload's prompt goes to the
+        // agent already running in it, once workspace:created announces it.
+        show: {
+          handler: async (ctx): Promise<HookOutput<ShowHookResult>> => {
+            const { workspaceRef } = ctx;
+            if (!hiddenWorkspaces.has(workspaceRef)) return { result: {} };
+            const spec = ctx.intent.payload.agent;
+            const initialPrompt = initialPromptFor(spec, provider.type);
+            if (initialPrompt !== undefined) {
+              await setPendingPrompt(workspaceRef, JSON.stringify(spec));
+              promptsToDeliver.set(workspaceRef, initialPrompt);
+            }
+            return { result: {} };
           },
         },
       },
@@ -635,9 +776,15 @@ export function createAgentModule(
           requires: { agent: provider.type },
           handler: async (ctx): Promise<HookOutput<SendHookResult>> => {
             const { workspaceRef, waitMs } = ctx;
-            const { text, from } = ctx.intent.payload;
+            const { text, from, model, agentName } = ctx.intent.payload;
+            const message = {
+              text,
+              ...(from !== undefined && { from }),
+              ...(model !== undefined && { model }),
+              ...(agentName !== undefined && { agentName }),
+            };
             try {
-              await provider.sendMessage(workspaceRef, { text, from }, { waitMs });
+              await provider.sendMessage(workspaceRef, message, { waitMs });
             } catch (error) {
               // No agent to take it is the target's state, not a fault.
               if (error instanceof AgentUnreachableError) {

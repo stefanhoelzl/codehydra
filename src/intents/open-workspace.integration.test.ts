@@ -45,6 +45,7 @@ import {
   INTENT_OPEN_WORKSPACE,
   EVENT_WORKSPACE_CREATED,
   EVENT_WORKSPACE_LOADING,
+  EVENT_WORKSPACE_PREPARED,
   WORKSPACE_ENV_DEFAULTS,
   WORKSPACE_REF_ENV_VAR,
 } from "./open-workspace";
@@ -61,6 +62,7 @@ import type {
   PrepareHookResult,
   WorkspaceCreatedEvent,
   ExistingWorkspaceData,
+  ShowHookInput,
 } from "./open-workspace";
 import type { IntentModule } from "./lib/module";
 import type { HookContext, HookOutput } from "./lib/operation";
@@ -83,6 +85,8 @@ import { gitProjectRef } from "../modules/git/ref";
 import type { WorkspacePath } from "./contract";
 import { testProjectTypes } from "./project-type-options.test-utils";
 import { ApiError } from "../api/errors";
+import { INTENT_GET_METADATA } from "./get-metadata";
+import { INTENT_DELETE_WORKSPACE } from "./delete-workspace";
 
 // =============================================================================
 // Test Constants
@@ -1408,5 +1412,175 @@ describe("OpenWorkspaceOperation project references", () => {
 
     expect(result.name).toBe("explicit");
     expect(listed, "a caller holding a ref has already resolved it").toBe(false);
+  });
+});
+
+describe("OpenWorkspaceOperation hidden workspaces", () => {
+  const REF = makeWorkspaceRef(PROJECT_REF, "feature-x");
+
+  /** The test setup, plus what a hidden open and its showing open leave behind. */
+  function hiddenSetup() {
+    const setup = createTestSetup();
+    const events: DomainEvent[] = [];
+    for (const type of [
+      EVENT_WORKSPACE_LOADING,
+      EVENT_WORKSPACE_CREATED,
+      EVENT_WORKSPACE_PREPARED,
+    ]) {
+      setup.dispatcher.subscribe(type, (event) => {
+        events.push(event);
+      });
+    }
+    const shown: string[] = [];
+    const deleted: unknown[] = [];
+    setup.dispatcher.registerModule({
+      name: "test-show",
+      hooks: {
+        [OPEN_WORKSPACE_OPERATION_ID]: {
+          show: {
+            handler: async (ctx: HookContext): Promise<HookOutput<Record<string, never>>> => {
+              shown.push((ctx as ShowHookInput).workspaceName);
+              return { result: {} };
+            },
+          },
+        },
+      },
+    });
+    setup.dispatcher.registerOperation({
+      id: "get-metadata",
+      schemas: { type: INTENT_GET_METADATA, payload: z.unknown(), result: z.unknown(), hooks: {} },
+      execute: async () => ({ title: "What is a monad?" }),
+    });
+    setup.dispatcher.registerOperation({
+      id: "delete-workspace",
+      schemas: {
+        type: INTENT_DELETE_WORKSPACE,
+        payload: z.unknown(),
+        result: z.unknown(),
+        hooks: {},
+      },
+      execute: async (ctx) => {
+        deleted.push(ctx.intent.payload);
+        return { started: true };
+      },
+    });
+    const types = () => events.map((event) => event.type);
+    return { ...setup, events, types, shown, deleted };
+  }
+
+  it("runs the pipeline without a row: workspace:prepared, no loading or created", async () => {
+    const setup = hiddenSetup();
+
+    const workspace = await setup.dispatcher.dispatch(createIntent({ hidden: true }));
+
+    expect(workspace.url).toBe(WORKSPACE_URL);
+    expect(setup.setupCalls).toHaveLength(1);
+    expect(setup.types()).toEqual([EVENT_WORKSPACE_PREPARED]);
+    expect(setup.events[0]!.payload).toEqual({
+      workspaceRef: REF,
+      projectRef: PROJECT_REF,
+      workspaceUrl: WORKSPACE_URL,
+    });
+  });
+
+  it("shows it on a later open of its name, without running the pipeline again", async () => {
+    const setup = hiddenSetup();
+    await setup.dispatcher.dispatch(createIntent({ hidden: true }));
+
+    const workspace = await setup.dispatcher.dispatch(
+      createIntent({ agent: { type: "default", prompt: "What is a monad?" }, stealFocus: true })
+    );
+
+    expect(setup.setupCalls, "the pipeline ran once, for the hidden open").toHaveLength(1);
+    expect(setup.shown).toEqual(["feature-x"]);
+    expect(setup.types()).toEqual([
+      EVENT_WORKSPACE_PREPARED,
+      EVENT_WORKSPACE_LOADING,
+      EVENT_WORKSPACE_CREATED,
+    ]);
+    const created = setup.events[2] as WorkspaceCreatedEvent;
+    expect(created.payload).toMatchObject({
+      workspaceRef: REF,
+      workspaceUrl: WORKSPACE_URL,
+      fresh: true,
+      stealFocus: true,
+      agent: { type: "default", prompt: "What is a monad?" },
+      // Read back after "show": what its handlers wrote.
+      metadata: { title: "What is a monad?" },
+    });
+    expect(workspace.metadata).toEqual({ title: "What is a monad?" });
+  });
+
+  it("waits for a hidden open still under way, behind the loading row", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const setup = hiddenSetup();
+    setup.dispatcher.registerModule({
+      name: "test-slow-setup",
+      hooks: {
+        [OPEN_WORKSPACE_OPERATION_ID]: {
+          setup: {
+            handler: async (): Promise<HookOutput<SetupHookResult>> => {
+              await gate;
+              return { result: {} };
+            },
+          },
+        },
+      },
+    });
+
+    const hidden = setup.dispatcher.dispatch(createIntent({ hidden: true }));
+    const showing = setup.dispatcher.dispatch(createIntent());
+    await vi.waitFor(() => expect(setup.types()).toContain(EVENT_WORKSPACE_LOADING));
+    expect(setup.types()).not.toContain(EVENT_WORKSPACE_CREATED);
+
+    release();
+    await hidden;
+    const workspace = await showing;
+
+    expect(workspace.ref).toBe(REF);
+    expect(setup.setupCalls).toHaveLength(1);
+  });
+
+  it("deletes it and opens a workspace of its own for another agent or launch options", async () => {
+    const setup = hiddenSetup();
+    await setup.dispatcher.dispatch(createIntent({ hidden: true }));
+
+    await setup.dispatcher.dispatch(
+      createIntent({ agent: { type: "claude", permissionMode: "plan" } })
+    );
+
+    expect(setup.deleted).toEqual([
+      { workspaceRef: REF, removeWorktree: true, force: true, skipSwitch: true },
+    ]);
+    expect(setup.shown).toEqual([]);
+    expect(setup.setupCalls, "a second pipeline ran, for the new workspace").toHaveLength(2);
+  });
+
+  it("refuses to open a name hidden twice", async () => {
+    const setup = hiddenSetup();
+    await setup.dispatcher.dispatch(createIntent({ hidden: true }));
+
+    await expect(setup.dispatcher.dispatch(createIntent({ hidden: true }))).rejects.toThrow(
+      ApiError
+    );
+  });
+
+  it("refuses to open an existing workspace hidden", async () => {
+    const setup = hiddenSetup();
+
+    await expect(
+      setup.dispatcher.dispatch(
+        createIntent({
+          hidden: true,
+          existingWorkspace: {
+            path: WORKSPACE_PATH,
+            name: "feature-x",
+            subtitle: WORKSPACE_BRANCH,
+            metadata: {},
+          },
+        })
+      )
+    ).rejects.toThrow(ApiError);
   });
 });
