@@ -243,6 +243,27 @@ describe("terminal open-detached patch", () => {
 /** The first workbench statement after the header, as shipped. */
 const REAL_FIRST_STATEMENT = "var T$e=function(s,e){return T$e=Object.setPrototypeOf";
 
+/** The gate exactly as the previous version prepended it (a frozen copy). */
+const FOCUS_GATE_SCRIPT_V1 =
+  ";(function(){" +
+  "if(window.parent===window||window.parent!==window.top||window.__chFocusGate)return;" +
+  "window.__chFocusGate=true;" +
+  "var allowed=false,wanted=null,focusedSince=false;" +
+  "var elementFocus=HTMLElement.prototype.focus,windowFocus=window.focus;" +
+  "function permitted(){return allowed||document.hasFocus()}" +
+  "HTMLElement.prototype.focus=function(){" +
+  "if(permitted())return elementFocus.apply(this,arguments);" +
+  "wanted=this;focusedSince=false};" +
+  "window.focus=function(){if(permitted())return windowFocus.apply(window,arguments)};" +
+  "document.addEventListener('focusin',function(){focusedSince=true},true);" +
+  "window.addEventListener('focus',function(){" +
+  "var w=wanted;wanted=null;" +
+  "if(w&&!focusedSince&&w.isConnected)try{elementFocus.call(w)}catch(e){}});" +
+  "window.addEventListener('message',function(e){" +
+  "if(e.source===window.parent&&e.data&&typeof e.data.__chFocusAllowed==='boolean')allowed=e.data.__chFocusAllowed});" +
+  "try{window.parent.postMessage({__chFocusPolicyRequest:true},'*')}catch(e){}" +
+  "})();";
+
 /** A stand-in for the workspace frame the gate runs in. */
 interface GateFrame {
   /** Elements the native focus moved to, in order. */
@@ -353,13 +374,13 @@ describe("focus gate patch", () => {
     expect(await fsLayer.readFile(WORKBENCH)).toBe(once);
   });
 
-  it("asks the host for its focus policy as it loads", async () => {
+  it("asks the host for nothing as it loads", async () => {
     const frame = await gateFrame();
 
-    expect(frame.posted).toEqual([{ __chFocusPolicyRequest: true }]);
+    expect(frame.posted).toEqual([]);
   });
 
-  it("refuses a focus call from a frame that neither holds focus nor was allowed it", async () => {
+  it("refuses a focus call from a frame that does not hold focus", async () => {
     const frame = await gateFrame();
 
     frame.element("editor").focus();
@@ -370,20 +391,22 @@ describe("focus gate patch", () => {
     expect(frame.windowFocused).toBe(0);
   });
 
-  it("lets the frame focus once the host allows it", async () => {
+  it("asks the host for focus instead, which decides on the spot", async () => {
     const frame = await gateFrame();
 
-    frame.fromHost({ __chFocusAllowed: true });
     frame.element("editor").focus();
+    frame.windowFocus();
 
-    expect(frame.focused).toEqual(["editor"]);
+    expect(frame.posted).toEqual([{ __chFocusRequest: true }, { __chFocusRequest: true }]);
   });
 
-  it("refuses again once the host withdraws it (a dialog opened)", async () => {
+  it("ignores a pushed policy: the frame never decides on stale news", async () => {
+    // A frame starting up is too busy to see the host's "a dialog opened" in
+    // time; acting on an earlier "you may" took the caret from the dialog
+    // (dialog-focus.e2e.ts on macOS).
     const frame = await gateFrame();
-    frame.fromHost({ __chFocusAllowed: true });
 
-    frame.fromHost({ __chFocusAllowed: false });
+    frame.fromHost({ __chFocusAllowed: true });
     frame.element("editor").focus();
 
     expect(frame.focused).toEqual([]);
@@ -396,9 +419,10 @@ describe("focus gate patch", () => {
     frame.element("terminal").focus();
 
     expect(frame.focused).toEqual(["terminal"]);
+    expect(frame.posted).toEqual([]);
   });
 
-  it("replays a refused focus when the frame is given focus", async () => {
+  it("replays a refused focus when the host gives the frame focus", async () => {
     const frame = await gateFrame();
     frame.element("editor").focus();
 
@@ -418,13 +442,19 @@ describe("focus gate patch", () => {
     expect(frame.focused).toEqual([]);
   });
 
-  it("ignores policy messages that do not come from the host", async () => {
-    const frame = await gateFrame();
+  it("replaces the earlier gate in a bundle an earlier version patched", async () => {
+    // That gate kept a policy the host pushed; left in place, the flake stays.
+    const fsLayer = bundle(REAL_WORKBENCH_HEADER + FOCUS_GATE_SCRIPT_V1 + REAL_FIRST_STATEMENT);
 
-    frame.fromHost({ __chFocusAllowed: "yes" });
-    frame.element("editor").focus();
+    const rewrote = await applyBundlePatches(deps(fsLayer), testPath("/bundle").toNative());
 
-    expect(frame.focused).toEqual([]);
+    const patched = await fsLayer.readFile(WORKBENCH);
+    expect(rewrote).toBe(true);
+    expect(patched).not.toContain("__chFocusAllowed");
+    expect(patched).toContain("__chFocusRequest");
+    expect(patched.startsWith(REAL_WORKBENCH_HEADER + ";(function(){")).toBe(true);
+    expect(patched.endsWith("})();" + REAL_FIRST_STATEMENT)).toBe(true);
+    expect(patched.split("window.__chFocusGate=true").length).toBe(2);
   });
 
   it("stays out of the way when the workbench is not a CodeHydra workspace frame", async () => {

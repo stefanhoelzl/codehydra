@@ -302,19 +302,43 @@ const TERMINAL_OPEN_DETACHED: TextPatch = {
 /**
  * The focus gate prepended to `workbench.js` (see `FOCUS_GATE`).
  *
- * Inert unless the workbench is a direct child of the CodeHydra UI page. Asks
- * the host for its policy on load and follows every `__chFocusAllowed` update
- * the host (WorkspaceFrames) posts. A focus call the gate refuses is remembered
- * and replayed when the frame is next given focus, so a workspace that started
- * behind a dialog still lands on what it meant to focus. Nothing is replayed if
- * something in the frame was focused since; and the in-frame focus tracker,
- * which restores the element focused before, runs after the replay and wins.
+ * Inert unless the workbench is a direct child of the CodeHydra UI page. A
+ * focus call goes through only while the frame already holds focus. Any other
+ * is remembered and turned into a request to the host (`__chFocusRequest`,
+ * answered by WorkspaceFrames): if the host grants it, it focuses the frame,
+ * and the remembered call is replayed on the frame's `focus` event. So a
+ * workspace that started behind a dialog still lands on what it meant to focus
+ * once it is given focus. Nothing is replayed if something in the frame was
+ * focused since; and the in-frame focus tracker, which restores the element
+ * focused before, runs after the replay and wins.
  *
  * Only `HTMLElement.prototype.focus` and `window.focus` are wrapped: the
  * workbench focuses through its own `HTMLElement.focus` helper, and SVG focus
  * is not a path it takes.
  */
 const FOCUS_GATE_SCRIPT =
+  ";(function(){" +
+  "if(window.parent===window||window.parent!==window.top||window.__chFocusGate)return;" +
+  "window.__chFocusGate=true;" +
+  "var wanted=null,focusedSince=false;" +
+  "var elementFocus=HTMLElement.prototype.focus,windowFocus=window.focus;" +
+  "function ask(){try{window.parent.postMessage({__chFocusRequest:true},'*')}catch(e){}}" +
+  "HTMLElement.prototype.focus=function(){" +
+  "if(document.hasFocus())return elementFocus.apply(this,arguments);" +
+  "wanted=this;focusedSince=false;ask()};" +
+  "window.focus=function(){if(document.hasFocus())return windowFocus.apply(window,arguments);ask()};" +
+  "document.addEventListener('focusin',function(){focusedSince=true},true);" +
+  "window.addEventListener('focus',function(){" +
+  "var w=wanted;wanted=null;" +
+  "if(w&&!focusedSince&&w.isConnected)try{elementFocus.call(w)}catch(e){}});" +
+  "})();";
+
+/**
+ * The gate as an earlier version wrote it: it followed a policy the host
+ * pushed (`__chFocusAllowed`). A bundle patched by that version still carries
+ * it, and the patch swaps it for the current one (see `FOCUS_GATE.find`).
+ */
+const FOCUS_GATE_SCRIPT_V1 =
   ";(function(){" +
   "if(window.parent===window||window.parent!==window.top||window.__chFocusGate)return;" +
   "window.__chFocusGate=true;" +
@@ -334,6 +358,16 @@ const FOCUS_GATE_SCRIPT =
   "try{window.parent.postMessage({__chFocusPolicyRequest:true},'*')}catch(e){}" +
   "})();";
 
+/** A string matched literally inside a RegExp. */
+function literal(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The license header `workbench.js` opens with; the gate goes right after it. */
+const WORKBENCH_HEADER =
+  /\/\*!-+\r?\n \* Copyright \(C\) Microsoft Corporation\. All rights reserved\.\r?\n \*-+\*\//
+    .source;
+
 /**
  * Let a workspace frame take focus only when CodeHydra gives it focus.
  *
@@ -349,11 +383,18 @@ const FOCUS_GATE_SCRIPT =
  * truncated).
  *
  * The gate wraps the frame's focus calls: one goes through only when the frame
- * already holds focus, or the host has said it may take it — the active frame,
- * while no dialog or shortcut mode owns the keyboard. The host owns that
- * decision (WorkspaceFrames posts `__chFocusAllowed`); the gate only enforces
- * it. Focus CodeHydra itself hands a frame (`iframe.contentWindow.focus()` from
+ * already holds focus. Otherwise the frame asks the host, and the host decides
+ * at that moment — the active frame, while no dialog or shortcut mode owns the
+ * keyboard and nothing on the UI page holds focus — and focuses the frame if
+ * so. Focus CodeHydra itself hands a frame (`iframe.contentWindow.focus()` from
  * the host) is not a call inside the frame and is never gated.
+ *
+ * The decision must not live in the frame. An earlier gate kept a policy the
+ * host pushed to it, and acted on whatever it had last received: a workspace
+ * starting up blocks its renderer's main thread for hundreds of milliseconds,
+ * so the host's "a dialog opened, stop" message sat in the queue while
+ * `restoreParts` ran on the stale "you may" — the dialog-focus.e2e.ts flake,
+ * on slow macOS runners. The host is never behind its own state.
  *
  * It must run before any workbench code, which is why it is prepended to the
  * bundle rather than added to the script injected on `did-frame-finish-load`:
@@ -367,11 +408,15 @@ const FOCUS_GATE_SCRIPT =
 const FOCUS_GATE: TextPatch = {
   id: "focus-gate",
   file: "out/vs/code/browser/workbench/workbench.js",
-  // The lookahead keeps an already-gated header from matching again: the
-  // engine tries `find` before `applied`, and the header stays in place.
-  find: /^(\/\*!-+\r?\n \* Copyright \(C\) Microsoft Corporation\. All rights reserved\.\r?\n \*-+\*\/)(?!;\(function\(\)\{if\(window\.parent===window)/g,
+  // The header, plus the previous gate if a bundle patched by an earlier
+  // version carries it (it is replaced). The lookahead keeps an already-gated
+  // header from matching again: the engine tries `find` before `applied`.
+  find: new RegExp(
+    `^(${WORKBENCH_HEADER})(?:${literal(FOCUS_GATE_SCRIPT_V1)})?(?!${literal(FOCUS_GATE_SCRIPT)})`,
+    "g"
+  ),
   replace: (header) => `${header}${FOCUS_GATE_SCRIPT}`,
-  applied: /window\.__chFocusGate=true/,
+  applied: new RegExp(literal(FOCUS_GATE_SCRIPT)),
   whenMissing:
     "a workspace that starts behind a dialog can take keyboard focus from it (typed text lands in the workspace)",
 };

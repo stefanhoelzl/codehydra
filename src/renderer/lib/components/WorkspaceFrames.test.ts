@@ -282,151 +282,170 @@ describe("WorkspaceFrames", () => {
   });
 
   // ===========================================================================
-  // Focus policy
+  // Focus requests
   //
   // The workbench focuses itself on its own schedule (at startup, among
-  // others), pulling the caret out of a dialog's field. Each frame is told
-  // whether it may take focus on its own, and a gate patched into the workbench
-  // enforces it (bundle-patches.ts, FOCUS_GATE).
+  // others), pulling the caret out of a dialog's field. A gate patched into
+  // the workbench (bundle-patches.ts, FOCUS_GATE) lets a frame that does not
+  // hold focus only ask for it; this component decides at that moment.
   // ===========================================================================
 
-  describe("focus policy", () => {
-    /** happy-dom leaves contentWindow null, so give each frame a recording one. */
-    function giveWindows(container: HTMLElement): Map<string, { policies: boolean[] }> {
-      const windows = new Map<string, { policies: boolean[] }>();
+  describe("focus requests", () => {
+    /** happy-dom leaves contentWindow null, so give each frame a spyable one. */
+    function giveWindows(container: HTMLElement): Map<string, { focus: ReturnType<typeof vi.fn> }> {
+      const windows = new Map<string, { focus: ReturnType<typeof vi.fn> }>();
       for (const el of frames(container)) {
-        const win = {
-          policies: [] as boolean[],
-          focus: vi.fn(),
-          postMessage: (message: { __chFocusAllowed?: unknown }) => {
-            if (typeof message.__chFocusAllowed === "boolean")
-              win.policies.push(message.__chFocusAllowed);
-          },
-        };
+        const win = { focus: vi.fn(), postMessage: vi.fn() };
         Object.defineProperty(el, "contentWindow", { configurable: true, value: win });
         windows.set(el.dataset.key!, win);
       }
       return windows;
     }
 
-    /** As `source`, ask for this frame's policy, the way the gate does on load. */
-    function requestPolicy(source: object): void {
+    /** As `source`, ask for focus, the way the gate does. */
+    function requestFocus(source: object): void {
       window.dispatchEvent(
         new MessageEvent("message", {
-          data: { __chFocusPolicyRequest: true },
+          data: { __chFocusRequest: true },
           source: source as MessageEventSource,
         })
       );
     }
 
     beforeEach(() => {
+      vi.useFakeTimers();
       window.api = createMockApi();
     });
 
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    /** Render with the active frame settled, so only granted requests are observed. */
     function setup(mode: "workspace" | "hover" | "shortcut" | "dialog") {
       const props = { frames: FRAMES, activeKey: FRAMES[0]!.key, mode };
       const rendered = render(WorkspaceFrames, { props });
       const windows = giveWindows(rendered.container);
+      vi.advanceTimersByTime(50);
+      for (const win of windows.values()) win.focus.mockClear();
       const active = windows.get(FRAMES[0]!.key)!;
       const hidden = windows.get(FRAMES[1]!.key)!;
       return { ...rendered, props, active, hidden };
     }
 
-    it("lets the active frame take focus while it owns the keyboard", () => {
+    /** Focus an element of this page, the way a dialog's field holds the caret. */
+    function focusPageField(): HTMLInputElement {
+      const input = document.createElement("input");
+      document.body.appendChild(input);
+      input.focus();
+      return input;
+    }
+
+    it("focuses the active frame that asks while it owns the keyboard", () => {
       const { active } = setup("workspace");
 
-      requestPolicy(active);
+      requestFocus(active);
+      vi.advanceTimersByTime(50);
 
-      expect(active.policies).toEqual([true]);
+      expect(active.focus).toHaveBeenCalled();
     });
 
-    it("keeps the sidebar hover from taking that away", () => {
+    it("keeps the sidebar hover from refusing it", () => {
       const { active } = setup("hover");
 
-      requestPolicy(active);
+      requestFocus(active);
+      vi.advanceTimersByTime(50);
 
-      expect(active.policies).toEqual([true]);
+      expect(active.focus).toHaveBeenCalled();
     });
 
-    it("never lets a hidden frame take focus", () => {
+    it("never focuses a hidden frame that asks", () => {
       // A background workbench focusing itself would take the keyboard from
       // the workspace on screen.
-      const { hidden } = setup("workspace");
+      const { active, hidden } = setup("workspace");
 
-      requestPolicy(hidden);
+      requestFocus(hidden);
+      vi.advanceTimersByTime(50);
 
-      expect(hidden.policies).toEqual([false]);
+      expect(hidden.focus).not.toHaveBeenCalled();
+      expect(active.focus).not.toHaveBeenCalled();
     });
 
-    it("lets no frame take focus while a dialog owns the keyboard", () => {
+    it("refuses while a dialog owns the keyboard", () => {
       const { active } = setup("dialog");
 
-      requestPolicy(active);
+      requestFocus(active);
+      vi.advanceTimersByTime(50);
 
-      expect(active.policies).toEqual([false]);
+      expect(active.focus).not.toHaveBeenCalled();
     });
 
-    it("lets no frame take focus in shortcut mode", () => {
+    it("refuses in shortcut mode", () => {
       const { active } = setup("shortcut");
 
-      requestPolicy(active);
+      requestFocus(active);
+      vi.advanceTimersByTime(50);
 
-      expect(active.policies).toEqual([false]);
+      expect(active.focus).not.toHaveBeenCalled();
     });
 
-    it("withdraws it from the active frame the moment a dialog opens", async () => {
-      const { active, props, rerender } = setup("workspace");
-
-      await rerender({ ...props, mode: "dialog" });
-
-      expect(active.policies.at(-1)).toBe(false);
-    });
-
-    it("moves it to the frame being switched to", async () => {
-      const { active, hidden, props, rerender } = setup("workspace");
-
-      await rerender({ ...props, activeKey: FRAMES[1]!.key });
-
-      expect(active.policies.at(-1)).toBe(false);
-      expect(hidden.policies.at(-1)).toBe(true);
-    });
-
-    it("withdraws it while an element of this page holds focus", async () => {
+    it("refuses while an element of this page holds focus, whatever the mode says", () => {
       // The mode reaches the renderer only after a round trip through main, so
       // a dialog's field can hold the caret while the mode still says "hover".
       const { active } = setup("hover");
-      const input = document.createElement("input");
-      document.body.appendChild(input);
+      focusPageField();
 
-      input.focus();
-      await Promise.resolve();
+      requestFocus(active);
+      vi.advanceTimersByTime(50);
 
-      expect(active.policies.at(-1)).toBe(false);
+      expect(active.focus).not.toHaveBeenCalled();
     });
 
-    it("gives it back once this page lets go of focus", async () => {
-      vi.useFakeTimers();
+    it("decides on the state when it answers, not when the frame was told", async () => {
+      // The flake this replaced: the frame was told "you may" while it owned
+      // the keyboard, a dialog opened, and a frame busy starting up acted on
+      // the stale answer. A request is judged against the page as it is now.
+      const { active, props, rerender } = setup("workspace");
+      await rerender({ ...props, mode: "dialog" });
+      focusPageField();
+
+      requestFocus(active);
+      vi.advanceTimersByTime(50);
+
+      expect(active.focus).not.toHaveBeenCalled();
+    });
+
+    it("drops a granted request if the page takes focus before it lands", () => {
       const { active } = setup("workspace");
-      const input = document.createElement("input");
-      document.body.appendChild(input);
-      input.focus();
-      await Promise.resolve();
 
-      input.blur();
-      vi.advanceTimersByTime(10);
-      await Promise.resolve();
+      requestFocus(active);
+      focusPageField();
+      vi.advanceTimersByTime(50);
 
-      expect(active.policies.at(-1)).toBe(true);
-      vi.useRealTimers();
+      expect(active.focus).not.toHaveBeenCalled();
     });
 
     it("ignores a request from something that is not a mounted frame", () => {
       const { active, hidden } = setup("workspace");
 
-      requestPolicy({});
+      requestFocus({});
+      vi.advanceTimersByTime(50);
 
-      expect(active.policies).toEqual([]);
-      expect(hidden.policies).toEqual([]);
+      expect(active.focus).not.toHaveBeenCalled();
+      expect(hidden.focus).not.toHaveBeenCalled();
+    });
+
+    it("pushes no focus policy to any frame", async () => {
+      const { active, hidden, props, rerender } = setup("workspace");
+
+      await rerender({ ...props, mode: "dialog" });
+      focusPageField();
+
+      for (const win of [active, hidden]) {
+        const posted = (win as unknown as { postMessage: ReturnType<typeof vi.fn> }).postMessage;
+        expect(posted).not.toHaveBeenCalled();
+      }
     });
   });
 });
