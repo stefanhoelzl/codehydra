@@ -150,6 +150,7 @@ import { createExtensionModule } from "./modules/extension-module";
 import { createViewModule } from "./modules/view-module";
 import { createIdeServerModule } from "./modules/ide-server-module/ide-server-module";
 import { createApiServerModule } from "./modules/api-server-module";
+import { createBrowserCdpModule } from "./modules/browser-cdp/browser-cdp-module";
 import { createAgentModule } from "./modules/agent-module/agent-module";
 import type { McpConfig } from "./modules/agent-module/types";
 import { createMetadataModule } from "./modules/metadata-module";
@@ -779,6 +780,7 @@ const operationRegistry = createRegistry(
     plugins: () => pluginModule.api,
     wakeups: wakeupModule.api,
     processes: processMonitorModule,
+    browserCdp: () => browserCdpModule.api,
   },
   apiLogger
 );
@@ -796,6 +798,14 @@ const apiServerModule = createApiServerModule({
     isDevelopment: buildInfo.isDevelopment,
     extensionLogger: loggingService.createLogger("extension"),
   },
+});
+
+const browserCdpModule = createBrowserCdpModule({
+  viewLayer,
+  viewManager,
+  apiServer: apiServerModule,
+  dispatcher,
+  logger: loggingService.createLogger("browser-cdp"),
 });
 
 const extensionModule = createExtensionModule({
@@ -1222,6 +1232,7 @@ dispatcher.registerModule(workspaceLifecycleModule);
 // of the New workspace form's add-project buttons, and the folder picker leads.
 dispatcher.registerModule(viewModule);
 dispatcher.registerModule(apiServerModule.module);
+dispatcher.registerModule(browserCdpModule.module);
 dispatcher.registerModule(extensionModule);
 dispatcher.registerModule(ideServerModule.module);
 dispatcher.registerModule(workspaceAgentResolverModule);

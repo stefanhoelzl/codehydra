@@ -11,9 +11,12 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import {
+  BROWSER_CLOSE_COMMAND,
   BROWSER_LIST_COMMAND,
   BROWSER_OPEN_COMMAND,
   browserFrameName,
+  type BrowserCloseArgs,
+  type BrowserCloseResult,
   type BrowserOpenArgs,
   type BrowserOpenResult,
 } from "../../../src/shared/browser";
@@ -106,6 +109,9 @@ export function activate(context: vscode.ExtensionContext): void {
       reveal() {
         panel.reveal(panel.viewColumn, true);
       },
+      dispose() {
+        panel.dispose();
+      },
       onMessage(listener) {
         panel.webview.onDidReceiveMessage((message: FromWebview) => listener(message));
       },
@@ -183,6 +189,11 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
     vscode.commands.registerCommand(BROWSER_LIST_COMMAND, () => manager.list()),
+    vscode.commands.registerCommand(
+      BROWSER_CLOSE_COMMAND,
+      (args?: BrowserCloseArgs): BrowserCloseResult =>
+        typeof args?.tab === "string" ? manager.close(args.tab) : { status: "not-found" }
+    ),
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
       deserializeWebviewPanel(panel: vscode.WebviewPanel, saved: unknown): Promise<void> {
         const state = manager.restoredState(saved as Partial<TabState> | undefined, panel.title);

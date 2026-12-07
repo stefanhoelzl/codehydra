@@ -100,6 +100,37 @@ export interface UncaughtExceptionDetails {
 /**
  * Keyboard input descriptor (no Electron types).
  */
+/** One Chrome DevTools Protocol event from a view's debugger. */
+export interface CdpEvent {
+  readonly method: string;
+  readonly params: Readonly<Record<string, unknown>>;
+  /** The flattened session it came on; undefined for the view's own page. */
+  readonly sessionId: string | undefined;
+}
+
+/**
+ * A view's Chrome DevTools Protocol connection (`webContents.debugger`),
+ * shared by everyone who needs it: a webContents takes one debugger client.
+ *
+ * DevTools opened on the view takes the connection over: the channel reports
+ * a detach, and an attach again once DevTools closes. Sessions opened before a
+ * detach are gone after it.
+ */
+export interface CdpChannel {
+  /** Whether the debugger is attached right now. */
+  readonly attached: boolean;
+  /**
+   * Send a command, on a flattened session when `sessionId` is given. Rejects
+   * when the command fails or the debugger is not attached.
+   */
+  send(method: string, params?: Record<string, unknown>, sessionId?: string): Promise<unknown>;
+  onEvent(listener: (event: CdpEvent) => void): Unsubscribe;
+  /** The debugger attached again (DevTools closed). */
+  onAttach(listener: () => void): Unsubscribe;
+  /** The debugger detached (DevTools opened, or the view went away). */
+  onDetach(listener: () => void): Unsubscribe;
+}
+
 export interface KeyboardInput {
   readonly type: "keyDown" | "keyUp";
   readonly key: string;
@@ -284,6 +315,14 @@ export interface ViewBoundary {
     handle: ViewHandle,
     callback: (details: UncaughtExceptionDetails) => void
   ): Unsubscribe;
+
+  /**
+   * The view's shared CDP channel, attached on first use. Exception reporting
+   * ({@link onUncaughtException}) runs on the same channel.
+   *
+   * @throws ShellError with code VIEW_NOT_FOUND if handle is invalid
+   */
+  cdp(handle: ViewHandle): CdpChannel;
 
   /**
    * Subscribe to renderer unresponsive events (event loop hang).
@@ -487,6 +526,7 @@ export class DefaultViewBoundary implements ViewBoundary {
     string,
     Set<(details: UncaughtExceptionDetails) => void>
   >();
+  private readonly channels = new Map<string, CdpChannel>();
   private nextId = 1;
 
   constructor(
@@ -546,6 +586,7 @@ export class DefaultViewBoundary implements ViewBoundary {
 
     this.views.delete(handle.id);
     this.exceptionCallbacks.delete(handle.id);
+    this.channels.delete(handle.id);
 
     this.logger.debug("View destroyed", { id: handle.id });
   }
@@ -695,12 +736,12 @@ export class DefaultViewBoundary implements ViewBoundary {
     handle: ViewHandle,
     callback: (details: UncaughtExceptionDetails) => void
   ): Unsubscribe {
-    const state = this.getView(handle);
+    this.getView(handle);
     let callbacks = this.exceptionCallbacks.get(handle.id);
     if (!callbacks) {
       callbacks = new Set();
       this.exceptionCallbacks.set(handle.id, callbacks);
-      this.wireExceptionDebugger(handle.id, state);
+      this.wireExceptions(handle);
     }
     callbacks.add(callback);
     return () => {
@@ -709,40 +750,123 @@ export class DefaultViewBoundary implements ViewBoundary {
   }
 
   /**
-   * Attach the CDP debugger once per view and fan Runtime.exceptionThrown
-   * events out to the registered callbacks.
+   * Enable the Runtime domain on the view's own page (again after every
+   * attach) and fan its Runtime.exceptionThrown events out to the registered
+   * callbacks. Events of other sessions on the channel (CodeHydra's browser
+   * pages, see browser-cdp) are not the view's.
    */
-  private wireExceptionDebugger(id: string, state: ViewState): void {
-    const wc = state.webContents;
-
-    const attach = (): void => {
-      if (wc.isDestroyed() || wc.debugger.isAttached()) return;
-      try {
-        wc.debugger.attach("1.3");
-        void wc.debugger.sendCommand("Runtime.enable");
-      } catch (error) {
-        this.logger.warn("Failed to attach exception debugger", {
+  private wireExceptions(handle: ViewHandle): void {
+    const id = handle.id;
+    const channel = this.cdp(handle);
+    const enable = (): void => {
+      channel.send("Runtime.enable").catch((error: unknown) => {
+        this.logger.warn("Failed to enable exception reporting", {
           id,
           error: getErrorMessage(error),
         });
-      }
+      });
     };
-
-    wc.debugger.on("message", (_event, method, params) => {
-      if (method !== "Runtime.exceptionThrown") return;
+    channel.onEvent(({ method, params, sessionId }) => {
+      if (method !== "Runtime.exceptionThrown" || sessionId !== undefined) return;
       const cdp = (params as { exceptionDetails?: CdpExceptionDetails }).exceptionDetails;
       const details = toUncaughtExceptionDetails(cdp);
       for (const callback of this.exceptionCallbacks.get(id) ?? []) {
         callback(details);
       }
     });
+    channel.onAttach(enable);
+    if (channel.attached) enable();
+  }
 
-    // Opening DevTools for this view takes over the CDP session and detaches
-    // the debugger (exceptions thrown while DevTools is open are lost) —
-    // re-attach once DevTools closes.
-    wc.on("devtools-closed", attach);
+  cdp(handle: ViewHandle): CdpChannel {
+    const state = this.getView(handle);
+    const existing = this.channels.get(handle.id);
+    if (existing) return existing;
 
+    const wc = state.webContents;
+    const eventListeners = new Set<(event: CdpEvent) => void>();
+    const attachListeners = new Set<() => void>();
+    const detachListeners = new Set<() => void>();
+    const fire = (listeners: Set<() => void>, what: string): void => {
+      for (const listener of [...listeners]) {
+        try {
+          listener();
+        } catch (error) {
+          this.logger.warn(`CDP ${what} listener failed`, {
+            id: handle.id,
+            error: getErrorMessage(error),
+          });
+        }
+      }
+    };
+
+    const attach = (): boolean => {
+      if (wc.isDestroyed()) return false;
+      if (wc.debugger.isAttached()) return true;
+      try {
+        wc.debugger.attach("1.3");
+        return true;
+      } catch (error) {
+        this.logger.warn("Failed to attach the CDP debugger", {
+          id: handle.id,
+          error: getErrorMessage(error),
+        });
+        return false;
+      }
+    };
+
+    wc.debugger.on("message", (_event, method, params, sessionId) => {
+      const event: CdpEvent = {
+        method,
+        params: (params ?? {}) as Record<string, unknown>,
+        sessionId: sessionId === "" ? undefined : sessionId,
+      };
+      for (const listener of [...eventListeners]) {
+        // A native emit: let nothing escape it (see installChildFrameScript).
+        try {
+          listener(event);
+        } catch (error) {
+          this.logger.warn("CDP event listener failed", {
+            id: handle.id,
+            method,
+            error: getErrorMessage(error),
+          });
+        }
+      }
+    });
+    wc.debugger.on("detach", () => fire(detachListeners, "detach"));
+    // Opening DevTools for this view takes over the debugger and detaches it;
+    // attach again once DevTools closes.
+    wc.on("devtools-closed", () => {
+      if (attach()) fire(attachListeners, "attach");
+    });
+
+    const channel: CdpChannel = {
+      get attached() {
+        return !wc.isDestroyed() && wc.debugger.isAttached();
+      },
+      send: async (method, params, sessionId) => {
+        if (wc.isDestroyed() || !wc.debugger.isAttached()) {
+          throw new ShellError("VIEW_DESTROYED", "The CDP debugger is not attached", handle.id);
+        }
+        return wc.debugger.sendCommand(method, params, sessionId);
+      },
+      onEvent: (listener) => {
+        eventListeners.add(listener);
+        return () => eventListeners.delete(listener);
+      },
+      onAttach: (listener) => {
+        attachListeners.add(listener);
+        return () => attachListeners.delete(listener);
+      },
+      onDetach: (listener) => {
+        detachListeners.add(listener);
+        return () => detachListeners.delete(listener);
+      },
+    };
+    this.channels.set(handle.id, channel);
     attach();
+    return channel;
   }
 
   onUnresponsive(handle: ViewHandle, callback: () => void): Unsubscribe {

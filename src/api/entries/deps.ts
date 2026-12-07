@@ -316,6 +316,12 @@ export interface ProcessMonitorAccess {
   list(workspace: WorkspaceRef): Promise<WorkspaceProcesses | null>;
 }
 
+/** The browser tabs' CDP endpoints (`ch ws browser --cdp`). */
+export interface BrowserCdpAccess {
+  /** The workspace's endpoint URL; null while the API server is not up. */
+  url(workspace: WorkspaceRef): string | null;
+}
+
 export interface EntryDeps {
   readonly dispatcher: Dispatcher;
   /**
@@ -367,6 +373,11 @@ export interface EntryDeps {
   readonly wakeups: Wakeups;
   /** The process monitor, owned by the process-monitor module. */
   readonly processes: ProcessMonitorAccess;
+  /**
+   * The browser tabs' CDP endpoints, owned by the browser-cdp module. A getter:
+   * that module serves on the API server, which is built after the registry.
+   */
+  readonly browserCdp: () => BrowserCdpAccess;
   /**
    * Every project type's workspace create/delete options, sealed by app:start.
    * `workspace.create` / `workspace.delete` merge them into their input.

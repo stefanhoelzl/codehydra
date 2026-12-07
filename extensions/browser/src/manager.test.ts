@@ -51,6 +51,9 @@ function setup(
       reveal() {
         panel.revealed++;
       },
+      dispose() {
+        panel.close();
+      },
       onMessage(listener) {
         messageListeners.push(listener);
       },
@@ -236,6 +239,23 @@ describe("BrowserManager.open", () => {
   });
 });
 
+describe("BrowserManager.close", () => {
+  it("closes an open tab by its handle and forgets it", () => {
+    const { manager, panels, saved } = setup();
+    manager.open({ url: "http://127.0.0.1:5173/", tab: "app" });
+
+    expect(manager.close("app")).toEqual({ status: "closed" });
+    expect(manager.list()).toEqual([]);
+    expect(saved()).toEqual([]);
+    expect(panels).toHaveLength(1);
+  });
+
+  it("answers not-found for a handle no tab has", () => {
+    const { manager } = setup();
+    expect(manager.close("nope")).toEqual({ status: "not-found" });
+  });
+});
+
 describe("BrowserManager tab messages", () => {
   it("follows the page: title, icon, url and zoom", () => {
     const { manager, panels } = setup();
@@ -406,6 +426,18 @@ describe("BrowserManager dormant tabs", () => {
     manager.open({ tab: "devserver", url: "http://127.0.0.1:5173/about" });
 
     expect(panels[0]?.state).toEqual({ ...devserver, url: "http://127.0.0.1:5173/about" });
+  });
+
+  it("closes a dormant tab by its handle", () => {
+    const { manager, dormant, saved } = setup({
+      persisted: [devserver],
+      dormant: [{ label: "App", column: 1 }],
+    });
+
+    expect(manager.close("devserver")).toEqual({ status: "closed" });
+    expect(dormant).toEqual([]);
+    expect(saved()).toEqual([]);
+    expect(manager.close("devserver")).toEqual({ status: "not-found" });
   });
 
   it("lists dormant tabs, but not ones closed without being shown", () => {

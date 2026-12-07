@@ -11,6 +11,7 @@
 
 import {
   matchesAnyBrowserPattern,
+  type BrowserCloseResult,
   type BrowserOpenArgs,
   type BrowserOpenResult,
   type BrowserTabInfo,
@@ -26,6 +27,8 @@ export interface BrowserPanel {
   post(message: ToWebview): void;
   /** Make it the visible tab of its group, leaving keyboard focus where it is. */
   reveal(): void;
+  /** Close the tab (its onDispose listeners run). */
+  dispose(): void;
   onMessage(listener: (message: FromWebview) => void): void;
   onDispose(listener: () => void): void;
 }
@@ -111,6 +114,23 @@ export class BrowserManager {
     const state: TabState = { tab: args.tab ?? this.nextName(), url, title: "", zoom: 1 };
     this.adopt(this.host.createPanel(state, args.foreground !== true), state);
     return { status: "opened", tab: state.tab };
+  }
+
+  /** Close a tab, open or dormant; see `BROWSER_CLOSE_COMMAND`. */
+  close(tab: string): BrowserCloseResult {
+    const open = this.tabs.get(tab);
+    if (open) {
+      open.panel.dispose();
+      return { status: "closed" };
+    }
+    const state = this.dormant.get(tab);
+    if (state) {
+      this.dormant.delete(tab);
+      this.host.takeDormant(labelOf(state));
+      this.persist();
+      return { status: "closed" };
+    }
+    return { status: "not-found" };
   }
 
   list(): BrowserTabInfo[] {

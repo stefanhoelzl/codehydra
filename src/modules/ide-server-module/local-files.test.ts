@@ -4,6 +4,7 @@ import { describe, it, expect } from "vitest";
 import {
   directoryListing,
   directorySlashRedirect,
+  isBlankPageUrl,
   localFileContentType,
   parseLocalFileUrl,
 } from "./local-files";
@@ -42,6 +43,15 @@ describe("parseLocalFileUrl", () => {
     expect(parseLocalFileUrl("https://x.file.codehydra.invalid/a", "linux")).toBeNull();
     expect(parseLocalFileUrl(`${HOST}/bad%E0%A4%A`, "linux")).toBeNull();
     expect(parseLocalFileUrl("not a url", "linux")).toBeNull();
+  });
+});
+
+describe("isBlankPageUrl", () => {
+  it("takes the blank host's https URLs only", () => {
+    expect(isBlankPageUrl("https://blank.codehydra.invalid/")).toBe(true);
+    expect(isBlankPageUrl("http://blank.codehydra.invalid/")).toBe(false);
+    expect(isBlankPageUrl(`${HOST}/a.html`)).toBe(false);
+    expect(isBlankPageUrl("not a url")).toBe(false);
   });
 });
 

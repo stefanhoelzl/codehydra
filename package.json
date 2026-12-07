@@ -77,6 +77,7 @@
     "simple-git": "^4.0.2",
     "socket.io": "^4.8.4",
     "tar": "^7.5.22",
+    "ws": "^8.22.0",
     "yaml": "^2.9.1",
     "yauzl": "^3.4.0",
     "zod": "^4.6.5"
@@ -92,6 +93,7 @@
     "@testing-library/svelte": "^5.4.2",
     "@types/node": "^26.6.3",
     "@types/vscode": "^1.134.0",
+    "@types/ws": "^8.18.2",
     "@types/yauzl": "^3.4.0",
     "@types/yazl": "^3.3.1",
     "@vitest/coverage-v8": "^5.0.2",

@@ -668,6 +668,7 @@ describe("locks tied to a CLI connection", () => {
         plugins: () => {
           throw new Error("this test reaches no plugins");
         },
+        browserCdp: () => ({ url: () => null }),
         projectTypes: sealedProjectTypeOptions(),
       })
     );

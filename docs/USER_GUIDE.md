@@ -2120,6 +2120,38 @@ VS Code's own Simple Browser is still there for extensions that use it.
   loads afresh: scroll position and form input are gone.
 - **Downloads** — a download asks where to save it, starting in the folder of
   the workspace on screen.
+- **Driving tabs from scripts and agents (CDP)** — a workspace's tabs speak the
+  Chrome DevTools Protocol, so Playwright (`chromium.connectOverCDP(url)`) can
+  drive them, and so can other clients that connect to a browser over CDP
+  with flattened sessions. The URL is in every terminal of the workspace, its agent's
+  included, as `CODEHYDRA_BROWSER_CDP_URL`, and `ch ws browser --cdp` prints
+  it. A connection sees that workspace's tabs and nothing else: each tab is a
+  page, a tab opened later (a link, `window.open`, `ch ws browser`) shows up as
+  a new page, `newPage()` opens a tab in front and a page's `close()` closes its
+  tab.
+  - **Only a tab on screen takes input.** Clicks, typing and screenshots need
+    the tab's workspace shown and the tab in front of its group, and nothing
+    brings a tab forward on its own: call `page.bringToFront()`, which switches
+    to the workspace and brings the tab forward. In the background, evaluating,
+    navigating and events still work; a click or fill waits until it times out,
+    with a warning in the page's console saying why, and a screenshot fails.
+  - **A screenshot is what the tab shows**, PNG only: no full-page screenshots,
+    and whatever is drawn over the tab (a menu) is in it.
+  - **The viewport is the tab's size**: `setViewportSize` and device emulation
+    fail.
+  - **Local files**: `goto` a `file://` URL loads it the way the tab does, and
+    the page's URL and its requests read `file:///…`. Only script running in
+    the page sees where it really loads from: `location.href` reads
+    `https://file.codehydra.invalid/…`.
+  - **Request interception** (`page.route`) catches `http://` requests;
+    `https://` requests (local files included) pass it by and load as usual.
+  - **A tab never shown yet has no page**: one opened behind the active editor,
+    or brought back by a reload of the editor, loads its page the first time
+    it is in front.
+  - The URL changes each time CodeHydra starts, and it is the only key: anyone
+    with it can drive the tabs (it listens on `127.0.0.1` only). Connecting to
+    a hibernated workspace wakes it. Opening DevTools on CodeHydra's window
+    drops every connection; connect again once it is closed.
 
 A page cannot reach the editor: it runs on its own origin, and only
 CodeHydra's address bar, reload and zoom reach into it.
@@ -2137,7 +2169,8 @@ that survives a retry while no git process is running is stale and can be
 deleted (otherwise it gives you the lock's path), that creating another
 workspace is your call, that `ch` is on its `PATH`, that
 `code <path>` opens a file in your editor, how to
-[show you pages](#pages-and-browsers), and that `ch guide` explains
+[show you pages](#pages-and-browsers), how to drive a browser tab over CDP
+(`$CODEHYDRA_BROWSER_CDP_URL`, see [The browser](#the-browser)), and that `ch guide` explains
 CodeHydra. Claude Code is also told about `ch bg`. The MCP server adds: pass a
 prompt when creating a workspace, and file a bug report only when asked.
 
@@ -2269,7 +2302,9 @@ ch guide plugins
   with no URL only brings that tab forward (exit 6 when no tab has the name).
   A tab that has never been in front loads its page the first time it is.
   `--system` opens the URL in your OS browser instead, and `--list` prints the
-  open tabs with their URL and title.
+  open tabs with their URL and title. `--cdp` prints the workspace's
+  [CDP endpoint](#the-browser) for its tabs (`{ "url": "http://127.0.0.1:…" }`),
+  the same as `CODEHYDRA_BROWSER_CDP_URL`.
 
 ### Workspace and project refs
 

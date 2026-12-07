@@ -477,7 +477,10 @@ export function vscodeEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
       "to the front without taking keyboard focus; tab with foreground and no url only " +
       "brings it forward. url may be a path (relative to the caller's directory). system " +
       "opens the url in the OS browser instead (returns { tab: null }). list returns " +
-      "{ tabs: [{ tab, url, title }] }.",
+      "{ tabs: [{ tab, url, title }] }. cdp returns { url }: the workspace's Chrome DevTools " +
+      "Protocol endpoint for its tabs (also in $CODEHYDRA_BROWSER_CDP_URL), for " +
+      "chromium.connectOverCDP(url); only a tab on screen takes clicks, typing and " +
+      "screenshots, so call page.bringToFront() first.",
     input: z.object({
       ...targetFields,
       url: z.string().min(1).optional().describe("Url, or the path of a local file or folder"),
@@ -493,9 +496,30 @@ export function vscodeEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
         .describe("Bring the tab to the front (keyboard focus stays where it is)"),
       system: z.boolean().optional().default(false).describe("Open in the OS browser instead"),
       list: z.boolean().optional().default(false).describe("List the open tabs instead"),
+      cdp: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "Print the workspace's CDP endpoint for its tabs instead (Playwright, Puppeteer)"
+        ),
     }),
     requiresWorkspace: true,
     handler: async (ctx, input) => {
+      if (input.cdp) {
+        if (
+          input.url !== undefined ||
+          input.tab !== undefined ||
+          input.foreground ||
+          input.system ||
+          input.list
+        ) {
+          throw new ApiError("usage", "cdp takes no url, tab, foreground, system or list.");
+        }
+        const endpoint = deps.browserCdp().url(await targetOf(ctx, input));
+        if (endpoint === null) throw new ApiError("failed", "The CDP endpoint is not up.");
+        return { url: endpoint };
+      }
       if (input.list) {
         if (
           input.url !== undefined ||

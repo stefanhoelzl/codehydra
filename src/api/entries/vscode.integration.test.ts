@@ -133,6 +133,7 @@ function setup() {
       plugins: () => {
         throw new Error("this test reaches no plugins");
       },
+      browserCdp: () => ({ url: (workspace) => `http://127.0.0.1:4000/cdp/token-of-${workspace}` }),
     },
     SILENT_LOGGER
   );
@@ -472,8 +473,19 @@ describe("vscode.browser", () => {
     expect(commands[0]?.command).toBe("codehydra.browser.list");
   });
 
+  it("answers the workspace's CDP endpoint", async () => {
+    const { call, commands } = setup();
+
+    expect(await call("vscode.browser", { cdp: true })).toEqual({
+      url: `http://127.0.0.1:4000/cdp/token-of-${FEAT}`,
+    });
+    expect(commands).toEqual([]);
+  });
+
   it.each([
     [{}],
+    [{ cdp: true, list: true }],
+    [{ cdp: true, url: "https://example.com/" }],
     [{ system: true }],
     [{ url: "https://example.com/", system: true, tab: "x" }],
     [{ url: "https://example.com/", system: true, foreground: true }],

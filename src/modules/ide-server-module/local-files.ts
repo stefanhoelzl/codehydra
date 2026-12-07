@@ -30,7 +30,7 @@ import mime from "mime";
 
 import type { DirEntry } from "../../boundaries/platform/filesystem";
 import type { SupportedPlatform } from "../../boundaries/platform/platform-info";
-import { LOCAL_FILE_HOST } from "../../shared/browser";
+import { BLANK_PAGE_HOST, LOCAL_FILE_HOST } from "../../shared/browser";
 import { escapeHtml } from "../../shared/html";
 
 export { LOCAL_FILE_HOST };
@@ -84,6 +84,20 @@ export function parseLocalFileUrl(
     trailingSlash: parsed.pathname.endsWith("/"),
     lastSegment: segments[segments.length - 1] ?? "",
   };
+}
+
+/** The page served for `about:blank` in CodeHydra's browser (see `BLANK_PAGE_HOST`). */
+export const BLANK_PAGE_HTML =
+  "<!DOCTYPE html><html><head><title></title></head><body></body></html>";
+
+/** Whether a URL is the blank page's (`https://blank.codehydra.invalid/…`). */
+export function isBlankPageUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname === BLANK_PAGE_HOST;
+  } catch {
+    return false;
+  }
 }
 
 /** Content type for a served file, from its extension. */

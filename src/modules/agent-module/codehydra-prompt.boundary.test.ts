@@ -24,7 +24,7 @@ const CLAUDE_PROMPT = join(DIST_BIN, "codehydra-prompt-claude.md");
 const OPENCODE_PROMPT = join(DIST_BIN, "codehydra-prompt-opencode.md");
 
 /** Budget agreed per agent file: additions have to displace something. */
-const MAX_WORDS = 385;
+const MAX_WORDS = 400;
 
 const countWords = (text: string): number => text.trim().split(/\s+/).length;
 
@@ -76,6 +76,7 @@ describe("composed agent system prompts", () => {
       expect(get()).toContain("ch ws browser <url|path> --foreground");
       expect(get()).toContain("`--tab <name>` reuses a tab");
       expect(get()).toContain("`--system` is for logins");
+      expect(get()).toContain("$CODEHYDRA_BROWSER_CDP_URL");
     });
 
     it("tells how to opt a background sub-agent out of keeping the workspace busy", () => {

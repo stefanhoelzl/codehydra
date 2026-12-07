@@ -27,11 +27,15 @@ export type { EntryDeps } from "./deps";
 
 /**
  * What a caller supplies; the registry back-reference is wired here. Without
- * `projectTypes` the workspace entries take no project type options at all —
- * what a test that is about something else wants.
+ * `projectTypes` the workspace entries take no project type options at all,
+ * and without `browserCdp` there is no CDP endpoint — what a test that is
+ * about something else wants.
  */
-export type RegistryDeps = Omit<EntryDeps, "registry" | "projectTypes"> &
-  Partial<Pick<EntryDeps, "projectTypes">>;
+export type RegistryDeps = Omit<EntryDeps, "registry" | "projectTypes" | "browserCdp"> &
+  Partial<Pick<EntryDeps, "projectTypes" | "browserCdp">>;
+
+/** No CDP endpoint: what `browserCdp` answers when a caller gives none. */
+const NO_BROWSER_CDP = { url: () => null };
 
 export function createRegistry(deps: RegistryDeps, logger: Logger): OperationRegistry {
   // The describe entry needs the finished registry it is itself a member of, so
@@ -40,6 +44,7 @@ export function createRegistry(deps: RegistryDeps, logger: Logger): OperationReg
   const full: EntryDeps = {
     ...deps,
     projectTypes: deps.projectTypes ?? sealedProjectTypeOptions(),
+    browserCdp: deps.browserCdp ?? (() => NO_BROWSER_CDP),
     registry: () => {
       if (!box.current) throw new Error("Registry accessed before construction finished");
       return box.current;
