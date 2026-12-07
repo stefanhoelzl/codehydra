@@ -25,6 +25,7 @@ import type {
   ChildFrameNavigation,
   ChildFrameWillNavigate,
   ChildFrameLoadFailure,
+  CdpChannel,
 } from "./view";
 import type { Unsubscribe } from "../../shared/types";
 import type { ViewHandle, Rectangle, WindowHandle } from "./types";
@@ -138,6 +139,15 @@ export interface ViewBoundaryMockState extends MockState {
   setDeadChildFrameIds(handle: ViewHandle, ids: readonly number[]): void;
 
   /**
+   * The channel `cdp(handle)` answers for the view, e.g. a fake browser's.
+   * Without one it answers a detached channel whose every send rejects.
+   */
+  setCdpChannel(handle: ViewHandle, channel: CdpChannel): void;
+
+  /** Every rect `capturePNG` was asked for (undefined: the whole view), in order. */
+  readonly captures: readonly (Rectangle | undefined)[];
+
+  /**
    * Simulates a fire-and-forget IPC message from the view's renderer
    * (`webContents.ipc`). Invokes all onIpc listeners for the view + channel.
    */
@@ -175,6 +185,15 @@ interface ViewState {
 // State Implementation
 // =============================================================================
 
+/** What `cdp()` answers for a view no test gave a channel. */
+const DETACHED_CDP_CHANNEL: CdpChannel = {
+  attached: false,
+  send: () => Promise.reject(new Error("The CDP debugger is not attached")),
+  onEvent: () => () => {},
+  onAttach: () => () => {},
+  onDetach: () => () => {},
+};
+
 class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
   private readonly _views: Map<string, ViewState>;
   private readonly _devToolsOpen: Set<string>;
@@ -190,6 +209,8 @@ class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
   readonly childFrameLoadFailedCallbacks = new CallbackRegistry<[ChildFrameLoadFailure]>();
   readonly deadChildFrameIds = new Map<string, readonly number[]>();
   readonly windowOpenHandlers = new Map<string, WindowOpenHandler>();
+  readonly cdpChannels = new Map<string, CdpChannel>();
+  readonly captures: (Rectangle | undefined)[] = [];
   /** Keyed by `${handle.id}::${channel}`. */
   readonly ipcCallbacks = new CallbackRegistry<unknown[]>();
 
@@ -261,6 +282,10 @@ class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
 
   setDeadChildFrameIds(handle: ViewHandle, ids: readonly number[]): void {
     this.deadChildFrameIds.set(handle.id, ids);
+  }
+
+  setCdpChannel(handle: ViewHandle, channel: CdpChannel): void {
+    this.cdpChannels.set(handle.id, channel);
   }
 
   triggerIpc(handle: ViewHandle, channel: string, ...args: unknown[]): void {
@@ -394,8 +419,9 @@ export function createViewBoundaryMock(): MockViewBoundary {
       view.url = url;
     },
 
-    async capturePNG(handle: ViewHandle, _rect?: Rectangle): Promise<Buffer | null> {
+    async capturePNG(handle: ViewHandle, rect?: Rectangle): Promise<Buffer | null> {
       getView(handle); // Validate handle exists
+      state.captures.push(rect);
       // Return a tiny non-empty buffer to simulate a successful capture in tests.
       return Buffer.from([0x89, 0x50, 0x4e, 0x47]); // PNG magic bytes
     },
@@ -464,6 +490,11 @@ export function createViewBoundaryMock(): MockViewBoundary {
     ): Unsubscribe {
       getView(handle); // Validate handle exists
       return state.uncaughtExceptionCallbacks.add(handle.id, callback);
+    },
+
+    cdp(handle: ViewHandle): CdpChannel {
+      getView(handle); // Validate handle exists
+      return state.cdpChannels.get(handle.id) ?? DETACHED_CDP_CHANNEL;
     },
 
     onRenderProcessGone(

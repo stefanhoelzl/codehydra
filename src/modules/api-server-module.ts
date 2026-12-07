@@ -13,7 +13,13 @@
  */
 
 import { Server, type Socket } from "socket.io";
-import { createServer, type Server as HttpServer } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse,
+} from "node:http";
+import type { Duplex } from "node:stream";
 
 import type { OperationRegistry } from "../api/registry";
 import {
@@ -110,6 +116,9 @@ type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents, object, So
 // =============================================================================
 // Constants
 // =============================================================================
+
+/** Socket.IO's (default) path; every other path belongs to a mount. */
+const SOCKET_IO_PATH = "/socket.io/";
 
 /** Fixed status bar item ID -- single entry per workspace. */
 const STATUS_BAR_ID = "mcp";
@@ -229,6 +238,22 @@ export interface ApiServerModuleHandle {
    * handshake, with when it connected. Kept after a disconnect.
    */
   extensionHosts(): ReadonlyMap<WorkspaceRef, ExtensionHost>;
+  /**
+   * Serve plain HTTP requests and WebSocket upgrades under a path prefix on the
+   * server's port, next to Socket.IO (CodeHydra's browser CDP endpoint, see
+   * browser-cdp). Mount before the server starts.
+   */
+  mountHttp(mount: HttpMount): void;
+}
+
+/** A path prefix of the API server's port served by another module. */
+export interface HttpMount {
+  /** Path prefix it serves, e.g. `/cdp/`. Never `/socket.io/`. */
+  readonly prefix: string;
+  request(request: IncomingMessage, response: ServerResponse): void;
+  upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void;
+  /** The server is closing: drop every connection the mount holds. */
+  close(): void;
 }
 
 /** A workspace's extension host: its pid, and when its sidekick connected (epoch ms). */
@@ -278,6 +303,9 @@ export function createApiServerModule(deps: ApiServerModuleDeps): ApiServerModul
   let httpServer: HttpServer | null = null;
   let io: TypedServer | null = null;
   let port: number | null = null;
+  const mounts: HttpMount[] = [];
+  const mountFor = (request: IncomingMessage): HttpMount | undefined =>
+    mounts.find((mount) => (request.url ?? "").startsWith(mount.prefix));
   const connections = new Map<WorkspaceRef, TypedSocket>();
   /**
    * Each workspace's extension host, as its last sidekick named it. Kept after
@@ -340,6 +368,18 @@ export function createApiServerModule(deps: ApiServerModuleDeps): ApiServerModul
     io = new Server(httpServer, {
       transports: ["websocket"],
       cors: { origin: false },
+      // Upgrades outside Socket.IO's path are the mounts' (mountHttp), which
+      // answer or destroy them below.
+      destroyUpgrade: false,
+    });
+    httpServer.on("request", (request: IncomingMessage, response: ServerResponse) => {
+      mountFor(request)?.request(request, response);
+    });
+    httpServer.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+      if ((request.url ?? "").startsWith(SOCKET_IO_PATH)) return;
+      const mount = mountFor(request);
+      if (mount) mount.upgrade(request, socket, head);
+      else socket.destroy();
     });
 
     setupEventHandlers();
@@ -389,6 +429,7 @@ export function createApiServerModule(deps: ApiServerModuleDeps): ApiServerModul
     }
     connections.clear();
     workspaceConfigs.clear();
+    for (const mount of mounts) mount.close();
 
     await new Promise<void>((resolve) => {
       io!.close(() => {
@@ -1602,6 +1643,9 @@ export function createApiServerModule(deps: ApiServerModuleDeps): ApiServerModul
       return () => disconnectListeners.delete(listener);
     },
     extensionHosts: () => extensionHosts,
+    mountHttp: (mount) => {
+      mounts.push(mount);
+    },
   };
 }
 

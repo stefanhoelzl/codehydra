@@ -339,4 +339,5 @@ The `LoggerName` union in `src/boundaries/platform/logging-types.ts` is the sour
 | `help`            | HelpModule (`ch guide`, help dialog)                                                               |
 | `workspaces-root` | WorkspacesRootModule (`paths.workspaces`, migration)                                               |
 | `workspace-log`   | WorkspaceLogModule (a workspace's log in its IDE)                                                  |
+| `browser-cdp`     | BrowserCdpModule (the CDP endpoint of browser tabs)                                                |
 | reserved          | `opencode`, `opencode-server`, `claude`, `api-server`, `mcp` — declared, no logger uses them today |

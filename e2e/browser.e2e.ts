@@ -8,7 +8,7 @@
  * and answers, and that Chromium lets the https webview frame the rewritten URL
  * where it refused `file:` outright and rendered a blank page.
  */
-import { expect, test } from "@playwright/test";
+import { chromium, expect, test } from "@playwright/test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -240,4 +240,68 @@ test("opens a local file in the OS, keeping the workspace", async () => {
             e.context?.["kind"] === undefined))
     )
   ).toEqual([]);
+});
+
+/**
+ * Playwright driving a tab over the workspace's CDP endpoint
+ * (`modules/browser-cdp`). Only a real run has the UI view's debugger, the
+ * nested out-of-process frames, and real Playwright accepting a page iframe
+ * as a top-level page.
+ */
+test("drives a tab with Playwright over the workspace's CDP endpoint", async () => {
+  const workspace = join(workspacesDir(repo.path), "local-page");
+  const page = pathToFileURL(join(site, "index.html")).href;
+  const run = ch(["ws", "browser", "--tab", "local", "--foreground", page], workspace);
+  expect(run.status, run.stderr).toBe(0);
+  await expect
+    .poll(
+      async () =>
+        (await localFrame().catch(() => null))
+          ?.evaluate(() => document.getElementById("title")?.textContent ?? null)
+          .catch(() => null) ?? null,
+      { intervals: POLL_INTERVALS, timeout: 60_000 }
+    )
+    .toBe("local page ü");
+
+  const endpoint = ch(["ws", "browser", "--cdp"], workspace);
+  expect(endpoint.status, endpoint.stderr).toBe(0);
+  const { url } = JSON.parse(endpoint.stdout) as { url: string };
+  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]+$/);
+
+  const browser = await chromium.connectOverCDP(url);
+  try {
+    const context = browser.contexts()[0]!;
+    const tab = context.pages().find((p) => p.url().endsWith("/index.html"));
+    if (!tab)
+      throw new Error(
+        `No page for the tab: ${context
+          .pages()
+          .map((p) => p.url())
+          .join(", ")}`
+      );
+
+    await tab.bringToFront();
+    expect(await tab.textContent("#title")).toBe("local page ü");
+    await tab.evaluate(() => {
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<input id="field"><button id="go" onclick="this.textContent = \'done\'">go</button>'
+      );
+    });
+    await tab.fill("#field", "typed");
+    await tab.click("#go");
+    expect(await tab.inputValue("#field")).toBe("typed");
+    expect(await tab.textContent("#go")).toBe("done");
+    const shot = await tab.screenshot();
+    expect(shot.subarray(1, 4).toString()).toBe("PNG");
+
+    // newPage opens a tab of its own; file:// goes where the tab would load it.
+    const second = await context.newPage();
+    await second.goto(pathToFileURL(join(site, "docs", "notes.txt")).href);
+    expect(await second.evaluate(() => document.body.innerText.trim())).toBe("notes");
+    await second.close();
+    expect(context.pages()).toHaveLength(1);
+  } finally {
+    await browser.close();
+  }
 });

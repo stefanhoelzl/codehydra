@@ -33,6 +33,11 @@ describe("frame URLs", () => {
     expect(fromFrameUrl(frame)).toBe("file:///home/me/site/index.html?x=1#top");
   });
 
+  it("loads a blank page from the blank host, so it gets a process of its own", () => {
+    expect(toFrameUrl("about:blank")).toBe("https://blank.codehydra.invalid/");
+    expect(fromFrameUrl("https://blank.codehydra.invalid/")).toBe("about:blank");
+  });
+
   it("keeps a Windows drive in the path", () => {
     const frame = toFrameUrl("file:///C:/site/index.html");
     expect(frame).toBe("https://file.codehydra.invalid/C:/site/index.html");

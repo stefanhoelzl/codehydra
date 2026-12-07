@@ -15,9 +15,25 @@
 /** The synthetic host `file://` URLs are rewritten to; the IDE server module serves it from disk. */
 export const LOCAL_FILE_HOST = "file.codehydra.invalid";
 
+/**
+ * The synthetic host `about:blank` is rewritten to; the IDE server module
+ * answers it with an empty page. A blank page on the webview's own origin would
+ * share its process, and so would not be a page CDP clients can reach
+ * (`modules/browser-cdp`).
+ */
+export const BLANK_PAGE_HOST = "blank.codehydra.invalid";
+
+/**
+ * The page iframe's attribute naming its tab. The main process reads it off the
+ * element (`modules/browser-cdp`); the page can not change it.
+ */
+export const BROWSER_TAB_ATTRIBUTE = "data-codehydra-tab";
+
 /** The browser extension's commands. */
 export const BROWSER_OPEN_COMMAND = "codehydra.browser.open";
 export const BROWSER_LIST_COMMAND = "codehydra.browser.list";
+/** Close a tab: `{ tab }`, answering {@link BrowserCloseResult}. */
+export const BROWSER_CLOSE_COMMAND = "codehydra.browser.close";
 
 /** What a tab handle may look like: letters, digits, `-` and `_`. */
 export const BROWSER_TAB_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -39,6 +55,14 @@ export type BrowserOpenResult =
   | { readonly status: "external" }
   /** No URL, and no open tab has the handle. */
   | { readonly status: "not-found" };
+
+/** Arguments of {@link BROWSER_CLOSE_COMMAND}. */
+export interface BrowserCloseArgs {
+  readonly tab: string;
+}
+
+/** Result of {@link BROWSER_CLOSE_COMMAND}. */
+export type BrowserCloseResult = { readonly status: "closed" } | { readonly status: "not-found" };
 
 /** One open tab, as {@link BROWSER_LIST_COMMAND} reports it. */
 export interface BrowserTabInfo {
@@ -111,6 +135,7 @@ export function browserFramePatterns(name: string): readonly string[] | null {
  * links resolve. A `file:` URL with a host (UNC) is left alone.
  */
 export function toFrameUrl(url: string): string {
+  if (url === "about:blank") return `https://${BLANK_PAGE_HOST}/`;
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -129,6 +154,7 @@ export function fromFrameUrl(url: string): string {
   } catch {
     return url;
   }
+  if (parsed.protocol === "https:" && parsed.hostname === BLANK_PAGE_HOST) return "about:blank";
   if (parsed.protocol !== "https:" || parsed.hostname !== LOCAL_FILE_HOST) return url;
   return `file://${parsed.pathname}${parsed.search}${parsed.hash}`;
 }

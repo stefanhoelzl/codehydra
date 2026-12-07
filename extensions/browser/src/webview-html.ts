@@ -8,7 +8,12 @@
  * history, which includes the editor around it.
  */
 
-import { BROWSER_MESSAGE_KEY, LOCAL_FILE_HOST } from "../../../src/shared/browser";
+import {
+  BLANK_PAGE_HOST,
+  BROWSER_MESSAGE_KEY,
+  BROWSER_TAB_ATTRIBUTE,
+  LOCAL_FILE_HOST,
+} from "../../../src/shared/browser";
 import type { TabState } from "./protocol";
 
 /** Zoom steps Ctrl + and Ctrl - walk through. */
@@ -88,6 +93,7 @@ export function webviewHtml(options: WebviewHtmlOptions): string {
   const vscode = acquireVsCodeApi();
   const KEY = ${embed(BROWSER_MESSAGE_KEY)};
   const LOCAL_HOST = ${embed(LOCAL_FILE_HOST)};
+  const BLANK_HOST = ${embed(BLANK_PAGE_HOST)};
   const LEVELS = ${embed(ZOOM_LEVELS)};
   const initial = ${embed(state)};
   const saved = vscode.getState();
@@ -102,6 +108,9 @@ export function webviewHtml(options: WebviewHtmlOptions): string {
     const created = document.createElement("iframe");
     created.id = "page";
     created.name = name;
+    // Names the tab to the main process (browser-cdp), which reads it off the
+    // element: unlike window.name, the page can not change it.
+    created.setAttribute(${embed(BROWSER_TAB_ATTRIBUTE)}, tab);
     created.setAttribute("allow", "clipboard-read; clipboard-write; fullscreen");
     created.addEventListener("load", function () { alive = false; });
     document.body.insertBefore(created, document.body.querySelector("script"));
@@ -114,6 +123,7 @@ export function webviewHtml(options: WebviewHtmlOptions): string {
   const zoomButton = document.getElementById("zoom");
 
   function toFrame(url) {
+    if (url === "about:blank") return "https://" + BLANK_HOST + "/";
     try {
       const u = new URL(url);
       if (u.protocol === "file:" && u.host === "") return "https://" + LOCAL_HOST + u.pathname + u.search + u.hash;
@@ -124,6 +134,7 @@ export function webviewHtml(options: WebviewHtmlOptions): string {
     try {
       const u = new URL(url);
       if (u.protocol === "https:" && u.hostname === LOCAL_HOST) return "file://" + u.pathname + u.search + u.hash;
+      if (u.protocol === "https:" && u.hostname === BLANK_HOST) return "about:blank";
     } catch (e) {}
     return url;
   }

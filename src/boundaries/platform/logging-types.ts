@@ -69,7 +69,8 @@ export type LoggerName =
   | "cleanup" // CleanupModule - stale data-root sweeps
   | "lock" // LockModule - `ch lock` single-holder resources
   | "workspaces-root" // WorkspacesRootModule - where worktrees/clones live, root migration
-  | "workspace-log"; // WorkspaceLogModule - a workspace's log lines in its IDE
+  | "workspace-log" // WorkspaceLogModule - a workspace's log lines in its IDE
+  | "browser-cdp"; // BrowserCdpModule - the CDP endpoint of CodeHydra's browser tabs
 
 /**
  * Context data for log entries.

@@ -65,8 +65,10 @@ import { HealthCheckAbortError, waitForHealthy } from "../../utils/health-check"
 import { createVscodiumIdeServer, VSCODIUM_VERSION } from "./vscodium";
 import { applyBundlePatches } from "./bundle-patches";
 import {
+  BLANK_PAGE_HTML,
   directoryListing,
   directorySlashRedirect,
+  isBlankPageUrl,
   localFileContentType,
   parseLocalFileUrl,
   type LocalFileRequest,
@@ -411,6 +413,12 @@ export function createIdeServerModule(deps: IdeServerModuleDeps): IdeServerModul
       async (url): Promise<InterceptedAsset | null> => {
         const localFile = parseLocalFileUrl(url, deps.platform);
         if (localFile !== null) return serveLocalFile(localFile);
+        if (isBlankPageUrl(url)) {
+          return {
+            body: new TextEncoder().encode(BLANK_PAGE_HTML),
+            contentType: "text/html; charset=utf-8",
+          };
+        }
 
         const assetPath = ide.webviewAsset(url);
         if (assetPath === null) return null;

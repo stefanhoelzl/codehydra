@@ -15,7 +15,8 @@
   },
   "activationEvents": [
     "onWebviewPanel:codehydra.browser",
-    "onCommand:codehydra.browser.list"
+    "onCommand:codehydra.browser.list",
+    "onCommand:codehydra.browser.close"
   ],
   "main": "./dist/extension.cjs",
   "scripts": {
@@ -32,12 +33,21 @@
         "command": "codehydra.browser.list",
         "title": "List Browser Tabs",
         "category": "CodeHydra"
+      },
+      {
+        "command": "codehydra.browser.close",
+        "title": "Close Browser Tab",
+        "category": "CodeHydra"
       }
     ],
     "menus": {
       "commandPalette": [
         {
           "command": "codehydra.browser.list",
+          "when": "false"
+        },
+        {
+          "command": "codehydra.browser.close",
           "when": "false"
         }
       ]
