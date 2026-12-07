@@ -36,7 +36,12 @@ import {
 } from "../intents/set-shortcut-active";
 import { EVENT_WORKSPACE_SWITCHED } from "../intents/switch-workspace";
 import { SILENT_LOGGER } from "../boundaries/platform/logging";
-import { createShortcutModule, normalizeKey, type ShortcutModuleDeps } from "./shortcut-module";
+import {
+  createShortcutModule,
+  normalizeKey,
+  SCRATCH_SHORTCUT_KEY,
+  type ShortcutModuleDeps,
+} from "./shortcut-module";
 import type { ViewHandle, WindowHandle } from "../boundaries/shell/types";
 import type { KeyboardInput } from "../boundaries/shell/view";
 import type { Unsubscribe } from "../shared/types";
@@ -58,14 +63,14 @@ function createWindowHandle(id: string = "window-1"): WindowHandle {
 function createKeyboardInput(
   key: string,
   type: "keyDown" | "keyUp" = "keyDown",
-  options: { alt?: boolean; isAutoRepeat?: boolean } = {}
+  options: { alt?: boolean; shift?: boolean; isAutoRepeat?: boolean } = {}
 ): KeyboardInput {
   return {
     type,
     key,
     isAutoRepeat: options.isAutoRepeat ?? false,
     control: false,
-    shift: false,
+    shift: options.shift ?? false,
     alt: options.alt ?? false,
     meta: false,
   };
@@ -442,6 +447,24 @@ describe("ShortcutModule integration", () => {
           type: INTENT_SHORTCUT_KEY,
           payload: { key: expected },
         },
+        { origin: "shortcut" }
+      );
+    });
+
+    it("forwards Shift+Enter as the scratch key, not as Enter", async () => {
+      const { callbacks, dispatchSpy } = await createHarness();
+      activate(callbacks);
+      simulateInput(
+        callbacks,
+        "ui-view",
+        createKeyboardInput("Enter", "keyDown", { alt: true, shift: true })
+      );
+      expect(dispatchSpy).toHaveBeenCalledWith(
+        { type: INTENT_SHORTCUT_KEY, payload: { key: SCRATCH_SHORTCUT_KEY } },
+        { origin: "shortcut" }
+      );
+      expect(dispatchSpy).not.toHaveBeenCalledWith(
+        { type: INTENT_SHORTCUT_KEY, payload: { key: "enter" } },
         { origin: "shortcut" }
       );
     });

@@ -34,6 +34,8 @@ import {
   INTENT_DELETE_WORKSPACE,
 } from "../../intents/delete-workspace";
 import { GET_OPTION_CHOICES_OPERATION_ID } from "../../intents/get-option-choices";
+import { EVENT_SHORTCUT_KEY_PRESSED } from "../../intents/shortcut-key";
+import { SCRATCH_SHORTCUT_KEY } from "../shortcut-module";
 import { ApiError } from "../../api/errors";
 import { Path } from "../../utils/path/path";
 import { makeWorkspaceRef } from "../../utils/ref";
@@ -442,6 +444,33 @@ describe("the scratch project type", () => {
       expect(drained).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(drained).toBe(true);
+    });
+
+    it("Alt+X, Shift+Enter takes the warm workspace under its name, without the dialog", async () => {
+      const setup = createSetup({ [SCRATCH_DIR.toString()]: directory() });
+      await started(setup);
+      const warm = hiddenOpens(setup)[0]!.workspaceName;
+
+      await emit(setup.module, EVENT_SHORTCUT_KEY_PRESSED, { key: SCRATCH_SHORTCUT_KEY });
+      // A second press while the first is under way creates nothing more.
+      await emit(setup.module, EVENT_SHORTCUT_KEY_PRESSED, { key: SCRATCH_SHORTCUT_KEY });
+      await vi.advanceTimersByTimeAsync(0);
+
+      const shown = hiddenOpens(setup).filter((payload) => payload.hidden !== true);
+      expect(shown).toEqual([
+        { projectRef: SCRATCH_PROJECT_REF, workspaceName: warm, source: "ui-ipc" },
+      ]);
+    });
+
+    it("ignores other shortcut keys and presses before the app started", async () => {
+      const setup = createSetup({ [SCRATCH_DIR.toString()]: directory() });
+      await discover(setup);
+      await emit(setup.module, EVENT_SHORTCUT_KEY_PRESSED, { key: SCRATCH_SHORTCUT_KEY });
+      await emit(setup.module, EVENT_APP_STARTED, {});
+      await emit(setup.module, EVENT_SHORTCUT_KEY_PRESSED, { key: "enter" });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(hiddenOpens(setup).filter((payload) => payload.hidden !== true)).toEqual([]);
     });
 
     it("answers with a name kept until used while nothing is warm", async () => {

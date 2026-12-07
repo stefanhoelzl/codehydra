@@ -39,7 +39,9 @@
  * - workspace:delete    → delete:   removes the directory
  *
  * Events: app:started opens the project and warms; workspace:created and
- * workspace:deleted of the warm one warm the next.
+ * workspace:deleted of the warm one warm the next; shortcut:key-pressed with
+ * Shift+Enter (Alt+X shortcut mode) creates a scratch workspace without the
+ * New workspace dialog — the warm one, under its name, when one is warm.
  */
 
 import type { IntentModule } from "../../intents/lib/module";
@@ -95,6 +97,8 @@ import {
   type WorkspaceRegistry,
 } from "../workspace-registry-module";
 import { randomScratchName, type Random } from "./names";
+import { EVENT_SHORTCUT_KEY_PRESSED } from "../../intents/shortcut-key";
+import { SCRATCH_SHORTCUT_KEY } from "../shortcut-module";
 
 /** The type name, as in the project's ref. */
 export const SCRATCH_PROJECT_TYPE = "scratch";
@@ -217,6 +221,35 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
   async function unlistWarm(name: string): Promise<void> {
     const names = await readWarmList();
     if (names.includes(name)) await writeWarmList(names.filter((n) => n !== name));
+  }
+
+  /** A creation the shortcut started, until it settles: a second press waits for it. */
+  let shortcutCreation: Promise<void> | null = null;
+
+  /**
+   * Create a scratch workspace as the dialog would, without it: under the name
+   * the dialog would give (the warm workspace's, so it is taken over at once),
+   * with the default agent and no title.
+   */
+  function createFromShortcut(): void {
+    if (shortcutCreation !== null || shuttingDown) return;
+    const name = warm ?? (spareName ??= freshName());
+    shortcutCreation = dispatcher
+      .dispatch<OpenWorkspaceIntent>({
+        type: INTENT_OPEN_WORKSPACE,
+        payload: { projectRef: SCRATCH_PROJECT_REF, workspaceName: name, source: "ui-ipc" },
+      })
+      .then(
+        () => logger.info("Scratch workspace created from the shortcut", { name }),
+        (error: unknown) =>
+          logger.warn("Could not create a scratch workspace from the shortcut", {
+            name,
+            error: getErrorMessage(error),
+          })
+      )
+      .finally(() => {
+        shortcutCreation = null;
+      });
   }
 
   /** Warm-ups under way: quitting waits for them (see drain). */
@@ -376,6 +409,11 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
           }
           // A reopen (startup, wake) creates nothing: no reason to warm.
           if (fresh) resumeAfterCreation();
+        },
+      },
+      [EVENT_SHORTCUT_KEY_PRESSED]: {
+        handler: async (event): Promise<void> => {
+          if (event.payload.key === SCRATCH_SHORTCUT_KEY && started) createFromShortcut();
         },
       },
       [EVENT_WORKSPACE_DELETED]: {
