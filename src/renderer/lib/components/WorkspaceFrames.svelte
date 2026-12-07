@@ -32,13 +32,15 @@
   "hover" too: hovering the sidebar is a mouse position, not a decision to give
   up the caret.
 
-  Focus policy: the workbench also focuses itself on its own schedule (at
-  startup, among others), which pulls the caret out of a dialog's field. Each
-  frame is told whether it may take focus on its own (`__chFocusAllowed`: the
-  active frame, in the modes the repair defends), and a gate patched into the
-  workbench refuses its focus calls otherwise (bundle-patches.ts, FOCUS_GATE).
-  A frame asks for its policy as it loads (`__chFocusPolicyRequest`). The gate
-  prevents what it sees; the repair still covers the move it cannot see (a
+  Focus requests: the workbench also focuses itself on its own schedule (at
+  startup, among others), which pulls the caret out of a dialog's field. A gate
+  patched into the workbench (bundle-patches.ts, FOCUS_GATE) lets a frame focus
+  itself only while it already holds focus; otherwise the frame asks
+  (`__chFocusRequest`) and this component decides on the spot — the active
+  frame, in the modes the repair defends, while nothing on this page holds
+  focus — and focuses it if so. The decision is made here, at the moment,
+  because a frame starting up is too busy to act on a pushed policy in time
+  (dialog-focus.e2e.ts). The gate prevents what it sees; the repair still covers the move it cannot see (a
   hidden workspace's webview host focusing its cross-origin content).
 
   Recovery is main's: frame-watchdog-module notices a workspace renderer
@@ -90,20 +92,6 @@
   let { frames, activeKey, mode = "workspace" }: WorkspaceFramesProps = $props();
 
   const frameEls = new SvelteMap<string, HTMLIFrameElement>();
-
-  /** Whether an element of this page (not a frame) holds focus — a dialog field, a sidebar button. */
-  let uiHoldsFocus = $state(false);
-
-  function updateUiFocus(): void {
-    const active = document.activeElement;
-    uiHoldsFocus =
-      active !== null && active !== document.body && !(active instanceof HTMLIFrameElement);
-  }
-
-  // focusout fires before focus lands anywhere; read the outcome once it has.
-  function handleFocusOut(): void {
-    setTimeout(updateUiFocus, 0);
-  }
 
   function registerFrame(el: HTMLIFrameElement, key: string): { destroy(): void } {
     frameEls.set(key, el);
@@ -168,10 +156,9 @@
       return;
     }
 
-    if ((data as { __chFocusPolicyRequest?: unknown }).__chFocusPolicyRequest === true) {
+    if ((data as { __chFocusRequest?: unknown }).__chFocusRequest === true) {
       const key = keyForSource(event.source);
-      const el = key === undefined ? undefined : frameEls.get(key);
-      if (key !== undefined && el) postFocusPolicy(key, el);
+      if (key !== undefined) grantFocus(key);
       return;
     }
   }
@@ -204,33 +191,42 @@
     });
   }
 
-  /**
-   * Tell a frame whether it may take focus on its own — the focus gate patched
-   * into the workbench (bundle-patches.ts, `FOCUS_GATE`) enforces the answer.
-   * Only the active frame may, only in the modes where it owns the keyboard
-   * (the same ones the repair defends), and only while nothing on this page
-   * holds focus: a dialog's field or shortcut mode must not lose the caret to a
-   * workbench focusing itself.
-   *
-   * `uiHoldsFocus` is what closes the race: `mode` reaches the renderer only
-   * after a round trip through main, so a dialog's field can have the caret
-   * while the mode still says "hover". A focusin here is immediate.
-   */
-  function postFocusPolicy(key: string, el: HTMLIFrameElement): void {
-    const allowed = key === activeKey && repairableMode(mode) && !uiHoldsFocus;
-    try {
-      el.contentWindow?.postMessage({ __chFocusAllowed: allowed }, "*");
-    } catch {
-      // Frame torn down mid-update; it asks again when it loads
-    }
+  /** Whether an element of this page (not a frame) holds focus — a dialog field, a sidebar button. */
+  function uiHoldsFocus(): boolean {
+    const active = document.activeElement;
+    return active !== null && active !== document.body && !(active instanceof HTMLIFrameElement);
   }
 
-  // Re-send the policy whenever it can change: the active frame, the mode, the
-  // page's own focus, or the mounted set. A frame that loads later asks for it
-  // itself.
-  $effect(() => {
-    for (const [key, el] of frameEls) postFocusPolicy(key, el);
-  });
+  /**
+   * Whether a frame may take focus it asked for — the focus gate patched into
+   * the workbench (bundle-patches.ts, `FOCUS_GATE`) asks instead of focusing a
+   * frame that does not hold focus. Only the active frame may, only in the
+   * modes where it owns the keyboard (the same ones the repair defends), and
+   * only while nothing on this page holds focus: a dialog's field or shortcut
+   * mode must not lose the caret to a workbench focusing itself.
+   *
+   * Read at the moment, never cached: `mode` reaches the renderer only after a
+   * round trip through main, so a dialog's field can have the caret while the
+   * mode still says "hover", and the page's own focus is what tells.
+   */
+  function mayTakeFocus(key: string): boolean {
+    return key === activeKey && repairableMode(mode) && !uiHoldsFocus();
+  }
+
+  /** Answer a frame's focus request: focus it if it may, and still may once laid out. */
+  function grantFocus(key: string): void {
+    const el = frameEls.get(key);
+    if (!el || !mayTakeFocus(key)) return;
+    raf(() => {
+      if (!mayTakeFocus(key)) return;
+      try {
+        el.focus();
+        el.contentWindow?.focus();
+      } catch {
+        // Cross-origin frame may reject; focus is best-effort
+      }
+    });
+  }
 
   function focusActiveFrame(): void {
     const el = activeFrame();
@@ -329,8 +325,6 @@
     hooks.__chReloadFrame = reloadFrame;
 
     window.addEventListener("message", handleFrameMessage);
-    document.addEventListener("focusin", updateUiFocus, true);
-    document.addEventListener("focusout", handleFocusOut, true);
 
     return () => {
       delete hooks.__chFocusActiveFrame;
@@ -338,8 +332,6 @@
       delete hooks.__chReloadFrames;
       delete hooks.__chReloadFrame;
       window.removeEventListener("message", handleFrameMessage);
-      document.removeEventListener("focusin", updateUiFocus, true);
-      document.removeEventListener("focusout", handleFocusOut, true);
     };
   });
 </script>
