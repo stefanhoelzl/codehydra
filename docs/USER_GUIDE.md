@@ -96,6 +96,11 @@ permission mode or a named agent than the defaults opens a workspace the
 regular way, which takes as long as any other. A Claude Code agent still asks
 to trust each new folder before it starts.
 
+To skip the form, press <kbd>Alt</kbd>+<kbd>X</kbd>, then
+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>: CodeHydra takes the
+workspace kept in the background, under its two-word name, with the default
+agent and no title, and switches to it.
+
 The agent of the workspace kept in the background is already running when you
 take it, so its **Prompt** reaches it as a
 [message](#messages-to-a-running-agent) in your own words rather than at
@@ -617,6 +622,7 @@ holding <kbd>Alt</kbd> while you press:
 | <kbd>←</kbd> / <kbd>→</kbd>              | Previous / next idle workspace                                                   |
 | <kbd>1</kbd>-<kbd>9</kbd>, <kbd>0</kbd>  | Jump to the numbered workspace (numbers are shown in shortcut mode)              |
 | <kbd>Enter</kbd>                         | Open the New workspace form                                                      |
+| <kbd>Shift</kbd>+<kbd>Enter</kbd>        | Create a [scratch](#scratch) workspace at once, without the form                 |
 | <kbd>F</kbd>                             | Find a workspace (the sidebar's Find field)                                      |
 | <kbd>Delete</kbd> / <kbd>Backspace</kbd> | Delete the active workspace                                                      |
 | <kbd>H</kbd>                             | Hibernate / wake the active workspace                                            |

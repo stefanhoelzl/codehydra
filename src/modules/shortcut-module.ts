@@ -87,6 +87,12 @@ const QUIT_KEY = "F4";
 const BUG_REPORT_KEY = "b";
 
 /**
+ * Shift+Enter in shortcut mode: create a scratch workspace without the New
+ * workspace form (the scratch module acts on it). Plain Enter opens the form.
+ */
+export const SCRATCH_SHORTCUT_KEY = "shift+enter";
+
+/**
  * Window (ms) after a navigation-initiated workspace switch during which a
  * window blur is ignored. Electron fires blur when the view bounds change as
  * the active workspace switches; without this guard, arrow-key navigation
@@ -268,7 +274,8 @@ export function createShortcutModule(deps: ShortcutModuleDeps): IntentModule {
     // Key dispatch in shortcut mode
     // NOTE: This runs before Alt+X detection because shortcut mode is already active
     if (shortcutActive) {
-      const normalized = normalizeKey(input.key);
+      const key = normalizeKey(input.key);
+      const normalized = key === "enter" && input.shift ? SCRATCH_SHORTCUT_KEY : key;
       // Escape exits shortcut mode (no preventDefault — see #37336). In full
       // mode dialog and shortcut modes are mutually exclusive, so this never
       // steals a dialog's Escape; in restricted mode (bug dialog not yet open)

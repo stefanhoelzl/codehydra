@@ -107,6 +107,9 @@
   >
     <vscode-badge>⏎</vscode-badge> New
   </span>
+  <span class="shortcut-hint" aria-label="Shift and Enter keys to create a scratch workspace">
+    <vscode-badge>⇧⏎</vscode-badge> Scratch
+  </span>
   <span
     class="shortcut-hint"
     class:shortcut-hint--hidden={!hasActiveWorkspace}

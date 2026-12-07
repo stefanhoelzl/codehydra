@@ -107,6 +107,9 @@ describe("ShortcutOverlay component", () => {
 
       expect(screen.getByLabelText("Up and Down arrows to navigate")).toBeInTheDocument();
       expect(screen.getByLabelText("Enter key to create new workspace")).toBeInTheDocument();
+      expect(
+        screen.getByLabelText("Shift and Enter keys to create a scratch workspace")
+      ).toBeInTheDocument();
       expect(screen.getByLabelText("Delete key to remove workspace")).toBeInTheDocument();
       expect(screen.getByLabelText("Number keys 1 through 0 to jump")).toBeInTheDocument();
     });
@@ -131,7 +134,13 @@ describe("ShortcutOverlay component", () => {
     it("displays enter symbol for new", () => {
       render(ShortcutOverlay, { props: { active: true } });
 
-      expect(screen.getByText(/⏎/)).toBeInTheDocument();
+      expect(screen.getByText(/^⏎$/)).toBeInTheDocument();
+    });
+
+    it("displays shift+enter symbol for scratch", () => {
+      render(ShortcutOverlay, { props: { active: true } });
+
+      expect(screen.getByText(/⇧⏎/)).toBeInTheDocument();
     });
 
     it("displays delete symbol", () => {
