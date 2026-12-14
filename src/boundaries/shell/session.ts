@@ -183,6 +183,8 @@ export interface SessionBoundary {
 
 import { join } from "node:path";
 import { session as electronSession, type Session } from "electron";
+import { forwardRequest } from "./forward-request";
+import { getErrorMessage } from "../../shared/error-utils";
 
 interface SessionState {
   partition: string;
@@ -293,8 +295,18 @@ export class DefaultSessionBoundary implements SessionBoundary {
       const asset = await interceptor(request.url);
       if (!asset) {
         // Forward to Electron's built-in handler. Without the bypass this would
-        // re-enter this same handler and loop forever.
-        return state.session.fetch(request, { bypassCustomProtocolHandlers: true });
+        // re-enter this same handler and loop forever. The body is read first:
+        // see forward-request.ts for why session.fetch must not read it.
+        return forwardRequest(
+          request,
+          (forwarded) => state.session.fetch(forwarded, { bypassCustomProtocolHandlers: true }),
+          (error) =>
+            this.logger.warn("Request body unreadable; failing the request", {
+              method: request.method,
+              origin: new URL(request.url).origin,
+              error: getErrorMessage(error),
+            })
+        );
       }
       return new Response(asset.body as BodyInit, {
         status: 200,
