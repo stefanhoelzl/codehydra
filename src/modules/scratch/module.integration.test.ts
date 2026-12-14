@@ -34,6 +34,10 @@ import {
   INTENT_DELETE_WORKSPACE,
 } from "../../intents/delete-workspace";
 import { GET_OPTION_CHOICES_OPERATION_ID } from "../../intents/get-option-choices";
+import {
+  GET_WORKSPACE_STATUS_OPERATION_ID,
+  INTENT_GET_WORKSPACE_STATUS,
+} from "../../intents/get-workspace-status";
 import { EVENT_SHORTCUT_KEY_PRESSED } from "../../intents/shortcut-key";
 import { SCRATCH_SHORTCUT_KEY } from "../shortcut-module";
 import { ApiError } from "../../api/errors";
@@ -253,7 +257,7 @@ describe("the scratch project type", () => {
     ).rejects.toThrow(ApiError);
   });
 
-  it("objects to deleting a workspace that holds files, and removes its directory", async () => {
+  it("objects to deleting a workspace that holds files unless confirmed, and removes its directory", async () => {
     const setup = createSetup({
       [SCRATCH_DIR.toString()]: directory(),
       [pathOf("full")]: directory(),
@@ -274,12 +278,45 @@ describe("the scratch project type", () => {
       await hook(setup.module, DELETE_WORKSPACE_OPERATION_ID, "preflight", ctx("empty"))
     ).toEqual({ result: {} });
 
+    // A confirmed remove dialog (ignoreWarnings), force and a close that keeps
+    // the directory are not objected to.
+    for (const extra of [{ ignoreWarnings: true }, { force: true }, { removeWorktree: false }]) {
+      const { intent, ...rest } = ctx("full");
+      expect(
+        await hook(setup.module, DELETE_WORKSPACE_OPERATION_ID, "preflight", {
+          ...rest,
+          intent: { ...intent, payload: { ...intent.payload, ...extra } },
+        })
+      ).toEqual({ result: {} });
+    }
+
     await hook(setup.module, DELETE_WORKSPACE_OPERATION_ID, "delete", ctx("empty"));
 
     expect(setup.fs.$.entries.has(pathOf("empty"))).toBe(false);
     expect(setup.registry.workspacesOf(SCRATCH_PROJECT_REF)?.map((ws) => ws.name)).toEqual([
       "full",
     ]);
+  });
+
+  it("warns the remove dialog of the files a workspace holds", async () => {
+    const setup = createSetup({
+      [SCRATCH_DIR.toString()]: directory(),
+      [pathOf("full")]: directory(),
+      [new Path(SCRATCH_DIR, "full", "a.md").toString()]: file("x"),
+      [new Path(SCRATCH_DIR, "full", "b.md").toString()]: file("y"),
+      [pathOf("empty")]: directory(),
+    });
+    await discover(setup);
+    const status = (name: string) =>
+      hook(setup.module, GET_WORKSPACE_STATUS_OPERATION_ID, "get", {
+        intent: { type: INTENT_GET_WORKSPACE_STATUS, payload: { workspaceRef: refOf(name) } },
+        workspaceRef: refOf(name),
+        workspacePath: pathOf(name),
+        closing: false,
+      });
+
+    expect(await status("full")).toEqual({ result: { statusDescription: "Holds 2 files" } });
+    expect(await status("empty")).toEqual({ result: {} });
   });
 
   describe("the warm workspace", () => {

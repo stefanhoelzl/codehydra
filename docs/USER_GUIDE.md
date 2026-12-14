@@ -109,7 +109,10 @@ bypass-permissions mode on macOS and Linux holds it until you approve it in
 the agent's terminal.
 
 Hibernate, wake and delete scratch workspaces like any other. Deleting one
-removes its folder; the delete asks first when the folder holds files. The
+removes its folder, files and all, once you confirm with **Remove**; the
+confirmation warns how many files the folder holds. A delete
+from the command line or an agent refuses a folder that holds files unless it
+is told to ignore warnings (`ch ws delete --ignore-warnings`). The
 workspace kept in the background is never listed; if CodeHydra quits before it
 is taken, the next start deletes it. If it cannot be opened, CodeHydra tries
 again after 5 seconds, 30 seconds and 5 minutes, then not before the next
