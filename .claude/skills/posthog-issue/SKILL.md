@@ -35,13 +35,13 @@ PostHog tool result. Need its title or status? `call query-error-tracking-issue`
 
 ## 2. Query the events — this exact SQL
 
-Replace `<issue-id>`; widen `INTERVAL` if the issue is older, raise `LIMIT` if you need more
+Replace `<issue-id>`; keep `"truncate": false` (without it PostHog shortens every long cell, the logs included); widen `INTERVAL` if the issue is older, raise `LIMIT` if you need more
 reports (each can be ~1 MB). Keep the column list and order: `decode.py` checks it. Free-form
 JSON is base64-encoded in SQL because PostHog returns rows as one `|`-separated table string.
 
 ```
 mcp__plugin_posthog_posthog__exec
-  command: call --json execute-sql {"query": "SELECT uuid, timestamp, properties.$exception_types AS types, base64Encode(toString(properties.$exception_values)) AS values_b64, properties.version AS version, properties.platform AS platform, properties.arch AS arch, properties.agent AS agent, properties.isDevelopment AS is_development, properties.crash_source AS crash_source, properties.phase AS phase, properties.logs_format AS logs_format, properties.logs_raw_bytes AS logs_raw_bytes, properties.logs_raw_bytes_dropped AS logs_raw_bytes_dropped, base64Encode(toString(properties.config)) AS config_b64, base64Encode(toString(properties.state)) AS state_b64, properties.logs AS logs FROM events WHERE event = '$exception' AND properties.$exception_issue_id = '<issue-id>' AND timestamp > now() - INTERVAL 90 DAY ORDER BY timestamp DESC LIMIT 5"}
+  command: call --json execute-sql {"truncate": false, "query": "SELECT uuid, timestamp, properties.$exception_types AS types, base64Encode(toString(properties.$exception_values)) AS values_b64, properties.version AS version, properties.platform AS platform, properties.arch AS arch, properties.agent AS agent, properties.isDevelopment AS is_development, properties.crash_source AS crash_source, properties.phase AS phase, properties.logs_format AS logs_format, properties.logs_raw_bytes AS logs_raw_bytes, properties.logs_raw_bytes_dropped AS logs_raw_bytes_dropped, base64Encode(toString(properties.config)) AS config_b64, base64Encode(toString(properties.state)) AS state_b64, properties.logs AS logs FROM events WHERE event = '$exception' AND properties.$exception_issue_id = '<issue-id>' AND timestamp > now() - INTERVAL 90 DAY ORDER BY timestamp DESC LIMIT 5"}
 ```
 
 Use `--json`. An empty result means no event in that window carries that id: widen the window,
