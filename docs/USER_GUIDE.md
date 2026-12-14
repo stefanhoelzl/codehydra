@@ -473,8 +473,10 @@ is easy to spot. Turn this off with `auto-tag.new`.
   seconds. Either way, open files come back, and the agent terminal reopens
   with a new agent that continues the conversation; whatever the agent was
   doing at that moment is interrupted. If the agent from before the reload is
-  still running, CodeHydra stops it, so a workspace never runs two. If the
-  reload does not help, hibernate and wake the workspace.
+  still running, CodeHydra stops it, so a workspace never runs two; when the
+  computer is too busy to check right away (just after waking from a long
+  sleep, say), it keeps trying for about an hour. If the reload does not help,
+  hibernate and wake the workspace.
 
 ### Wakeup scripts
 

@@ -103,6 +103,15 @@ export interface AgentModuleDeps {
 /** How long a replaced agent gets to exit on SIGTERM, then on SIGKILL (ms). */
 const REPLACED_AGENT_TERM_TIMEOUT_MS = 2000;
 const REPLACED_AGENT_KILL_TIMEOUT_MS = 1000;
+/**
+ * When to try again to stop a replaced agent whose stop could not be confirmed
+ * (no process snapshot, or it survived the kill), in ms after the previous
+ * try; the last delay repeats. A resume from a long sleep starves the process
+ * scan for a while, so the first retries back off quickly; about an hour of
+ * tries in all.
+ */
+const REPLACED_AGENT_RETRY_DELAYS_MS = [10_000, 30_000, 60_000, 120_000, 300_000] as const;
+const REPLACED_AGENT_MAX_RETRIES = 15;
 
 /** A workspace's agent terminal, as its "pid" lifecycle event reported it. */
 interface AgentTerminalRecord {
@@ -274,40 +283,53 @@ export function createAgentModule(
    *
    * Usually the previous terminal is gone. A pid that now belongs to a process
    * started after that terminal reported it was reused, and is left alone.
-   * Never throws.
+   *
+   * When the stop cannot be confirmed — no process snapshot (a resume from a
+   * long sleep starves the scan), or the agent survived the kill — it is tried
+   * again later (`retryReplacedAgentStop`): the tracked pid already names the
+   * new terminal, so nothing else would ever stop this agent. Never throws.
    */
   async function stopReplacedAgent(
     workspaceRef: WorkspaceRef,
-    previous: AgentTerminalRecord
+    previous: AgentTerminalRecord,
+    attempt = 0
   ): Promise<void> {
     const log = logger.scoped({ workspace: workspaceRef });
+    // A retry reports at debug level: the first try already warned.
+    const report = attempt === 0 ? log.warn.bind(log) : log.debug.bind(log);
+    let stopped = false;
     try {
       const snapshot = await deps.processRunner.listProcesses();
       if (snapshot === null) {
-        log.warn("Could not check for an agent a previous terminal left running", {
+        report("Could not check for an agent a previous terminal left running", {
           pid: previous.pid,
+          attempt,
         });
-        return;
-      }
-      const entry = snapshot.processes.find((process) => process.pid === previous.pid);
-      if (entry === undefined) return;
-      if (entry.startedAt === null || entry.startedAt > previous.reportedAt) {
-        log.debug("Previous agent terminal's pid now names another process", {
-          pid: previous.pid,
-        });
-        return;
-      }
-      log.warn("Stopping the agent a previous terminal left running", {
-        pid: previous.pid,
-        command: entry.commandLine,
-      });
-      const result = await deps.processRunner.kill(
-        previous.pid,
-        REPLACED_AGENT_TERM_TIMEOUT_MS,
-        REPLACED_AGENT_KILL_TIMEOUT_MS
-      );
-      if (!result.success) {
-        log.warn("Agent a previous terminal left running survived", { pid: previous.pid });
+      } else {
+        const entry = snapshot.processes.find((process) => process.pid === previous.pid);
+        if (entry === undefined) {
+          stopped = true;
+        } else if (entry.startedAt === null || entry.startedAt > previous.reportedAt) {
+          log.debug("Previous agent terminal's pid now names another process", {
+            pid: previous.pid,
+          });
+          stopped = true;
+        } else {
+          log.warn("Stopping the agent a previous terminal left running", {
+            pid: previous.pid,
+            command: entry.commandLine,
+            attempt,
+          });
+          const result = await deps.processRunner.kill(
+            previous.pid,
+            REPLACED_AGENT_TERM_TIMEOUT_MS,
+            REPLACED_AGENT_KILL_TIMEOUT_MS
+          );
+          stopped = result.success;
+          if (!result.success) {
+            log.warn("Agent a previous terminal left running survived", { pid: previous.pid });
+          }
+        }
       }
     } catch (error) {
       log.warn("Failed to stop the agent a previous terminal left running", {
@@ -315,6 +337,43 @@ export function createAgentModule(
         error: getErrorMessage(error),
       });
     }
+    if (!stopped) retryReplacedAgentStop(workspaceRef, previous, attempt + 1);
+  }
+
+  /** Pending retries of `stopReplacedAgent`, by the replaced terminal's pid. */
+  const replacedAgentRetries = new Map<number, ReturnType<typeof setTimeout>>();
+
+  /**
+   * Try `stopReplacedAgent` again after a backoff (`REPLACED_AGENT_RETRY_DELAYS_MS`),
+   * giving up after `REPLACED_AGENT_MAX_RETRIES`. One pending retry per pid.
+   */
+  function retryReplacedAgentStop(
+    workspaceRef: WorkspaceRef,
+    previous: AgentTerminalRecord,
+    attempt: number
+  ): void {
+    if (replacedAgentRetries.has(previous.pid)) return;
+    if (attempt > REPLACED_AGENT_MAX_RETRIES) {
+      logger
+        .scoped({ workspace: workspaceRef })
+        .warn("Gave up stopping the agent a previous terminal left running", {
+          pid: previous.pid,
+        });
+      return;
+    }
+    const delays = REPLACED_AGENT_RETRY_DELAYS_MS;
+    const delay = delays[Math.min(attempt - 1, delays.length - 1)] ?? delays[delays.length - 1];
+    const timer = setTimeout(() => {
+      replacedAgentRetries.delete(previous.pid);
+      void stopReplacedAgent(workspaceRef, previous, attempt);
+    }, delay);
+    replacedAgentRetries.set(previous.pid, timer);
+  }
+
+  /** Cancel every pending `stopReplacedAgent` retry (app shutdown). */
+  function cancelReplacedAgentRetries(): void {
+    for (const timer of replacedAgentRetries.values()) clearTimeout(timer);
+    replacedAgentRetries.clear();
   }
 
   /**
@@ -591,6 +650,7 @@ export function createAgentModule(
       [APP_SHUTDOWN_OPERATION_ID]: {
         stop: {
           handler: async () => {
+            cancelReplacedAgentRetries();
             if (statusChangeCleanup) {
               statusChangeCleanup();
               statusChangeCleanup = null;
