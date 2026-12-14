@@ -8,7 +8,7 @@
  */
 
 import { createMockDispatcher } from "../../intents/lib/dispatcher.test-utils";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { z } from "zod/v4";
 import { Dispatcher } from "../../intents/lib/dispatcher";
 import type { HookContext, Operation, OperationSchemas } from "../../intents/lib/operation";
@@ -1726,14 +1726,90 @@ describe("createAgentModule", () => {
         expect(processRunner.$.killedPids).toEqual([]);
       });
 
-      it("kills nothing when the process scan fails", async () => {
-        const { dispatcher, machine, processRunner } = await setup();
-        await lifecycle(dispatcher, "pid", 100);
-        machine.processes = null;
+      // After a long sleep the process scan times out while every frame reloads:
+      // the replaced agent must still be stopped once a scan succeeds.
+      describe("when its stop cannot be confirmed", () => {
+        beforeEach(() => {
+          vi.useFakeTimers();
+        });
+        afterEach(() => {
+          vi.useRealTimers();
+        });
 
-        await lifecycle(dispatcher, "pid", 200);
+        it("stops it on a retry once the process scan works again", async () => {
+          const { dispatcher, machine, processRunner } = await setup();
+          const startedAt = Date.now() - 60_000;
+          await lifecycle(dispatcher, "pid", 100);
+          machine.processes = null;
 
-        expect(processRunner.$.killedPids).toEqual([]);
+          await lifecycle(dispatcher, "pid", 200);
+          expect(processRunner.$.killedPids).toEqual([]);
+
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(processRunner.$.killedPids).toEqual([]);
+
+          machine.processes = [SHELL(100, startedAt), SHELL(200, Date.now())];
+          await vi.advanceTimersByTimeAsync(30_000);
+          expect(processRunner.$.killedPids).toEqual([100]);
+
+          await vi.advanceTimersByTimeAsync(3_600_000);
+          expect(processRunner.$.killedPids).toEqual([100]);
+        });
+
+        it("tries again when it survived the kill", async () => {
+          const { dispatcher, machine, processRunner } = await setup();
+          machine.processes = [SHELL(100, Date.now() - 60_000)];
+          await lifecycle(dispatcher, "pid", 100);
+          let survives = true;
+          vi.spyOn(processRunner, "kill").mockImplementation(async () =>
+            survives ? { success: false } : { success: true }
+          );
+
+          await lifecycle(dispatcher, "pid", 200);
+          survives = false;
+          await vi.advanceTimersByTimeAsync(10_000);
+          await vi.advanceTimersByTimeAsync(3_600_000);
+
+          expect(vi.mocked(processRunner.kill).mock.calls.map(([pid]) => pid)).toEqual([100, 100]);
+        });
+
+        it("leaves it alone on a retry once its pid names a later process", async () => {
+          const { dispatcher, machine, processRunner } = await setup();
+          await lifecycle(dispatcher, "pid", 100);
+          machine.processes = null;
+          await lifecycle(dispatcher, "pid", 200);
+
+          machine.processes = [SHELL(100, Date.now() + 1)];
+          await vi.advanceTimersByTimeAsync(3_600_000);
+
+          expect(processRunner.$.killedPids).toEqual([]);
+        });
+
+        it("gives up when the process scan keeps failing", async () => {
+          const { dispatcher, machine } = await setup();
+          await lifecycle(dispatcher, "pid", 100);
+          machine.processes = null;
+          await lifecycle(dispatcher, "pid", 200);
+
+          await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+
+          expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it("stops retrying at app shutdown", async () => {
+          const { dispatcher, machine, processRunner } = await setup();
+          await lifecycle(dispatcher, "pid", 100);
+          machine.processes = null;
+          await lifecycle(dispatcher, "pid", 200);
+
+          dispatcher.registerOperation(minimalStop());
+          await dispatcher.dispatch({ type: INTENT_APP_SHUTDOWN, payload: {} });
+          machine.processes = [SHELL(100, Date.now() - 60_000)];
+          await vi.advanceTimersByTimeAsync(3_600_000);
+
+          expect(processRunner.$.killedPids).toEqual([]);
+          expect(vi.getTimerCount()).toBe(0);
+        });
       });
 
       it("kills nothing when the same terminal reports its pid again (adopted)", async () => {
