@@ -80,6 +80,10 @@ import {
   type PreflightHookResult,
 } from "../../intents/delete-workspace";
 import {
+  GET_WORKSPACE_STATUS_OPERATION_ID,
+  type GetStatusHookResult,
+} from "../../intents/get-workspace-status";
+import {
   GET_OPTION_CHOICES_OPERATION_ID,
   type ListChoicesHookResult,
 } from "../../intents/get-option-choices";
@@ -115,6 +119,11 @@ export const SCRATCH_PROJECT_REF: ProjectRef = makeProjectRef(
 /** Whether a project ref is the scratch project's. */
 export function isScratchProject(projectRef: string): boolean {
   return parseProjectRef(projectRef)?.type === SCRATCH_PROJECT_TYPE;
+}
+
+/** "1 file", "5 files". */
+function filesText(count: number): string {
+  return `${count} ${count === 1 ? "file" : "files"}`;
 }
 
 /** The metadata key a workspace's title is kept under. */
@@ -301,6 +310,16 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
         retryTimer.unref?.();
       }
       // Past the last delay: wait for the next creation (see the events below).
+    }
+  }
+
+  /** How many entries a workspace's folder holds: what deleting it loses. */
+  async function fileCount(workspacePath: string): Promise<number> {
+    try {
+      return (await fs.readdir(new Path(workspacePath))).length;
+    } catch {
+      // Gone already: nothing to lose.
+      return 0;
     }
   }
 
@@ -558,23 +577,30 @@ export function createScratchProjectModule(deps: ScratchProjectModuleDeps): Inte
         },
       },
 
+      // What a delete would lose, so the remove dialog warns of it.
+      [GET_WORKSPACE_STATUS_OPERATION_ID]: {
+        get: {
+          handler: async (ctx): Promise<HookOutput<GetStatusHookResult>> => {
+            if (!isScratchProject(projectRefOf(ctx.workspaceRef))) return {};
+            const count = await fileCount(ctx.workspacePath);
+            if (count === 0) return { result: {} };
+            return { result: { statusDescription: `Holds ${filesText(count)}` } };
+          },
+        },
+      },
+
       [DELETE_WORKSPACE_OPERATION_ID]: {
         preflight: {
           handler: async (ctx): Promise<HookOutput<PreflightHookResult>> => {
             if (!isScratchProject(ctx.projectRef)) return {};
-            let count = 0;
-            try {
-              count = (await fs.readdir(new Path(ctx.workspacePath))).length;
-            } catch {
-              // Gone already: nothing to lose.
-            }
+            // Only removing the directory loses files; force is an explicit
+            // teardown and ignoreWarnings the caller's opt-out — a confirmed
+            // remove dialog sets it, so the user's "Remove" goes through.
+            const { removeWorktree, force, ignoreWarnings } = ctx.intent.payload;
+            if (!removeWorktree || force || ignoreWarnings === true) return { result: {} };
+            const count = await fileCount(ctx.workspacePath);
             if (count === 0) return { result: {} };
-            return {
-              result: {
-                blocked: true,
-                reason: `it holds ${count} ${count === 1 ? "file" : "files"}`,
-              },
-            };
+            return { result: { blocked: true, reason: `it holds ${filesText(count)}` } };
           },
         },
         delete: {
