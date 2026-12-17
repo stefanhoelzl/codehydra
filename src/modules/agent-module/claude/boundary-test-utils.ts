@@ -545,6 +545,14 @@ function installFixtures(mock: LLMock, scenario: ScenarioName): void {
       match: { systemMessage: SUBAGENT_SYSTEM_PROMPT },
       response: { content: "Sub-agent done." },
     });
+    // The reply that ends the turn reports a prompt-cache hit, as the real API
+    // does for a conversation this deep. Claude skips the fork after a turn that
+    // read nothing from the cache, and aimock (from 1.57.2) reports the input it
+    // estimates with no cache reads unless a fixture scripts them.
+    mock.addFixture({
+      match: { hasToolResult: true },
+      response: { content: "Done.", usage: { cache_read_input_tokens: 20_000 } },
+    });
   }
 
   // The follow-up turn, and (for `subagent`) the parent's turn after the Agent

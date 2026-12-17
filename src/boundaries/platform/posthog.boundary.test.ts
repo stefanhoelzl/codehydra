@@ -11,7 +11,7 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 import { createPostHogBoundary, type PostHogSdkClient, type PostHogSdkFactory } from "./posthog";
-import { SILENT_LOGGER } from "./logging";
+import { createBehavioralLogger } from "./logging.test-utils";
 
 // ============================================================================
 // Fake SDK client (records calls)
@@ -25,7 +25,7 @@ interface CaptureCall {
 interface ExceptionCall {
   error: unknown;
   distinctId: string | undefined;
-  additionalProperties: Record<string | number, unknown> | undefined;
+  properties: Record<string | number, unknown> | undefined;
 }
 interface IdentifyCall {
   distinctId: string;
@@ -40,17 +40,20 @@ function createFakeSdk(opts?: { failDelivery?: boolean }): {
   flushes: number;
   shutdowns: number;
   shutdownTimeouts: (number | undefined)[];
+  emitError: (error: unknown) => void;
 } {
   const captures: CaptureCall[] = [];
   const exceptions: ExceptionCall[] = [];
   const identifies: IdentifyCall[] = [];
   const shutdownTimeouts: (number | undefined)[] = [];
   const counters = { flushes: 0, shutdowns: 0 };
+  const errorListeners = new Set<(error: unknown) => void>();
 
   const client: PostHogSdkClient = {
     capture: (params) => captures.push(params),
-    captureException: (error, distinctId, additionalProperties) =>
-      exceptions.push({ error, distinctId, additionalProperties }),
+    captureException: (error, options) => {
+      exceptions.push({ error, distinctId: options?.distinctId, properties: options?.properties });
+    },
     identify: (params) => identifies.push(params),
     flush: async () => {
       counters.flushes += 1;
@@ -61,6 +64,10 @@ function createFakeSdk(opts?: { failDelivery?: boolean }): {
       shutdownTimeouts.push(shutdownTimeoutMs);
       if (opts?.failDelivery) throw new Error("Timeout while shutting down PostHog");
     },
+    on: (_event, listener) => {
+      errorListeners.add(listener);
+      return () => errorListeners.delete(listener);
+    },
   };
 
   return {
@@ -69,6 +76,7 @@ function createFakeSdk(opts?: { failDelivery?: boolean }): {
     exceptions,
     identifies,
     shutdownTimeouts,
+    emitError: (error) => errorListeners.forEach((listener) => listener(error)),
     get flushes() {
       return counters.flushes;
     },
@@ -85,13 +93,14 @@ function setup(opts?: { apiKey?: string | undefined; failDelivery?: boolean }) {
     sdkOptions.push(options);
     return fake.client;
   };
+  const logger = createBehavioralLogger();
   const boundary = createPostHogBoundary({
-    logger: SILENT_LOGGER,
+    logger,
     apiKey: opts && "apiKey" in opts ? opts.apiKey : "test-key",
     host: "https://test.posthog.com",
     sdkFactory,
   });
-  return { boundary, fake, sdkOptions, getFactoryCalls: () => sdkOptions.length };
+  return { boundary, fake, logger, sdkOptions, getFactoryCalls: () => sdkOptions.length };
 }
 
 // ============================================================================
@@ -145,7 +154,7 @@ describe("PostHogBoundary", () => {
     expect(env.fake.exceptions).toHaveLength(1);
     expect(env.fake.exceptions[0]!.error).toBe(err);
     expect(env.fake.exceptions[0]!.distinctId).toBe("id-1");
-    expect(env.fake.exceptions[0]!.additionalProperties).toEqual({ version: "1.0.0", logs: "abc" });
+    expect(env.fake.exceptions[0]!.properties).toEqual({ version: "1.0.0", logs: "abc" });
   });
 
   it("uses an anonymous distinctId for captureException() when none configured", () => {
@@ -218,11 +227,25 @@ describe("PostHogBoundary", () => {
 
     const options = env.sdkOptions[0]!;
     expect(options.host).toBe("https://test.posthog.com");
-    // Well under the SDK defaults (10s / 3 retries / 3s apart), which let a
-    // single flush on a dead network run for ~40s.
+    // Well under the SDK defaults (10s / 3 retries), which let a single flush
+    // on a dead network run for ~40s.
     expect(options.requestTimeout).toBeLessThanOrEqual(5_000);
     expect(options.fetchRetryCount).toBeLessThanOrEqual(2);
-    expect(options.fetchRetryDelay).toBeLessThanOrEqual(3_000);
+  });
+
+  it("logs a delivery failure the SDK reports on its error event", () => {
+    env.boundary.configure({ distinctId: "id-1" });
+    env.boundary.capture("evt");
+
+    env.fake.emitError(new Error("PostHog capture failed"));
+
+    expect(env.logger.getMessagesByLevel("warn")).toEqual([
+      {
+        level: "warn",
+        message: "PostHog delivery failed",
+        context: { op: "send", error: "PostHog capture failed" },
+      },
+    ]);
   });
 
   it("flush() swallows a delivery failure instead of rejecting its caller", async () => {

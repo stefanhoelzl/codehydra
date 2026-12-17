@@ -165,8 +165,10 @@
       {:else if meta !== ""}
         <span
           class="meta"
-          title={age === null ? undefined : `Hibernated ${age.relative} (${age.date})`}>{meta}</span
+          title={age === null ? undefined : `Hibernated ${age.relative} (${age.date})`}
         >
+          {meta}
+        </span>
       {/if}
       <span class="enter"><kbd>↵</kbd></span>
       {#if row.secretsMissing !== undefined}
@@ -196,17 +198,18 @@
             {#if row.subtitleIcon !== undefined}<SidebarIcon
                 name={row.subtitleIcon}
                 class="sm"
-              />{/if}<span class="mono"
-              ><Highlighted text={row.subtitle ?? row.name} {query} /></span
-            >
+              />{/if}<span class="mono">
+              <Highlighted text={row.subtitle ?? row.name} {query} />
+            </span>
           {/if}
           {#each row.tags as tag (tag.name)}
             <span
               class="tagp"
               style:--c={tag.color ?? "var(--ch-sb-fg-3)"}
               title={tag.description ?? undefined}
-              ><Highlighted text={tag.label ?? tag.name} {query} /></span
             >
+              <Highlighted text={tag.label ?? tag.name} {query} />
+            </span>
           {/each}
         </span>
         {#if processBadge !== null}<span class="proc">{processBadge}</span>{/if}

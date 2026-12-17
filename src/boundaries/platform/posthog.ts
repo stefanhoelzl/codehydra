@@ -42,8 +42,7 @@ export interface PostHogSdkClient {
 
   captureException(
     error: unknown,
-    distinctId?: string,
-    additionalProperties?: Record<string | number, unknown>
+    options?: { distinctId?: string; properties?: Record<string | number, unknown> }
   ): void;
 
   identify(params: { distinctId: string; properties: Record<string, unknown> }): void;
@@ -51,6 +50,12 @@ export interface PostHogSdkClient {
   flush(): Promise<void>;
 
   shutdown(shutdownTimeoutMs?: number): Promise<void>;
+
+  /**
+   * Subscribe to the SDK's events. Every delivery failure arrives on `"error"`:
+   * `flush()` and `shutdown()` resolve even when nothing was delivered.
+   */
+  on(event: "error", listener: (error: unknown) => void): () => void;
 }
 
 /** SDK construction options. See the tuning constants below for the rationale. */
@@ -58,7 +63,6 @@ export interface PostHogSdkOptions {
   readonly host: string;
   readonly requestTimeout: number;
   readonly fetchRetryCount: number;
-  readonly fetchRetryDelay: number;
 }
 
 /** Creates the low-level SDK client. Injected for testability. */
@@ -102,17 +106,16 @@ export interface PostHogBoundary {
 /** Default PostHog host (EU region). */
 const DEFAULT_HOST = "https://eu.posthog.com";
 
-// Network tuning. The SDK defaults (10s per request, 3 retries, 3s apart) mean a
-// single flush on an unreachable network can occupy ~40s — long enough to stall
-// the awaited paths (bug report delivery) and app quit. These bound it to ~19s
-// worst case while still surviving a brief blip.
+// Network tuning. The SDK defaults (10s per request, 3 retries) mean a single
+// flush on an unreachable network can occupy ~40s — long enough to stall the
+// awaited paths (bug report delivery) and app quit. These bound it to ~16s worst
+// case (3 attempts, with the SDK's own backoff of 100ms doubling between them)
+// while still surviving a brief blip.
 
 /** Per-request timeout. SDK default: 10s. */
 const REQUEST_TIMEOUT_MS = 5_000;
 /** Retries after the first attempt. SDK default: 3. */
 const FETCH_RETRY_COUNT = 2;
-/** Delay between retries. SDK default: 3s. */
-const FETCH_RETRY_DELAY_MS = 2_000;
 /**
  * Cap on the flush-and-close at exit. SDK default: 30s — an offline machine
  * would hold the "stop" hook (and therefore the quit) open for all of it.
@@ -155,18 +158,19 @@ export function createPostHogBoundary(deps: PostHogBoundaryDeps): PostHogBoundar
       host,
       requestTimeout: REQUEST_TIMEOUT_MS,
       fetchRetryCount: FETCH_RETRY_COUNT,
-      fetchRetryDelay: FETCH_RETRY_DELAY_MS,
     });
+    client.on("error", (error) => logSendFailure("send", error));
     deps.logger.debug("PostHog client created", { host });
     return client;
   }
 
   /**
-   * Telemetry delivery failures are logged, never propagated. The SDK also
-   * console.errors them itself (hardcoded, not overridable), which bypasses the
-   * log file — this is what makes them show up in `log.output=file` runs.
+   * Telemetry delivery failures are logged, never propagated. The SDK reports
+   * them on its `"error"` event (without a listener it console.errors them,
+   * which bypasses the log file) — this is what makes them show up in
+   * `log.output=file` runs.
    */
-  function logSendFailure(op: "flush" | "shutdown", error: unknown): void {
+  function logSendFailure(op: "send" | "flush" | "shutdown", error: unknown): void {
     deps.logger.warn("PostHog delivery failed", {
       op,
       error: getErrorMessage(error),
@@ -195,7 +199,7 @@ export function createPostHogBoundary(deps: PostHogBoundaryDeps): PostHogBoundar
       // Anonymous id when none configured: a forced report (user bug report with
       // telemetry disabled, so no persisted id) should still carry an identity.
       const id = distinctId ?? randomUUID();
-      c.captureException(error, id, { ...commonProps, ...properties });
+      c.captureException(error, { distinctId: id, properties: { ...commonProps, ...properties } });
     },
 
     identify(properties): void {
@@ -212,8 +216,8 @@ export function createPostHogBoundary(deps: PostHogBoundaryDeps): PostHogBoundar
         await client.flush();
       } catch (error) {
         // A sink must never fail its caller: an unreachable PostHog (offline,
-        // captive portal, blocked egress) is expected. Unsent events stay
-        // queued for the next flush.
+        // captive portal, blocked egress) is expected. The SDK reports delivery
+        // failures on its "error" event; this catches anything else it throws.
         logSendFailure("flush", error);
       }
     },
