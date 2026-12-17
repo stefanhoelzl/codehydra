@@ -83,14 +83,17 @@ async function appFlags(options: LaunchAppOptions): Promise<string[]> {
   // CI deviates from a real user's launch.
   if (mode() === "packaged" && process.platform === "linux") flags.push("--no-sandbox");
 
+  // The display backend goes on the real command line: Electron picks it before any
+  // app code runs, so `--electron.flags` (applied from the main process) cannot set it.
   if (process.env.CH_E2E_HEADLESS) {
     // Opt-in for local runs without any display at all.
-    flags.push("--electron.flags=--ozone-platform=headless --disable-gpu");
+    flags.push("--ozone-platform=headless", "--electron.flags=--disable-gpu");
   } else if (process.platform === "linux") {
     // Pin X11 so the app honors DISPLAY (xvfb's). Ozone otherwise auto-detects, and on a
     // Wayland desktop it takes the Wayland socket and throws a real window on the
-    // developer's screen, ignoring xvfb entirely.
-    flags.push("--electron.flags=--ozone-platform=x11");
+    // developer's screen, ignoring xvfb entirely — where it never gets focus, so every
+    // workspace stays "finished since your last visit".
+    flags.push("--ozone-platform=x11");
   }
 
   const extra = typeof options.extraArgs === "function" ? options.extraArgs() : options.extraArgs;
