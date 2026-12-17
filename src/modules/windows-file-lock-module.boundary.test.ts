@@ -26,7 +26,6 @@ import {
 import { isProcessRunning, nativeAddon } from "../boundaries/platform/process.boundary-test-utils";
 import { SILENT_LOGGER, createMockLogger } from "../boundaries/platform/logging";
 import { Path } from "../utils/path/path";
-import { delay } from "@shared/test-fixtures";
 
 const isWindows = process.platform === "win32";
 
@@ -39,7 +38,16 @@ const isWindows = process.platform === "win32";
  * out of time.
  */
 const SCAN_TIMEOUT = 20000;
-const TEST_TIMEOUT = 30000;
+
+/**
+ * Budget for the locker PowerShell to start and take its lock. Unloaded it
+ * takes ~0.3s; on a windows-2025 runner with 16 busy loops on its 4 cores it
+ * took 9.5–13s.
+ */
+const LOCK_TIMEOUT = 20000;
+
+/** Covers the locker spawn and the scan, each with its own budget, plus slack. */
+const TEST_TIMEOUT = 45000;
 
 describe.skipIf(!isWindows)("WindowsFileLockModule functions (boundary)", () => {
   let tempDir: string;
@@ -82,18 +90,49 @@ describe.skipIf(!isWindows)("WindowsFileLockModule functions (boundary)", () => 
   });
 
   /**
-   * Spawn a PowerShell process that holds an exclusive file lock.
-   * Returns the process and waits for it to signal it has acquired the lock.
+   * Whether another process holds `lockedFile` exclusively: opening it fails
+   * with a sharing violation, which libuv reports as EBUSY.
+   */
+  async function isFileLocked(): Promise<boolean> {
+    try {
+      const handle = await fs.open(lockedFile, "r+");
+      await handle.close();
+      return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EBUSY") {
+        return true;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Spawn a PowerShell process that holds an exclusive file lock, and return
+   * once the lock is actually held.
    *
    * Uses .NET FileStream with FileShare.None to create an exclusive lock
    * that Windows Restart Manager API can reliably detect.
+   *
+   * Readiness is probed on the file itself, not on the locker's output:
+   * `SpawnedProcess.wait(timeout)` returns no output while the process runs,
+   * so a "LOCKED" handshake never fired, the wait always ran out, and the
+   * tests only passed when PowerShell happened to open the file in time — a
+   * cold start on a loaded CI runner sometimes did not.
    */
   async function spawnFileLockingProcess(): Promise<{ proc: SpawnedProcess; pid: number }> {
     // PowerShell script that opens a file with exclusive lock
-    // Uses FileShare.None to ensure no other process can access the file
+    // Uses FileShare.None to ensure no other process can access the file.
+    // The open is retried: FileShare.None fails while any other handle is
+    // open, and isFileLocked() briefly holds one each time it probes.
+    // 'LOCKED' stays in the script: the detection test asserts the command
+    // line carries the script text.
     const escapedPath = lockedFile.replace(/'/g, "''");
     const script = `
-      $file = [System.IO.File]::Open('${escapedPath}', 'Open', 'ReadWrite', 'None')
+      $file = $null
+      while ($null -eq $file) {
+        try { $file = [System.IO.File]::Open('${escapedPath}', 'Open', 'ReadWrite', 'None') }
+        catch { Start-Sleep -Milliseconds 20 }
+      }
       Write-Host 'LOCKED'
       while ($true) { Start-Sleep -Seconds 1 }
     `;
@@ -110,25 +149,18 @@ describe.skipIf(!isWindows)("WindowsFileLockModule functions (boundary)", () => 
       throw new Error("Failed to get PID from spawned process");
     }
 
-    // Wait for "LOCKED" message indicating file is locked
-    // Poll for stdout content with timeout
-    const startTime = Date.now();
-    const maxWait = 5000;
-
-    while (Date.now() - startTime < maxWait) {
+    const deadline = Date.now() + LOCK_TIMEOUT;
+    while (!(await isFileLocked())) {
       const result = await lockingProcess.wait(100);
-      if (result.stdout.includes("LOCKED")) {
-        break;
-      }
-      if (!result.running && result.exitCode !== null) {
+      if (!result.running) {
         throw new Error(
           `Locking process exited early with code ${result.exitCode}: ${result.stderr}`
         );
       }
+      if (Date.now() > deadline) {
+        throw new Error(`Locking process did not lock the file within ${LOCK_TIMEOUT}ms`);
+      }
     }
-
-    // Give the OS a moment to fully register the handle
-    await delay(500);
 
     return { proc: lockingProcess, pid: lockingPid };
   }
