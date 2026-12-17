@@ -502,22 +502,35 @@ export async function expandSidebarOn(ui: Page): Promise<void> {
   // overlay holds the UI is not eligible to expand, and a synthetic enter
   // brings no mousemove to arm it again.
   //
-  // The budget is a count of enters, not a wall-clock deadline. The evaluate's
-  // timeout bounds only finding the element, not the round trip, and on an
-  // overloaded machine (a workspace's IDE and agent starting) that round trip
-  // has taken 15s. A deadline then ran out while the one enter was still in
-  // flight, and its 1s check was the only one it got, though the enter had
-  // taken. Counted, every enter gets its check, however slow the app answers.
+  // The budget is a count of enters, not a wall-clock deadline, and no timeout
+  // here is shorter than the renderer takes to answer. Right after a workspace's
+  // IDE loads, an overloaded machine (a Windows runner: the workbench, extension
+  // host, agent and plugin scripts all starting) leaves the UI renderer seconds
+  // behind — a bare evaluate has taken 11s, while the main process answered in
+  // 0.2s and the renderer's own JS sat idle — and it stays that slow for 10-20s.
+  // Finding the element is itself a round trip to that renderer, so a 1s bound
+  // on the enter failed every time without ever sending it, and fifteen of them
+  // ran out before the renderer caught up. So the enter waits for the renderer
+  // (up to a minute), and the expansion check gets as long as the enter took
+  // (twice over: the arm delay, main's echo, the re-render) on top of 1s.
   const ENTERS = 15;
   for (let enter = 1; ; enter++) {
+    // A real MouseEvent, at the window's left edge, as a pointer arriving. Not
+    // retried: a renderer that does not answer in a minute will not answer the
+    // next enter either.
+    const sent = Date.now();
     try {
-      // A real MouseEvent, at the window's left edge, as a pointer arriving.
       await nav.evaluate(
         (el) => el.dispatchEvent(new MouseEvent("mouseenter", { clientX: 0, clientY: 100 })),
         undefined,
-        { timeout: 1_000 }
+        { timeout: 60_000 }
       );
-      await expanded.waitFor({ state: "attached", timeout: 1_000 });
+    } catch (error) {
+      throw new Error("the sidebar could not be entered", { cause: error });
+    }
+    const roundTrip = Date.now() - sent;
+    try {
+      await expanded.waitFor({ state: "attached", timeout: 1_000 + 2 * roundTrip });
       break;
     } catch (error) {
       if (enter >= ENTERS) {
