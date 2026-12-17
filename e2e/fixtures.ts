@@ -584,13 +584,19 @@ export async function expandSidebar(ui: Page): Promise<void> {
 
 export async function collapseSidebar(ui: Page): Promise<void> {
   // Out through the right edge, as a pointer leaving for the workspace would.
-  await ui.locator("nav.sidebar").evaluate((el) =>
-    el.dispatchEvent(
-      new MouseEvent("mouseleave", {
-        clientX: el.getBoundingClientRect().right + 1,
-        clientY: 100,
-      })
-    )
+  // A minute, not the default 15s: right after a workspace's IDE loads, a
+  // Windows runner has left the UI renderer unanswering for longer than that
+  // (see expandSidebarOn).
+  await ui.locator("nav.sidebar").evaluate(
+    (el) =>
+      el.dispatchEvent(
+        new MouseEvent("mouseleave", {
+          clientX: el.getBoundingClientRect().right + 1,
+          clientY: 100,
+        })
+      ),
+    undefined,
+    { timeout: 60_000 }
   );
 }
 
