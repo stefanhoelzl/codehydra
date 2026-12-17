@@ -170,11 +170,6 @@ export default defineConfig({
           setupFiles: ["./src/test/setup.ts", "./src/test/setup-matchers.ts"],
           pool: "forks",
         },
-        resolve: {
-          alias: {
-            $lib: resolve("./extensions/markdown-review-editor/src/lib"),
-          },
-        },
       },
     ],
   },

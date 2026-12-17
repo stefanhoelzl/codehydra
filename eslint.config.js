@@ -306,15 +306,5 @@ export default tseslint.config(
         ...NO_ERROR_TEXT_MATCH,
       ],
     },
-  },
-  // markdown-review-editor CommentEditor.svelte - specific overrides
-  {
-    files: ["extensions/markdown-review-editor/src/lib/components/CommentEditor.svelte"],
-    rules: {
-      // @html is used intentionally for rendering trusted markdown content from user's own files
-      "svelte/no-at-html-tags": "off",
-      // $state + $effect pattern is valid for controlled inputs (requires Svelte 5.25+ for writable derived)
-      "svelte/prefer-writable-derived": "off",
-    },
   }
 );

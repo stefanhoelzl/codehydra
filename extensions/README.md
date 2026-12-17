@@ -2,11 +2,6 @@
 
 This directory contains the source code for VS Code extensions used by CodeHydra.
 
-> **`markdown-review-editor` talks OpenCode's 1.x server API only** (`@opencode-ai/sdk`).
-> It does not work against OpenCode 2 servers yet — its `opencode-handler.ts` needs
-> porting to `@opencode/client` (plus the server password and `location` scoping), the
-> same migration the app's own client went through (`src/modules/agent-module/opencode/wire-v2.ts`).
-
 ## Directory Structure
 
 ```
@@ -21,15 +16,6 @@ extensions/
 │   ├── package.json          # Extension manifest
 │   ├── api.d.ts              # TypeScript declarations for third-party use
 │   └── vite.config.ts        # Vite build configuration
-├── markdown-review-editor/   # AI-assisted markdown review editor
-│   ├── package.json          # Extension manifest
-│   ├── src/                  # TypeScript source
-│   │   ├── extension/        # VS Code extension host code
-│   │   ├── webview/          # Svelte webview entry
-│   │   └── lib/              # Shared components and utilities
-│   ├── tests/                # Vitest unit tests
-│   ├── vite.config.ts        # Webview build configuration
-│   └── tsconfig.json         # TypeScript configuration
 ├── browser/                  # CodeHydra's browser: a webview tab per page
 │   ├── src/
 │   │   ├── extension.ts      # Commands, panels, restore (VS Code API)
