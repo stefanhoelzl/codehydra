@@ -198,16 +198,20 @@
         class="ib hov"
         data-act="closeproj"
         title="Close project"
-        aria-label="Close project"><SidebarIcon name="trash" /></button
+        aria-label="Close project"
       >
+        <SidebarIcon name="trash" />
+      </button>
     {/if}
     <button
       type="button"
       class="ib"
       data-act="newin"
       title={`New workspace in ${project.name}`}
-      aria-label={`New workspace in ${project.name}`}><SidebarIcon name="plus" /></button
+      aria-label={`New workspace in ${project.name}`}
     >
+      <SidebarIcon name="plus" />
+    </button>
     <SidebarIcon name="chev" class="chev" />
   </div>
   <div class="body-wrap" class:open={folds.bodyOpen}>

@@ -796,8 +796,10 @@
         onclick={() => {
           if (view.find !== null) endFind();
           api.emitEvent({ kind: "open-new-workspace", projectId: null });
-        }}><SidebarIcon name="plus" /></button
+        }}
       >
+        <SidebarIcon name="plus" />
+      </button>
       <span class="vsep"></span>
       <button
         type="button"
@@ -810,8 +812,10 @@
           api.emitEvent({
             kind: "set-sidebar-process-summary",
             mode: processOn ? "off" : processLevel,
-          })}><SidebarIcon name="pulse" /></button
+          })}
       >
+        <SidebarIcon name="pulse" />
+      </button>
       <button
         type="button"
         class="ib"
@@ -821,8 +825,9 @@
         aria-pressed={docked}
         onclick={() =>
           api.emitEvent({ kind: "set-sidebar-mode", mode: docked ? "overlay" : "docked" })}
-        ><SidebarIcon name={docked ? "docked" : "undocked"} /></button
       >
+        <SidebarIcon name={docked ? "docked" : "undocked"} />
+      </button>
       <button
         type="button"
         class="ib"
@@ -831,42 +836,49 @@
         aria-label={silent ? "Unmute chime" : "Mute chime"}
         aria-pressed={!silent}
         onclick={() => api.emitEvent({ kind: "set-silent", silent: !silent })}
-        ><SidebarIcon name={silent ? "speaker-muted" : "speaker"} /></button
       >
+        <SidebarIcon name={silent ? "speaker-muted" : "speaker"} />
+      </button>
       <button
         type="button"
         class="ib"
         title="Settings (Alt+X, S)"
         aria-label="Settings"
-        onclick={() => api.emitEvent({ kind: "open-settings" })}><SidebarIcon name="gear" /></button
+        onclick={() => api.emitEvent({ kind: "open-settings" })}
       >
+        <SidebarIcon name="gear" />
+      </button>
       <button
         type="button"
         class="ib"
         title="Help"
         aria-label="Help"
-        onclick={() => api.emitEvent({ kind: "open-help" })}><SidebarIcon name="help" /></button
+        onclick={() => api.emitEvent({ kind: "open-help" })}
       >
+        <SidebarIcon name="help" />
+      </button>
     </div>
 
     <div class="rail" aria-hidden="true">
       {#if split.inactive.length > 0}
         <div class="rgrp inactive" title={`${split.inactive.length} inactive projects`}>
-          <span class="r-ws"
-            ><span class="moon"><SidebarIcon name="moon" /></span>{#if inactiveAsks}<span class="rn"
-              ></span>{/if}</span
-          >
+          <span class="r-ws">
+            <span class="moon"><SidebarIcon name="moon" /></span>{#if inactiveAsks}<span class="rn"
+              ></span>{/if}
+          </span>
         </div>
       {/if}
       {#each railGroups as group (group.project.id)}
         <div class="rgrp">
-          <span class="r-ws"
-            ><span
+          <span class="r-ws">
+            <span
               class="mono-av"
               style:--pc={projectColor(group.project.colorIndex)}
-              title={group.project.name}>{group.project.name.slice(0, 1).toUpperCase()}</span
-            >{#if group.offRail}<span class="rn"></span>{/if}</span
-          >
+              title={group.project.name}
+            >
+              {group.project.name.slice(0, 1).toUpperCase()}
+            </span>{#if group.offRail}<span class="rn"></span>{/if}
+          </span>
           {#each group.shown as row (row.key)}
             {@const glyph = rowGlyph(row)}
             <div class="r-ws" class:active={row.active}>
@@ -874,9 +886,9 @@
               {:else if glyph === "idle"}<span class="dot idle" class:fresh={row.fresh}></span>
               {:else if glyph === "none"}<span class="dot none"></span>
               {:else if glyph === "pending"}<Spinner class="pending" />
-              {:else if glyph === "failed"}<span class="failed-icon"
-                  ><SidebarIcon name="warn" /></span
-                >
+              {:else if glyph === "failed"}<span class="failed-icon">
+                  <SidebarIcon name="warn" />
+                </span>
               {:else}<span class="moon"><SidebarIcon name="moon" /></span>{/if}
               {#if rowQuestions(notifications, row.key).length > 0}<span class="rn"></span>{/if}
             </div>

@@ -21,16 +21,16 @@
 
 {#if counts.busy > 0}<i><Spinner tone="busy" small {still} />{counts.busy}</i>{/if}
 {#if counts.loading > 0}<i class="loading"><Spinner small {still} />{counts.loading}</i>{/if}
-{#if counts.idle > 0}<i
-    ><span class="dot idle" class:fresh={counts.freshIdle > 0}></span>{counts.idle}</i
-  >{/if}
+{#if counts.idle > 0}<i>
+    <span class="dot idle" class:fresh={counts.freshIdle > 0}></span>{counts.idle}
+  </i>{/if}
 {#if counts.noAgent > 0}<i class="none"><span class="dot"></span>{counts.noAgent}</i>{/if}
-{#if counts.hibernated > 0}<i class="hib"
-    ><SidebarIcon name="moon" size={11} />{counts.hibernated}</i
-  >{/if}
-{#if counts.automated > 0}<i class="auto"
-    ><SidebarIcon name="alarm" size={11} />{counts.automated}</i
-  >{/if}
+{#if counts.hibernated > 0}<i class="hib">
+    <SidebarIcon name="moon" size={11} />{counts.hibernated}
+  </i>{/if}
+{#if counts.automated > 0}<i class="auto">
+    <SidebarIcon name="alarm" size={11} />{counts.automated}
+  </i>{/if}
 
 <style>
   i {

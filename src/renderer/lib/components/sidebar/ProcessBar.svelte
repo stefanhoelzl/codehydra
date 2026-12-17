@@ -173,20 +173,19 @@
 
 {#snippet numbers(summary: UiProcessSummary | undefined, icons: boolean)}
   {@const parts = processBadgeParts(summary)}
-  <span class="nums"
-    ><span class="pm" data-part="cpu"
-      >{#if icons}<SidebarIcon name="cpu" size={12} />{/if}<span class="v cpu">{parts.cpu}</span
-      ></span
-    ><span class="pm" data-part="memory"
-      >{#if icons}<SidebarIcon name="memory" size={12} />{/if}<span class="v mem"
-        >{parts.memory}</span
-      ></span
-    ><span class="pm" data-part="count"
-      >{#if icons}<SidebarIcon name="processes" size={12} />{/if}<span class="v cnt"
-        >{parts.count}</span
-      ></span
-    ></span
-  >
+  <span class="nums">
+    <span class="pm" data-part="cpu">
+      {#if icons}<SidebarIcon name="cpu" size={12} />{/if}<span class="v cpu">{parts.cpu}</span>
+    </span><span class="pm" data-part="memory">
+      {#if icons}<SidebarIcon name="memory" size={12} />{/if}<span class="v mem">
+        {parts.memory}
+      </span>
+    </span><span class="pm" data-part="count">
+      {#if icons}<SidebarIcon name="processes" size={12} />{/if}<span class="v cnt">
+        {parts.count}
+      </span>
+    </span>
+  </span>
 {/snippet}
 
 {#snippet group(
@@ -215,9 +214,9 @@
       }
     }}
   >
-    <span class="tw" class:open class:none={!hasChildren}
-      ><SidebarIcon name="chev" size={10} /></span
-    >
+    <span class="tw" class:open class:none={!hasChildren}>
+      <SidebarIcon name="chev" size={10} />
+    </span>
     <span class="lbl">{label}</span>
     {@render numbers(summary, false)}
   </div>
@@ -248,9 +247,9 @@
       if (confirming === key) confirming = null;
     }}
   >
-    <span class="tw" class:open class:none={!hasChildren}
-      ><SidebarIcon name="chev" size={10} /></span
-    >
+    <span class="tw" class:open class:none={!hasChildren}>
+      <SidebarIcon name="chev" size={10} />
+    </span>
     <span class="lbl">{node.name}<span class="pid">{node.pid}</span></span>
     {#if killable}
       <button
@@ -265,8 +264,9 @@
           event.stopPropagation();
           kill(node);
         }}
-        >{#if confirming === key}Kill?{:else}<SidebarIcon name="close" size={10} />{/if}</button
       >
+        {#if confirming === key}Kill?{:else}<SidebarIcon name="close" size={10} />{/if}
+      </button>
     {/if}
     {@render numbers(node.subtree, false)}
   </div>
@@ -364,8 +364,9 @@
           aria-label={option.label}
           aria-pressed={level === option.level}
           onclick={() => api.emitEvent({ kind: "set-sidebar-process-summary", mode: option.level })}
-          ><SidebarIcon name={option.icon} size={14} /></button
         >
+          <SidebarIcon name={option.icon} size={14} />
+        </button>
       {/each}
     </div>
     <span class="proc" title={totalTip} aria-label={totalTip}>

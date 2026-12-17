@@ -8,7 +8,7 @@ import {
   type SimpleGit,
   type SimpleGitOptions,
 } from "simple-git";
-import { vulnerabilityCheck } from "@simple-git/argv-parser";
+import { parseEnv } from "@simple-git/argv-parser";
 import { GitError, getErrorMessage } from "../../shared/errors/service-errors";
 import type { IGitClient, CloneProgressCallback } from "./git-client";
 import type { BranchInfo, StatusResult, WorktreeInfo } from "./git-types";
@@ -50,7 +50,10 @@ function gitEnvironment(additions: Readonly<Record<string, string>> = {}): {
   }
   Object.assign(env, additions);
   const unsafe = Object.fromEntries(
-    vulnerabilityCheck([], env).map((vulnerability) => [vulnerability.category, true])
+    parseEnv(env, process.env).vulnerabilities.map((vulnerability) => [
+      vulnerability.category,
+      true,
+    ])
   );
   return { env, allowEnvironment: Object.keys(env), unsafe };
 }
@@ -111,11 +114,21 @@ export class SimpleGitClient implements IGitClient {
   /**
    * Create a simple-git instance for a given path.
    * Accepts Path and converts to native format for simple-git.
+   *
+   * `allowConfig` names the config keys the call writes that are not on
+   * simple-git's list of keys safe to set from untrusted input (our own
+   * `branch.<name>.*` keys, a clone's `remote.origin.fetch`): it warns about
+   * each unlisted write, and its next major version blocks them.
    */
-  private getGit(basePath: Path, additions?: Readonly<Record<string, string>>): SimpleGit {
+  private getGit(
+    basePath: Path,
+    additions?: Readonly<Record<string, string>>,
+    allowConfig: readonly string[] = []
+  ): SimpleGit {
     const { env, ...guard } = gitEnvironment(additions);
     const options: Partial<SimpleGitOptions> = {
       ...guard,
+      allowConfig,
       baseDir: basePath.toNative(),
       binary: "git",
       maxConcurrentProcesses: 6,
@@ -547,8 +560,8 @@ export class SimpleGitClient implements IGitClient {
   async setBranchConfig(repoPath: Path, branch: string, key: string, value: string): Promise<void> {
     return this.serializeConfigWrite(() =>
       this.wrapGitOperation(async () => {
-        const git = this.getGit(repoPath);
         const configKey = `branch.${branch}.${key}`;
+        const git = this.getGit(repoPath, undefined, [configKey]);
         await git.raw(["config", configKey, value]);
       }, `Failed to set branch config branch.${branch}.${key}`)
     );
@@ -557,8 +570,8 @@ export class SimpleGitClient implements IGitClient {
   async unsetBranchConfig(repoPath: Path, branch: string, key: string): Promise<void> {
     return this.serializeConfigWrite(async () => {
       try {
-        const git = this.getGit(repoPath);
         const configKey = `branch.${branch}.${key}`;
+        const git = this.getGit(repoPath, undefined, [configKey]);
         await git.raw(["config", "--local", "--unset", configKey]);
       } catch (error: unknown) {
         // Exit code 5 means key doesn't exist - that's OK for unset. Outside a
@@ -575,7 +588,7 @@ export class SimpleGitClient implements IGitClient {
   async removeConfigSection(repoPath: Path, section: string): Promise<void> {
     return this.serializeConfigWrite(() =>
       this.wrapGitOperation(async () => {
-        const git = this.getGit(repoPath);
+        const git = this.getGit(repoPath, undefined, [section]);
         await git.raw(["config", "--local", "--remove-section", section]);
       }, `Failed to remove config section ${section}`)
     );
@@ -618,7 +631,7 @@ export class SimpleGitClient implements IGitClient {
       // Set up remote tracking for the bare clone
       // By default, bare clones don't have remote-tracking branches (refs/remotes/origin/*)
       // We configure fetch to create them so branches show up under "Remote Branches" in UI
-      const bareGit = this.getGit(targetPath);
+      const bareGit = this.getGit(targetPath, undefined, ["remote.origin.fetch"]);
       await bareGit.addConfig("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
       await bareGit.fetch(["origin"]);
 

@@ -16,8 +16,9 @@
   const parts = $derived(highlightParts(text, query));
 </script>
 
-{#each parts as part, index (index)}{#if part.marked}<mark>{part.text}</mark
-    >{:else}{part.text}{/if}{/each}
+{#each parts as part, index (index)}{#if part.marked}<mark>
+      {part.text}
+    </mark>{:else}{part.text}{/if}{/each}
 
 <style>
   mark {

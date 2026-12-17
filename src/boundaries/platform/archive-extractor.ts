@@ -6,8 +6,6 @@ import * as tar from "tar";
 import yauzl from "yauzl";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import * as zlib from "node:zlib";
 import { ArchiveError, getErrorMessage } from "../../shared/errors/service-errors.js";
 import { errorCode } from "../../shared/error-utils.js";
@@ -95,18 +93,19 @@ export class TarExtractor implements ArchiveExtractor {
     try {
       await fs.promises.mkdir(destPath, { recursive: true });
       // Stream from disk so we can count compressed bytes consumed against the
-      // archive's total size. `tar.extract` with no `file` returns a writable
-      // Unpack stream; pipeline waits for all entries to be written to disk.
+      // archive's total size. tar reads the chunks as `input` and resolves once
+      // every entry is written to disk.
       const { size: total } = await fs.promises.stat(archivePath);
-      let processed = 0;
-      const counter = new Transform({
-        transform(chunk: Buffer, _enc, cb): void {
-          processed += chunk.length;
+      async function* countedChunks(): AsyncGenerator<Uint8Array> {
+        let processed = 0;
+        for await (const chunk of fs.createReadStream(archivePath)) {
+          const bytes = chunk as Buffer;
+          processed += bytes.length;
           onProgress?.(processed, total);
-          cb(null, chunk);
-        },
-      });
-      await pipeline(fs.createReadStream(archivePath), counter, tar.extract({ cwd: destPath }));
+          yield bytes;
+        }
+      }
+      await tar.extract({ input: countedChunks(), cwd: destPath });
     } catch (error) {
       throw mapExtractionFailure(error, archivePath, destPath, isTarFormatError);
     }

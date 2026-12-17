@@ -181,16 +181,20 @@
           class="ib hov"
           data-act="closeproj"
           title="Close project"
-          aria-label={`Close project ${project.name}`}><SidebarIcon name="trash" /></button
+          aria-label={`Close project ${project.name}`}
         >
+          <SidebarIcon name="trash" />
+        </button>
       {/if}
       <button
         type="button"
         class="ib plus"
         data-act="newin"
         title={`New workspace in ${project.name}`}
-        aria-label={`New workspace in ${project.name}`}><SidebarIcon name="plus" /></button
+        aria-label={`New workspace in ${project.name}`}
       >
+        <SidebarIcon name="plus" />
+      </button>
     </div>
     {#if sleepers}
       {#snippet row(ws: UiWorkspaceRow)}{@render rowFold(shown, ws)}{/snippet}

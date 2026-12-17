@@ -98,6 +98,12 @@ export function codehydraDefaults(options: CodehydraDefaultsOptions = {}): ViteP
                 if (log.code === "INVALID_ANNOTATION" && log.message?.includes("node_modules")) {
                   return;
                 }
+                // Allow Rolldown's build-time report ("JavaScript callbacks ran for 3.9s of the
+                // 4.2s build"): it measures the machine's load, not the code, so failing on it
+                // fails a build at random
+                if (log.code === "PLUGIN_TIMINGS") {
+                  return;
+                }
                 throw new Error(`Rollup warning: ${log.message}`);
               }
               handler(level, log);

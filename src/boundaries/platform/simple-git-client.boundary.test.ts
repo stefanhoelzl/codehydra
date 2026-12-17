@@ -763,6 +763,28 @@ describe("SimpleGitClient", () => {
     });
   });
 
+  describe("config writes", () => {
+    it("allow the keys they write, so simple-git neither warns about nor blocks them", async () => {
+      const unlisted: string[] = [];
+      const onWarning = (warning: Error & { code?: string }): void => {
+        if (warning.code === "SIMPLE_GIT_UNLISTED_CONFIG") unlisted.push(warning.message);
+      };
+      process.on("warning", onWarning);
+      try {
+        // simple-git warns once per key per process: keys no other test writes.
+        await client.setBranchConfig(repoPath, "main", "codehydra.allowlisted", "v");
+        await client.unsetBranchConfig(repoPath, "main", "codehydra.allowlisted");
+        await client.setBranchConfig(repoPath, "main", "codehydra.section.key", "v");
+        await client.removeConfigSection(repoPath, "branch.main.codehydra.section");
+        // process.emitWarning delivers on a later tick.
+        await new Promise((resolve) => setImmediate(resolve));
+      } finally {
+        process.off("warning", onWarning);
+      }
+      expect(unlisted).toEqual([]);
+    });
+  });
+
   describe("unsetBranchConfig", () => {
     it("removes a config key", async () => {
       // Set config first
