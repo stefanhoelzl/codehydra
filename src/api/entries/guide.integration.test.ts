@@ -44,6 +44,7 @@ function registry(): OperationRegistry {
       config: createMockConfig(),
       wakeups: { set: async () => {}, show: async () => null },
       processes: { list: async () => null },
+      pathExists: async () => false,
       readUserGuide: async () => GUIDE,
       plugins: () => {
         throw new Error("this test reaches no plugins");

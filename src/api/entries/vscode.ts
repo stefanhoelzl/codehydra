@@ -30,6 +30,7 @@ import {
   type BrowserOpenResult,
   type BrowserTabInfo,
 } from "../../shared/browser";
+import { parseBrowserAddress } from "../../shared/browser-address";
 
 import { INTENT_VSCODE_COMMAND } from "../../intents/vscode-command";
 import type { VscodeCommandIntent } from "../../intents/vscode-command";
@@ -62,31 +63,42 @@ function selection(line: number, character: number): unknown {
 }
 
 /**
- * What the browser loads for a `vscode.browser` url argument. Anything with a
- * scheme (`https://…`, `file://…`, `about:blank`) is a URL; anything else is a
- * path, `~` expanded and relative ones resolved against the caller's
- * directory, which only a shell has.
+ * What the browser loads for a `vscode.browser` url argument: read as the
+ * address bar reads it (`parseBrowserAddress`), except that a caller standing in
+ * a directory can also name a relative path, which wins over a host when it
+ * exists.
  */
-export function browserUrl(input: string, cwd: string | null): string {
-  // Two letters at least, so a Windows drive (`C:\x`) reads as a path.
-  if (/^[a-z][a-z0-9+.-]+:/i.test(input)) {
-    try {
-      return new URL(input).href;
-    } catch {
+async function browserUrl(
+  input: string,
+  cwd: string | null,
+  pathExists: EntryDeps["pathExists"]
+): Promise<string> {
+  const address = parseBrowserAddress(input, homedir());
+  switch (address.kind) {
+    case "url":
+      return address.url;
+    case "invalid":
       throw new ApiError("usage", `Not a valid url: ${input}`);
+    case "path":
+      return fileUrl(new Path(address.path), input);
+    case "relative": {
+      const path = cwd !== null ? new Path(cwd, address.path) : null;
+      if (address.host !== null && (path === null || !(await pathExists(path)))) {
+        return address.host;
+      }
+      if (path === null) {
+        throw new ApiError(
+          "usage",
+          "A relative path needs a caller directory: pass an absolute one."
+        );
+      }
+      return fileUrl(path, input);
     }
   }
-  let path: Path;
-  if (input === "~" || input.startsWith("~/") || input.startsWith("~\\")) {
-    path = input === "~" ? new Path(homedir()) : new Path(homedir(), input.slice(2));
-  } else if (isAbsolute(input)) {
-    path = new Path(input);
-  } else if (cwd !== null) {
-    path = new Path(cwd, input);
-  } else {
-    throw new ApiError("usage", "A relative path needs a caller directory: pass an absolute one.");
-  }
-  // Path drops a trailing slash, which a folder URL keeps so its links resolve inside it.
+}
+
+/** Path drops a trailing slash, which a folder URL keeps so its links resolve inside it. */
+function fileUrl(path: Path, input: string): string {
   const href = pathToFileURL(path.toNative()).href;
   return /[\\/]$/.test(input) && !href.endsWith("/") ? `${href}/` : href;
 }
@@ -477,7 +489,8 @@ export function vscodeEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
       "reloads in the tab it got then, and any other url opens a new tab; name a tab to get a " +
       "second one on the same url. A tab opens or updates behind the active editor unless foreground is set, which brings it " +
       "to the front without taking keyboard focus; tab with foreground and no url only " +
-      "brings it forward. url may be a path (relative to the caller's directory). system " +
+      "brings it forward. url may be a host without a scheme (example.com, localhost:3000) or " +
+      "a path (relative to the caller's directory; an existing file wins over a host). system " +
       "opens the url in the OS browser instead (returns { tab: null }). list returns " +
       "{ tabs: [{ tab, url, title }] }. cdp returns { url }: the workspace's Chrome DevTools " +
       "Protocol endpoint for its tabs (also in $CODEHYDRA_BROWSER_CDP_URL), for " +
@@ -539,13 +552,14 @@ export function vscodeEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
           throw new ApiError("usage", "system opens the OS browser: drop tab and foreground.");
         }
         if (input.url === undefined) throw new ApiError("usage", "system needs a url.");
-        await appLayer.openUrl(browserUrl(input.url, ctx.cwd));
+        await appLayer.openUrl(await browserUrl(input.url, ctx.cwd, deps.pathExists));
         return { tab: null };
       }
       if (input.url === undefined && input.tab === undefined) {
         throw new ApiError("usage", "Give a url, or a tab to bring forward.");
       }
-      const url = input.url === undefined ? undefined : browserUrl(input.url, ctx.cwd);
+      const url =
+        input.url === undefined ? undefined : await browserUrl(input.url, ctx.cwd, deps.pathExists);
       const tab = input.tab ?? (url === undefined ? undefined : browserTabName(url));
       const args: BrowserOpenArgs = {
         ...(url !== undefined && { url }),

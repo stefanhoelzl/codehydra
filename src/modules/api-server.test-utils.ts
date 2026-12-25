@@ -446,6 +446,7 @@ export async function createApiServerEnv(
           config: extra?.config ?? createMockConfig(),
           wakeups: { set: async () => {}, show: async () => null },
           processes: { list: async () => null },
+          pathExists: async () => false,
           readUserGuide: async () => "",
           plugins: () => {
             throw new Error("the API server tests reach no plugins");

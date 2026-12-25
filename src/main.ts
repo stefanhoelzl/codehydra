@@ -776,6 +776,11 @@ const operationRegistry = createRegistry(
     awaitDeletion: (workspaceRef) => deletionWaiter.await(workspaceRef),
     locks: lockModule.locks,
     config: configService,
+    pathExists: (path) =>
+      fileSystemLayer.stat(path).then(
+        () => true,
+        () => false
+      ),
     readUserGuide: () => helpModule.readUserGuide(),
     plugins: () => pluginModule.api,
     wakeups: wakeupModule.api,

@@ -39,6 +39,7 @@ function call(list: (workspace: WorkspaceRef) => Promise<WorkspaceProcesses | nu
           return list(workspace);
         },
       },
+      pathExists: async () => false,
       readUserGuide: async () => "",
       plugins: () => {
         throw new Error("this test reaches no plugins");

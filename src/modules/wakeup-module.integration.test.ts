@@ -271,6 +271,7 @@ function createSetup(options?: { secrets?: SecretsProvider }) {
       config,
       wakeups: wakeup.api,
       processes: { list: async () => null },
+      pathExists: async () => false,
       readUserGuide: async () => "",
       plugins: () => {
         throw new Error("this test reaches no plugins");

@@ -87,6 +87,7 @@ function setup(options: { env?: Record<string, string> } = {}): Setup {
       config,
       wakeups: { set: async () => {}, show: async () => null },
       processes: { list: async () => null },
+      pathExists: async () => false,
       readUserGuide: async () => "",
       plugins: () => {
         throw new Error("this test reaches no plugins");

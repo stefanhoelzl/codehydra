@@ -13,6 +13,7 @@ import type { ProjectRef, WorkspaceRef } from "../../intents/contract";
 import type { OperationRegistry } from "../registry";
 import type { ProjectTypeOptions } from "../../intents/project-type-options";
 import type { Config } from "../../boundaries/platform/config";
+import type { Path } from "../../utils/path/path";
 
 /**
  * Where a lock name lives.
@@ -362,6 +363,8 @@ export interface EntryDeps {
   readonly registry: () => OperationRegistry;
   /** The lock table, owned by the lock module. */
   readonly locks: Locks;
+  /** Whether a file or folder exists, to tell `report.html` from `example.com` (`ch ws browser`). */
+  readonly pathExists: (path: Path) => Promise<boolean>;
   /** The user guide's markdown (docs/USER_GUIDE.md as shipped), owned by the help module. */
   readonly readUserGuide: () => Promise<string>;
   /**
