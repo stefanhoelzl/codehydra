@@ -198,6 +198,7 @@ function setup() {
       config: createMockConfig(),
       wakeups: { set: async () => {}, show: async () => null },
       processes: { list: async () => null },
+      pathExists: async () => false,
       readUserGuide: async () => "",
       plugins: () => plugins,
     },

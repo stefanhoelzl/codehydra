@@ -28,6 +28,7 @@ function registry() {
       config: createMockConfig(),
       wakeups: { set: async () => {}, show: async () => null },
       processes: { list: async () => null },
+      pathExists: async () => false,
       readUserGuide: async () => "",
       plugins: () => {
         throw new Error("this test reaches no plugins");
@@ -300,6 +301,7 @@ suite("describe: git's options from its description", () => {
         config: createMockConfig(),
         wakeups: { set: async () => {}, show: async () => null },
         processes: { list: async () => null },
+        pathExists: async () => false,
         readUserGuide: async () => "",
         plugins: () => {
           throw new Error("this test reaches no plugins");

@@ -88,7 +88,7 @@ function createEditor() {
   return { show, cancel, shown, cancelled, answers };
 }
 
-function setup() {
+function setup(existing: readonly string[] = []) {
   const dispatcher = createMockDispatcher();
   dispatcher.registerOperation(new ListNoProjectsOp());
   registerTestInfrastructure(dispatcher, {
@@ -130,6 +130,7 @@ function setup() {
       config: createMockConfig(),
       wakeups: { set: async () => {}, show: async () => null },
       processes: { list: async () => null },
+      pathExists: async (path) => existing.some((other) => path.equals(new Path(other))),
       readUserGuide: async () => "",
       plugins: () => {
         throw new Error("this test reaches no plugins");
@@ -426,6 +427,44 @@ describe("vscode.browser", () => {
     await call("vscode.browser", { url: "out/report.html" }, { cwd });
 
     const expected = pathToFileURL(new Path("/projects/app/out/report.html").toNative()).href;
+    expect(commands[0]?.args).toEqual([
+      { url: expected, tab: browserTabName(expected), foreground: false },
+    ]);
+  });
+
+  it.each([
+    ["google.de", "https://google.de/"],
+    ["example.com/index.html", "https://example.com/index.html"],
+    ["localhost:3000", "http://localhost:3000/"],
+    ["127.0.0.1:8080/app", "http://127.0.0.1:8080/app"],
+  ])("opens the host %s without a scheme", async (url, expected) => {
+    const { call, commands, commandResults, openedUrls } = setup();
+    const cwd = new Path("/projects/app").toNative();
+    commandResults.push({ status: "opened", tab: "tab-1" }, { status: "opened", tab: "tab-2" });
+
+    await call("vscode.browser", { url }, { cwd });
+    await call("vscode.browser", { url });
+    await call("vscode.browser", { url, system: true }, { cwd });
+
+    expect(commands.map((c) => c.args)).toEqual([
+      [{ url: expected, tab: browserTabName(expected), foreground: false }],
+      [{ url: expected, tab: browserTabName(expected), foreground: false }],
+    ]);
+    expect(openedUrls).toEqual([expected]);
+  });
+
+  it.each([
+    ["an existing file", "notes.md", ["/projects/app/notes.md"]],
+    ["a missing .html file", "report.html", []],
+    ["an explicit relative path", "./notes.md", []],
+  ])("opens %s as a path, not a host", async (_what, url, existing) => {
+    const { call, commands, commandResults } = setup(existing);
+    commandResults.push({ status: "opened", tab: "tab-1" });
+    const cwd = new Path("/projects/app").toNative();
+
+    await call("vscode.browser", { url }, { cwd });
+
+    const expected = pathToFileURL(new Path("/projects/app", url).toNative()).href;
     expect(commands[0]?.args).toEqual([
       { url: expected, tab: browserTabName(expected), foreground: false },
     ]);

@@ -2304,8 +2304,11 @@ ch guide plugins
   workspace, 5 conflict, 6 not found.
 - `ws browser <url|path>` opens a page in a tab of the workspace's
   [browser](#the-browser) and prints the tab's name (`{ "tab": "tab-ab34c9f1" }`).
-  A path (relative to where you stand, or `~/…`) opens that local file or
-  folder. Without `--tab` the name comes from the URL (`tab-ab34c9f1`): opening
+  A host needs no scheme: `localhost:3000` (or any host with a port) opens over
+  http, `example.com` over https. A path (relative to where you stand, or
+  `~/…`) opens that local file or folder. A name that could be either is the
+  file when it exists or ends in `.html`, else the host; `./name` is always
+  the file. Without `--tab` the name comes from the URL (`tab-ab34c9f1`): opening
   the same URL again, `#fragment` included, reloads that tab, going back to the
   URL if you clicked away from it, and any other URL opens a new tab. The
   command palette's **Open Browser** does the same. `--tab <name>` names the

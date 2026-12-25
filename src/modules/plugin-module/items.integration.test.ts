@@ -24,6 +24,7 @@ function schemas() {
         config: createMockConfig(),
         wakeups: { set: async () => {}, show: async () => null },
         processes: { list: async () => null },
+        pathExists: async () => false,
         readUserGuide: async () => "",
         plugins: () => {
           throw new Error("this test reaches no plugins");
