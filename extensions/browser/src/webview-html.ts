@@ -146,6 +146,8 @@ export function webviewHtml(options: WebviewHtmlOptions): string {
   let loading = false;
   /** Whether the page's script is there to take commands (see reload). */
   let alive = false;
+  /** The URL to reload once the page reports being on it (see protocol.ts, refetch). */
+  let refetch = null;
 
   function current() { return index >= 0 ? entries[index] : ""; }
   function update() {
@@ -162,6 +164,7 @@ export function webviewHtml(options: WebviewHtmlOptions): string {
   function go(url) {
     loading = true;
     alive = false;
+    refetch = null;
     title = "";
     favicon = null;
     frame.src = toFrame(url);
@@ -245,6 +248,10 @@ export function webviewHtml(options: WebviewHtmlOptions): string {
         if (zoom !== 1) toPage({ type: "zoom", level: zoom });
         update();
         report();
+        if (refetch === url) {
+          refetch = null;
+          reload();
+        }
       } else if (message.type === "open" && typeof message.url === "string") {
         vscode.postMessage({ type: "open", url: fromFrame(message.url) });
       } else if (message.type === "zoom") {
@@ -255,7 +262,10 @@ export function webviewHtml(options: WebviewHtmlOptions): string {
     // From the extension, relayed by VS Code's webview host. The page and the
     // frames inside it can post here too; they are not trusted.
     if (fromPage(event.source)) return;
-    if (message.type === "load" && typeof message.url === "string") load(message.url);
+    if (message.type === "load" && typeof message.url === "string") {
+      load(message.url);
+      if (message.refetch === true) refetch = message.url;
+    }
     else if (message.type === "reload") reload();
     else if (message.type === "frame-name" && typeof message.name === "string") {
       // A live frame keeps its name: replace it, and load the page again in the new one.

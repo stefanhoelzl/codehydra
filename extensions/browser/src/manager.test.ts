@@ -178,6 +178,21 @@ describe("BrowserManager.open", () => {
     expect(panels[0]?.posted).toEqual([{ type: "reload" }]);
   });
 
+  it("fetches the page again when only the fragment differs", () => {
+    const { manager, panels } = setup();
+    manager.open({ url: "file:///r.html#b", tab: "report" });
+    panels[0]?.send(page("file:///r.html#a"));
+
+    manager.open({ url: "file:///r.html#b", tab: "report" });
+    manager.open({ url: "file:///r.html", tab: "report" });
+
+    expect(panels[0]?.posted).toEqual([
+      { type: "load", url: "file:///r.html#b", refetch: true },
+      // Dropping the fragment is a full load by itself.
+      { type: "load", url: "file:///r.html" },
+    ]);
+  });
+
   it("compares against where the page actually is", () => {
     const { manager, panels } = setup();
     manager.open({ url: "http://127.0.0.1:5173/", tab: "devserver" });

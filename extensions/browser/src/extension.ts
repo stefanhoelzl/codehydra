@@ -15,6 +15,7 @@ import {
   BROWSER_LIST_COMMAND,
   BROWSER_OPEN_COMMAND,
   browserFrameName,
+  browserTabName,
   type BrowserCloseArgs,
   type BrowserCloseResult,
   type BrowserOpenArgs,
@@ -185,7 +186,7 @@ export function activate(context: vscode.ExtensionContext): void {
         });
         const url = input === undefined ? null : addressToUrl(input, host.addressEnv);
         if (url === null) return undefined;
-        return manager.open({ url, foreground: true });
+        return manager.open({ url, tab: browserTabName(url), foreground: true });
       }
     ),
     vscode.commands.registerCommand(BROWSER_LIST_COMMAND, () => manager.list()),
