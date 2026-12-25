@@ -25,6 +25,7 @@ import {
   BROWSER_LIST_COMMAND,
   BROWSER_OPEN_COMMAND,
   BROWSER_TAB_PATTERN,
+  browserTabName,
   type BrowserOpenArgs,
   type BrowserOpenResult,
   type BrowserTabInfo,
@@ -472,8 +473,9 @@ export function vscodeEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
     description: "Open a url or a local file in a tab of the workspace's browser.",
     instructions:
       "Returns { tab }: the tab's name. Pass it (or a name of your choice) as tab to show " +
-      "another url in that same tab later; without tab every call opens a new tab. A tab " +
-      "opens or updates behind the active editor unless foreground is set, which brings it " +
+      "another url in that same tab later. Without tab, a url opened before (same #fragment) " +
+      "reloads in the tab it got then, and any other url opens a new tab; name a tab to get a " +
+      "second one on the same url. A tab opens or updates behind the active editor unless foreground is set, which brings it " +
       "to the front without taking keyboard focus; tab with foreground and no url only " +
       "brings it forward. url may be a path (relative to the caller's directory). system " +
       "opens the url in the OS browser instead (returns { tab: null }). list returns " +
@@ -543,9 +545,11 @@ export function vscodeEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
       if (input.url === undefined && input.tab === undefined) {
         throw new ApiError("usage", "Give a url, or a tab to bring forward.");
       }
+      const url = input.url === undefined ? undefined : browserUrl(input.url, ctx.cwd);
+      const tab = input.tab ?? (url === undefined ? undefined : browserTabName(url));
       const args: BrowserOpenArgs = {
-        ...(input.url !== undefined && { url: browserUrl(input.url, ctx.cwd) }),
-        ...(input.tab !== undefined && { tab: input.tab }),
+        ...(url !== undefined && { url }),
+        ...(tab !== undefined && { tab }),
         foreground: input.foreground,
       };
       const result = (await run(await targetOf(ctx, input), BROWSER_OPEN_COMMAND, [args])) as

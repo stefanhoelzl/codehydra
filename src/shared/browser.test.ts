@@ -3,11 +3,26 @@ import {
   BROWSER_TAB_PATTERN,
   browserFrameName,
   browserFramePatterns,
+  browserTabName,
   fromFrameUrl,
   matchesAnyBrowserPattern,
   matchesBrowserPattern,
   toFrameUrl,
 } from "./browser";
+
+describe("browserTabName", () => {
+  it("names a url's tab the same every time, as a valid handle", () => {
+    const name = browserTabName("http://127.0.0.1:5173/");
+    expect(name).toMatch(/^tab-[0-9a-f]{8}$/);
+    expect(name).toMatch(BROWSER_TAB_PATTERN);
+    expect(browserTabName("http://127.0.0.1:5173/")).toBe(name);
+  });
+
+  it("tells urls apart, their fragment included", () => {
+    const urls = ["file:///r.html", "file:///r.html#a", "file:///r.html#b", "file:///s.html"];
+    expect(new Set(urls.map(browserTabName)).size).toBe(urls.length);
+  });
+});
 
 describe("browser frame names", () => {
   it("round-trips the patterns", () => {

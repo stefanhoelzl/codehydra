@@ -2303,9 +2303,13 @@ ch guide plugins
 - Exit codes: 0 ok, 1 failed, 2 usage, 3 CodeHydra not reachable, 4 not in a
   workspace, 5 conflict, 6 not found.
 - `ws browser <url|path>` opens a page in a tab of the workspace's
-  [browser](#the-browser) and prints the tab's name (`{ "tab": "tab-1" }`).
+  [browser](#the-browser) and prints the tab's name (`{ "tab": "tab-ab34c9f1" }`).
   A path (relative to where you stand, or `~/…`) opens that local file or
-  folder. Every call opens a new tab unless `--tab <name>` names one: a tab of
+  folder. Without `--tab` the name comes from the URL (`tab-ab34c9f1`): opening
+  the same URL again, `#fragment` included, reloads that tab, going back to the
+  URL if you clicked away from it, and any other URL opens a new tab. The
+  command palette's **Open Browser** does the same. `--tab <name>` names the
+  tab yourself, also to get a second tab on the same URL: a tab of
   that name shows the URL (reloading it when it already shows it), and a name
   no open tab has opens a new tab under it, so you can pick the name up front.
   A tab opens or updates behind the active editor; `--foreground` brings it to

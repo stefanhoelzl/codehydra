@@ -38,6 +38,20 @@ export const BROWSER_CLOSE_COMMAND = "codehydra.browser.close";
 /** What a tab handle may look like: letters, digits, `-` and `_`. */
 export const BROWSER_TAB_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * The handle of the tab a URL opens in when the caller names none: always the
+ * same for the same URL (its `#fragment` included), so opening it again finds
+ * the tab. Takes an absolute, normalized URL.
+ */
+export function browserTabName(url: string): string {
+  // FNV-1a, 32 bits: synchronous, and there is no Node.js crypto here.
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < url.length; i++) {
+    hash = Math.imul(hash ^ url.charCodeAt(i), 0x01000193);
+  }
+  return `tab-${(hash >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 /** Arguments of {@link BROWSER_OPEN_COMMAND}. */
 export interface BrowserOpenArgs {
   /** Absolute URL to show; omitted to only bring `tab` forward. */

@@ -11,6 +11,7 @@
 
 import {
   matchesAnyBrowserPattern,
+  sameDocumentUrl,
   type BrowserCloseResult,
   type BrowserOpenArgs,
   type BrowserOpenResult,
@@ -183,7 +184,13 @@ export class BrowserManager {
   }
 
   private show(entry: OpenTab, url: string): void {
-    entry.panel.post(url === entry.state.url ? { type: "reload" } : { type: "load", url });
+    if (url === entry.state.url) {
+      entry.panel.post({ type: "reload" });
+      return;
+    }
+    // Going to another #fragment of the page only scrolls it, showing old content.
+    const scrolls = url.includes("#") && sameDocumentUrl(url, entry.state.url);
+    entry.panel.post({ type: "load", url, ...(scrolls && { refetch: true }) });
   }
 
   /** Replace a dormant tab with this handle by nothing, answering where it was. */

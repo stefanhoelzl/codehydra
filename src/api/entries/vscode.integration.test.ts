@@ -19,6 +19,7 @@ import { registerTestInfrastructure } from "../../intents/operations.test-utils"
 import type { ProjectId, WorkspaceName } from "../../shared/api/types";
 import type { WorkspaceRef } from "../../intents/contract";
 import { projPath, wsPath, workspaceRefIn } from "../../shared/test-fixtures";
+import { browserTabName } from "../../shared/browser";
 import { createLockModule } from "../../modules/lock-module";
 import type { Operation, OperationContext as IntentContext } from "../../intents/lib/operation";
 import { INTENT_LIST_PROJECTS } from "../../intents/list-projects";
@@ -378,9 +379,28 @@ describe("vscode.browser", () => {
     expect(commands).toEqual([
       {
         command: "codehydra.browser.open",
-        args: [{ url: "http://127.0.0.1:5173/", foreground: false }],
+        args: [
+          {
+            url: "http://127.0.0.1:5173/",
+            tab: browserTabName("http://127.0.0.1:5173/"),
+            foreground: false,
+          },
+        ],
       },
     ]);
+  });
+
+  it("asks for the same tab for the same url, however it is spelled", async () => {
+    const { call, commands, commandResults } = setup();
+    const urls = ["http://127.0.0.1:5173", "http://127.0.0.1:5173/", "http://127.0.0.1:5173/#a"];
+    for (const url of urls) {
+      commandResults.push({ status: "opened", tab: "tab-1" });
+      await call("vscode.browser", { url });
+    }
+
+    const [bare, slash, fragment] = commands.map((c) => (c.args?.[0] as { tab: string }).tab);
+    expect(bare).toBe(slash);
+    expect(fragment).not.toBe(slash);
   });
 
   it("passes a chosen tab and foreground on", async () => {
@@ -406,7 +426,9 @@ describe("vscode.browser", () => {
     await call("vscode.browser", { url: "out/report.html" }, { cwd });
 
     const expected = pathToFileURL(new Path("/projects/app/out/report.html").toNative()).href;
-    expect(commands[0]?.args).toEqual([{ url: expected, foreground: false }]);
+    expect(commands[0]?.args).toEqual([
+      { url: expected, tab: browserTabName(expected), foreground: false },
+    ]);
   });
 
   it("keeps a folder's trailing slash", async () => {

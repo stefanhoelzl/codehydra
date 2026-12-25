@@ -34,7 +34,8 @@ export type FromWebview =
 
 /** Extension → webview. */
 export type ToWebview =
-  | { readonly type: "load"; readonly url: string }
+  /** `refetch`: fetch the page again even where going to the URL only scrolls it. */
+  | { readonly type: "load"; readonly url: string; readonly refetch?: true }
   | { readonly type: "reload" }
   /** The iframe's name changed: the system-browser patterns did. */
   | { readonly type: "frame-name"; readonly name: string };

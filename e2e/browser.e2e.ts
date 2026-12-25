@@ -305,3 +305,78 @@ test("drives a tab with Playwright over the workspace's CDP endpoint", async () 
     await browser.close();
   }
 });
+
+/**
+ * Without `--tab` a URL has one tab: opening it again fetches the page again
+ * there, also when the tab moved to another #fragment meanwhile, where going
+ * back alone would only scroll the old content.
+ */
+test("opens the same url in the same tab, with fresh content", async () => {
+  const workspace = join(workspacesDir(repo.path), "local-page");
+  const file = join(site, "report.html");
+  const url = `${pathToFileURL(file).href}#b`;
+  const write = (text: string): void =>
+    writeFileSync(file, `<!doctype html><title>report</title><h1 id="title">${text}</h1>`);
+  const open = (): string => {
+    const run = ch(["ws", "browser", "--foreground", url], workspace);
+    expect(run.status, run.stderr).toBe(0);
+    return (JSON.parse(run.stdout) as { tab: string }).tab;
+  };
+  const reportTabs = (): { tab: string; url: string }[] => {
+    const run = ch(["ws", "browser", "--list"], workspace);
+    expect(run.status, run.stderr).toBe(0);
+    const { tabs } = JSON.parse(run.stdout) as { tabs: { tab: string; url: string }[] };
+    return tabs.filter((t) => t.url.includes("/report.html"));
+  };
+
+  const endpoint = ch(["ws", "browser", "--cdp"], workspace);
+  const browser = await chromium.connectOverCDP(
+    (JSON.parse(endpoint.stdout) as { url: string }).url
+  );
+  try {
+    const reportPage = () =>
+      browser
+        .contexts()[0]!
+        .pages()
+        .find((p) => p.url().includes("/report.html"));
+    const shows = (text: string, tab: string) =>
+      expect
+        .poll(
+          async () => {
+            const page = reportPage();
+            if (!page) {
+              // Its page is created once the tab is shown; the agent terminal can take the front.
+              ch(["ws", "browser", "--tab", tab, "--foreground"], workspace);
+              return null;
+            }
+            return page
+              .evaluate(
+                () => `${document.getElementById("title")?.textContent ?? ""}${location.hash}`
+              )
+              .catch(() => null);
+          },
+          { intervals: POLL_INTERVALS, timeout: 60_000 }
+        )
+        .toBe(`${text}#b`);
+
+    write("one");
+    const tab = open();
+    await shows("one", tab);
+
+    write("two");
+    expect(open()).toBe(tab);
+    await shows("two", tab);
+
+    await reportPage()!.evaluate(() => {
+      location.hash = "#a";
+    });
+    await expect.poll(() => reportTabs()[0]?.url, { intervals: POLL_INTERVALS }).toMatch(/#a$/);
+    write("three");
+    expect(open()).toBe(tab);
+    await shows("three", tab);
+
+    expect(reportTabs()).toHaveLength(1);
+  } finally {
+    await browser.close();
+  }
+});
