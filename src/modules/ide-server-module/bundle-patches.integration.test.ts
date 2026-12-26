@@ -45,6 +45,12 @@ const REAL_CREATE_XTERM_TAIL =
   "this._pathService.userHome().then(r=>{this._userHome=r.fsPath}),this._isVisible&&this._open(),i}" +
   "_refreshShellIntegrationInfoStatus(e){";
 
+/** The remote terminal backend's contribution and, further down, its registration, as shipped. */
+const REAL_TERMINAL_BACKEND =
+  'var BHe=class{static{this.ID="remoteTerminalBackend"}constructor(e,t,i){const n=t.getConnection();}};' +
+  "BHe=__decorate([__param(0,V),__param(1,yn),__param(2,Vw)],BHe);" +
+  "Ct(sAe.ID,sAe,3),De(Kjn,dFt,1),Ct(YHe.ID,YHe,1),Ct(BHe.ID,BHe,3),FQs(),Ct(IUe.ID,IUe,3);";
+
 /** The license header `workbench.js` opens with, as shipped. */
 const REAL_WORKBENCH_HEADER =
   "/*!--------------------------------------------------------\n" +
@@ -53,7 +59,11 @@ const REAL_WORKBENCH_HEADER =
 
 /** The workbench as shipped, carrying every one of its patch targets. */
 const REAL_WORKBENCH =
-  REAL_WORKBENCH_HEADER + REAL_WIRING + REAL_SECRET_WIRING + REAL_CREATE_XTERM_TAIL;
+  REAL_WORKBENCH_HEADER +
+  REAL_WIRING +
+  REAL_SECRET_WIRING +
+  REAL_CREATE_XTERM_TAIL +
+  REAL_TERMINAL_BACKEND;
 
 /** The normalizeOptions loop the watcher patch anchors on, as shipped. */
 const REAL_WRAPPER_LOOP =
@@ -232,6 +242,48 @@ describe("terminal open-detached patch", () => {
       await applyBundlePatches(deps(fsLayer, platform), testPath("/bundle").toNative());
 
       expect(fsLayer).toHaveFileContaining(WORKBENCH, "this._container?.isConnected&&this._open()");
+    }
+  });
+});
+
+// =============================================================================
+// The terminal-backend-early patch, through the registry
+// =============================================================================
+
+describe("terminal backend early patch", () => {
+  it("registers the terminal backend during startup, and moves no other contribution", async () => {
+    const fsLayer = bundle();
+
+    await applyBundlePatches(deps(fsLayer), testPath("/bundle").toNative());
+
+    // Left in phase 3, a hidden workspace's terminal waits on throttled idle
+    // callbacks, and its agent starts tens of seconds late.
+    expect(fsLayer).toHaveFileContaining(
+      WORKBENCH,
+      "Ct(sAe.ID,sAe,3),De(Kjn,dFt,1),Ct(YHe.ID,YHe,1),Ct(BHe.ID,BHe,2),FQs(),Ct(IUe.ID,IUe,3);"
+    );
+  });
+
+  it("matches regardless of the minifier's identifiers", async () => {
+    const fsLayer = bundle(
+      '$a=class{static{this.ID="remoteTerminalBackend"}};$r(b$a.ID,b$a,3),$r($a.ID,$a,3)'
+    );
+
+    await applyBundlePatches(deps(fsLayer), testPath("/bundle").toNative());
+
+    expect(fsLayer).toHaveFile(
+      WORKBENCH,
+      '$a=class{static{this.ID="remoteTerminalBackend"}};$r(b$a.ID,b$a,3),$r($a.ID,$a,2)'
+    );
+  });
+
+  it("applies on every platform", async () => {
+    for (const platform of ["linux", "darwin", "win32"] as const) {
+      const fsLayer = bundle();
+
+      await applyBundlePatches(deps(fsLayer, platform), testPath("/bundle").toNative());
+
+      expect(fsLayer).toHaveFileContaining(WORKBENCH, "Ct(BHe.ID,BHe,2)");
     }
   });
 });
