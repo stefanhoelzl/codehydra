@@ -300,6 +300,39 @@ const TERMINAL_OPEN_DETACHED: TextPatch = {
 };
 
 /**
+ * Connect terminals to the server while the workbench starts, not when it is idle.
+ *
+ * No terminal process starts before the workbench has registered its remote
+ * terminal backend. That is a workbench contribution,
+ *
+ *     class BHe{static{this.ID="remoteTerminalBackend"}…}   …   Ct(BHe.ID,BHe,3)
+ *
+ * whose last argument is the startup phase it is created in. Phase 3
+ * (`AfterRestored`) contributions are created from a queue run in idle callbacks
+ * — a few per callback, in registration order, with this one far down the list.
+ * A workspace created in the background is a `display:none` iframe, where
+ * Chromium throttles those callbacks to about one contribution per second: its
+ * agent terminal exists at once, but the shell, and the agent in it, starts tens
+ * of seconds later. `ch ws agent message` gave up on such an agent (the
+ * agent-turn.e2e.ts flake).
+ *
+ * Phase 2 (`BlockRestore`) contributions are created together, without waiting
+ * for idle time. The contribution only needs the remote connection, which is
+ * there from the start, and only registers the backend.
+ *
+ * The class and its registration are ~300 KB apart, and the registration carries
+ * nothing but the minified class name, so the match runs from one to the other.
+ */
+const TERMINAL_BACKEND_EARLY: TextPatch = {
+  id: "terminal-backend-early",
+  file: "out/vs/code/browser/workbench/workbench.js",
+  find: /(([\w$]+)=class\{static\{this\.ID="remoteTerminalBackend"\}[\s\S]*?\(\2\.ID,\2,)3\)/g,
+  replace: (upToPhase) => `${upToPhase}2)`,
+  applied: /([\w$]+)=class\{static\{this\.ID="remoteTerminalBackend"\}[\s\S]*?\(\1\.ID,\1,2\)/,
+  whenMissing: "the agent of a workspace created in the background starts tens of seconds late",
+};
+
+/**
  * The focus gate prepended to `workbench.js` (see `FOCUS_GATE`).
  *
  * Inert unless the workbench is a direct child of the CodeHydra UI page. A
@@ -428,6 +461,7 @@ const TEXT_PATCHES: readonly TextPatch[] = [
   WATCHER_IGNORE_SEPARATORS,
   SIMPLE_BROWSER_LOCAL_FILES,
   TERMINAL_OPEN_DETACHED,
+  TERMINAL_BACKEND_EARLY,
   FOCUS_GATE,
 ];
 
