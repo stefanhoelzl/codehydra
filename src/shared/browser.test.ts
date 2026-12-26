@@ -18,9 +18,14 @@ describe("browserTabName", () => {
     expect(browserTabName("http://127.0.0.1:5173/")).toBe(name);
   });
 
-  it("tells urls apart, their fragment included", () => {
-    const urls = ["file:///r.html", "file:///r.html#a", "file:///r.html#b", "file:///s.html"];
+  it("tells urls apart", () => {
+    const urls = ["file:///r.html", "file:///r.html?a", "file:///s.html"];
     expect(new Set(urls.map(browserTabName)).size).toBe(urls.length);
+  });
+
+  it("ignores the fragment", () => {
+    const urls = ["file:///r.html", "file:///r.html#", "file:///r.html#a", "file:///r.html#b"];
+    expect(new Set(urls.map(browserTabName)).size).toBe(1);
   });
 });
 

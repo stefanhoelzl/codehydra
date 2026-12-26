@@ -485,7 +485,7 @@ export function vscodeEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
     description: "Open a url or a local file in a tab of the workspace's browser.",
     instructions:
       "Returns { tab }: the tab's name. Pass it (or a name of your choice) as tab to show " +
-      "another url in that same tab later. Without tab, a url opened before (same #fragment) " +
+      "another url in that same tab later. Without tab, a url opened before (ignoring its #fragment) " +
       "reloads in the tab it got then, and any other url opens a new tab; name a tab to get a " +
       "second one on the same url. A tab opens or updates behind the active editor unless foreground is set, which brings it " +
       "to the front without taking keyboard focus; tab with foreground and no url only " +

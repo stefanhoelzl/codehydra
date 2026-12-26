@@ -391,7 +391,7 @@ describe("vscode.browser", () => {
     ]);
   });
 
-  it("asks for the same tab for the same url, however it is spelled", async () => {
+  it("asks for the same tab for the same page, whatever its spelling or fragment", async () => {
     const { call, commands, commandResults } = setup();
     const urls = ["http://127.0.0.1:5173", "http://127.0.0.1:5173/", "http://127.0.0.1:5173/#a"];
     for (const url of urls) {
@@ -401,7 +401,7 @@ describe("vscode.browser", () => {
 
     const [bare, slash, fragment] = commands.map((c) => (c.args?.[0] as { tab: string }).tab);
     expect(bare).toBe(slash);
-    expect(fragment).not.toBe(slash);
+    expect(fragment).toBe(slash);
   });
 
   it("passes a chosen tab and foreground on", async () => {
