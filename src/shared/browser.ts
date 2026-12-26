@@ -40,14 +40,15 @@ export const BROWSER_TAB_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * The handle of the tab a URL opens in when the caller names none: always the
- * same for the same URL (its `#fragment` included), so opening it again finds
- * the tab. Takes an absolute, normalized URL.
+ * same for the same URL (its `#fragment` ignored), so opening the page again
+ * finds the tab. Takes an absolute, normalized URL.
  */
 export function browserTabName(url: string): string {
   // FNV-1a, 32 bits: synchronous, and there is no Node.js crypto here.
+  const page = withoutFragment(url);
   let hash = 0x811c9dc5;
-  for (let i = 0; i < url.length; i++) {
-    hash = Math.imul(hash ^ url.charCodeAt(i), 0x01000193);
+  for (let i = 0; i < page.length; i++) {
+    hash = Math.imul(hash ^ page.charCodeAt(i), 0x01000193);
   }
   return `tab-${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
@@ -173,13 +174,14 @@ export function fromFrameUrl(url: string): string {
   return `file://${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
+function withoutFragment(url: string): string {
+  const hash = url.indexOf("#");
+  return hash === -1 ? url : url.slice(0, hash);
+}
+
 /** Compare two URLs ignoring their `#fragment`. */
 export function sameDocumentUrl(a: string, b: string): boolean {
-  const strip = (url: string): string => {
-    const hash = url.indexOf("#");
-    return hash === -1 ? url : url.slice(0, hash);
-  };
-  return strip(a) === strip(b);
+  return withoutFragment(a) === withoutFragment(b);
 }
 
 // =============================================================================

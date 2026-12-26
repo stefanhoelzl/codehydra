@@ -2309,8 +2309,9 @@ ch guide plugins
   `~/…`) opens that local file or folder. A name that could be either is the
   file when it exists or ends in `.html`, else the host; `./name` is always
   the file. Without `--tab` the name comes from the URL (`tab-ab34c9f1`): opening
-  the same URL again, `#fragment` included, reloads that tab, going back to the
-  URL if you clicked away from it, and any other URL opens a new tab. The
+  the same URL again reloads that tab, going back to the URL if you clicked away
+  from it, and any other URL opens a new tab. The `#fragment` does not count:
+  `report.html#a` and `report.html#b` share a tab. The
   command palette's **Open Browser** does the same. `--tab <name>` names the
   tab yourself, also to get a second tab on the same URL: a tab of
   that name shows the URL (reloading it when it already shows it), and a name
