@@ -82,6 +82,32 @@ export const DRIVER_APP_ARGS = ["--silent=true", "--notification=disabled"] as c
 // Shared types & pure helpers
 // =============================================================================
 
+/**
+ * The environment for an app the CLI launches: this process's, minus every
+ * `CH_*` and `_CH_*` variable, plus what `variables` names (`NAME=value` sets
+ * one, `NAME` inherits it).
+ *
+ * appctrl usually runs in a CodeHydra workspace, whose variables describe *that*
+ * instance: `CH_*` would silently configure the app under test (or warn, when
+ * it is no config key), `_CH_*` are the other instance's ports and tokens.
+ */
+function appEnv(variables: readonly string[]): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (!/^_?CH_/i.test(name)) env[name] = value;
+  }
+  for (const variable of variables) {
+    const separator = variable.indexOf("=");
+    const name = separator === -1 ? variable : variable.slice(0, separator);
+    if (name === "") throw new Error(`--env "${variable}" names no variable`);
+    const value = separator === -1 ? process.env[name] : variable.slice(separator + 1);
+    if (value === undefined)
+      throw new Error(`--env ${name}: not set, so there is nothing to inherit`);
+    env[name] = value;
+  }
+  return env;
+}
+
 export interface ConsoleEntry {
   level: string;
   text: string;
@@ -1079,7 +1105,14 @@ interface AppStatus {
 
 /** Request bodies, per daemon command. The CLI parses and validates; the daemon trusts. */
 interface DaemonRequests {
-  start: { headless: boolean; packaged?: string; flags: string[]; origin?: StartOrigin };
+  start: {
+    headless: boolean;
+    packaged?: string;
+    flags: string[];
+    /** As typed. The daemon has the CLI's environment and resolves a bare name itself: the command log never holds an inherited value. */
+    env?: string[];
+    origin?: StartOrigin;
+  };
   stop: { snapshot?: string };
   status: Record<string, never>;
   screenshot: { target?: string };
@@ -1244,7 +1277,7 @@ function runDaemon(): void {
   }
 
   const handlers: DaemonHandlers = {
-    start: async ({ headless, packaged, flags }) => {
+    start: async ({ headless, packaged, flags, env = [] }) => {
       if (driver.isRunning()) throw new Error(`App already running (PID ${driver.pid()})`);
 
       // App flags go after the app path — processed by CodeHydra's config system.
@@ -1260,6 +1293,7 @@ function runDaemon(): void {
       const { pid } = await driver.launch({
         ...(packaged !== undefined && { executablePath: packaged, appPath: null }),
         args: appFlags,
+        env: appEnv(env),
         onConsole: (entry) => appendFileSync(CONSOLE_FILE, JSON.stringify(entry) + "\n"),
       });
       driver
@@ -1376,7 +1410,7 @@ function runDaemon(): void {
 // CLI: commands
 // =============================================================================
 
-type OptionValues = Record<string, string | boolean | undefined>;
+type OptionValues = Record<string, string | boolean | string[] | undefined>;
 
 interface Invocation {
   values: OptionValues;
@@ -1386,7 +1420,7 @@ interface Invocation {
 interface CliCommand {
   usage: string;
   summary: string;
-  options?: Record<string, { type: "string" | "boolean"; short?: string }>;
+  options?: Record<string, { type: "string" | "boolean"; short?: string; multiple?: boolean }>;
   /** Returns what to print on stdout, if anything. */
   run: (invocation: Invocation) => Promise<string | undefined>;
 }
@@ -1402,6 +1436,11 @@ class UsageError extends Error {}
 function stringOption(values: OptionValues, name: string): string | undefined {
   const value = values[name];
   return typeof value === "string" ? value : undefined;
+}
+
+function listOption(values: OptionValues, name: string): string[] {
+  const value = values[name];
+  return Array.isArray(value) ? value : [];
 }
 
 function positional(invocation: Invocation, index: number, name: string): string {
@@ -1421,12 +1460,15 @@ function targetOf(values: OptionValues): { target?: string } {
 
 const COMMANDS: Record<string, CliCommand> = {
   start: {
-    usage: "start [--headed] [--packaged <exe>] [--snapshot <name> | --fresh] [-- <app flag>…]",
+    usage:
+      "start [--headed] [--packaged <exe>] [--snapshot <name> | --fresh] [--env <NAME[=value]>]… [-- <app flag>…]",
     summary:
       "Launch CodeHydra (headless unless --headed) and return once its UI is up. Needs\n" +
       "`pnpm build` first. --packaged launches a packaged binary instead of the dev build\n" +
       "(e.g. dist/linux-unpacked/codehydra) to reproduce a CI failure. App flags follow `--`\n" +
       "(e.g. -- --agent=claude); log.level and log.format are managed by appctrl.\n" +
+      "CH_* and _CH_* variables of the calling shell do not reach the app: --env NAME passes\n" +
+      "one on, --env NAME=value sets one (repeatable, any variable).\n" +
       "The app starts on the state ./app-data holds: --snapshot restores a snapshot first,\n" +
       "--fresh clears it first (logs, screenshots and snapshots stay).\n" +
       "Prints {pid, headless, packaged}.",
@@ -1435,6 +1477,7 @@ const COMMANDS: Record<string, CliCommand> = {
       packaged: { type: "string" },
       snapshot: { type: "string" },
       fresh: { type: "boolean" },
+      env: { type: "string", multiple: true },
     },
     run: async ({ values, positionals }) => {
       const snapshot = stringOption(values, "snapshot");
@@ -1443,6 +1486,9 @@ const COMMANDS: Record<string, CliCommand> = {
         throw new UsageError("--snapshot and --fresh exclude each other");
       }
       if (snapshot !== undefined) validateSnapshotName(snapshot);
+      const env = listOption(values, "env");
+      // Fails on a bad --env before anything is restored or cleared.
+      appEnv(env);
       requireNoApp();
       if (snapshot !== undefined) snapshots.restore(snapshot);
       if (fresh) snapshots.clear();
@@ -1452,6 +1498,7 @@ const COMMANDS: Record<string, CliCommand> = {
         headless: values["headed"] !== true,
         ...(packaged !== undefined && { packaged: resolve(packaged) }),
         flags: positionals,
+        ...(env.length > 0 && { env }),
         ...(snapshot !== undefined && { origin: { snapshot } }),
         ...(fresh && { origin: { fresh: true } }),
       });
@@ -1718,7 +1765,9 @@ iframes inside it, addressed as Playwright frames:
 - \`screenshot --target ui\` captures the whole window; the default clips to the active iframe
 
 ## Typical workflow
-1. \`start\` — launches the app headless. Needs \`pnpm build\` first.
+1. \`start\` — launches the app headless. Needs \`pnpm build\` first. The shell's CH_*
+   variables do not reach the app: pass one on with \`--env NAME\`, set one with
+   \`--env NAME=value\`
 2. \`screenshot\` — see what is on screen (Read the printed path)
 3. \`dom\` — the accessibility tree, to find selectors
 4. \`click\` / \`type\` / \`key\` with selectors from the tree
