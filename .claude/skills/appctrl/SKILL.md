@@ -34,6 +34,7 @@ Everything lands in `./app-data`: `logs/`, `screenshots/`, `appctrl-console.json
 
 - Views (`--target`/`-t` on `screenshot`, `dom`, `click`, `type`, `key`, `eval`, `wait-for`): `workspace` (default, the visible VSCodium iframe), `ui` (the whole window), or a URL substring.
 - App flags go after `--` (e.g. `-- --agent=opencode`); `log.level` and `log.format` are managed by appctrl, and every launch gets `--silent=true --notification=disabled`.
+- The shell's `CH_*` and `_CH_*` variables (this workspace's own CodeHydra) do not reach the app. Pass one on with `start --env NAME`, set one with `--env NAME=value`; repeatable. A bare name keeps its value out of the command log.
 - After a code change: `stop`, `pnpm build`, `start`.
 
 ## Snapshots
