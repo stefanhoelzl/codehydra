@@ -60,6 +60,7 @@ All external access MUST use abstraction interfaces:
 | Electron Menu         | `MenuBoundary`                                                | `Menu`                  |
 | Electron Notification | `OsNotificationBoundary`                                      | `Notification`          |
 | PostHog telemetry     | `PostHogBoundary`                                             | `posthog-node`          |
+| SQLite databases      | `DatabaseBoundary`                                            | `node:sqlite`           |
 
 **Acceptable exceptions**: Third-party libraries that encapsulate their own I/O internally do not need abstraction layers. We abstract our own I/O, not the internals of external libraries.
 

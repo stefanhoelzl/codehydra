@@ -1118,6 +1118,56 @@ describe("Form component", () => {
       });
     });
 
+    it("the statistics close on Escape and ask for another range with a change event", async () => {
+      const empty = { active: 0, agent: 0, busy: 0 };
+      const query = { range: "30d", from: "2026-12-01", to: "2026-12-30", project: "" } as const;
+      renderForm(
+        {
+          sections: [
+            {
+              type: "stats",
+              id: "stats",
+              closeId: "done",
+              query,
+              projects: [],
+              earliest: "2026-12-01",
+              today: "2026-12-30",
+              report: {
+                from: "2026-12-01",
+                to: "2026-12-30",
+                days: 30,
+                totals: empty,
+                activity: { unit: "day", buckets: [] },
+                bars: { unit: "day", buckets: [] },
+                projects: [],
+                lifecycle: {
+                  created: 0,
+                  deleted: 0,
+                  typicalLifetime: null,
+                  hibernated: 0,
+                  weeks: [],
+                },
+              },
+            },
+          ],
+        },
+        { dialogId: "kb-stats" }
+      );
+
+      await fireEvent.click(screen.getByRole("button", { name: "Today" }));
+      expect(mockSendDialogEvent).toHaveBeenLastCalledWith({
+        kind: "change",
+        dialogId: "kb-stats",
+        fieldId: "stats",
+        data: { ...query, range: "today" },
+      });
+
+      await fireEvent.keyDown(document.querySelector(".form")!, { key: "Escape" });
+      expect(mockSendDialogEvent).toHaveBeenLastCalledWith(
+        expect.objectContaining({ dialogId: "kb-stats", actionId: "done" })
+      );
+    });
+
     it("Escape clicking the cancel-role button bubbles up from inside a field", async () => {
       renderForm(keyConfig, { dialogId: "kb-2" });
 

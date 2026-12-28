@@ -91,6 +91,10 @@ export const API_SERVER_MAP: Readonly<Record<OperationName, ApiServerMapping | n
   "lock.release": null,
   "lock.list": null,
   "lock.hold": null,
+  // Statistics are for the user and an agent asked about them; no extension
+  // needs them.
+  "stats.summary": null,
+  "stats.events": null,
   // Plugins are the user's and the repository's, managed from a shell or an
   // agent; no extension needs them.
   "plugin.list": null,

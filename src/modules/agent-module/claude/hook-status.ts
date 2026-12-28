@@ -19,6 +19,7 @@ import {
   isOptedOutShell,
   isOptedOutSubagent,
   isOptedOutWorkflow,
+  isRunning,
   taskKeepsBusy,
   type ClaudeCodeBackgroundTask,
   type ClaudeCodeBridgePayload,
@@ -197,8 +198,91 @@ function isWorkflowAgentShell(
   response: Record<string, unknown> | undefined
 ): boolean {
   return (
-    payload.agent_type === "workflow-subagent" && response?.backgroundEndsWithFinalResponse === true
+    payload.agent_type === WORKFLOW_AGENT_TYPE && response?.backgroundEndsWithFinalResponse === true
   );
+}
+
+/**
+ * Which agents of a workspace are working, for the statistics. Does not drive the
+ * status: {@link deriveStatus} decides whether the workspace is busy at all.
+ */
+export interface WorkingAgents {
+  /** The main agent's turn runs. */
+  readonly main: boolean;
+  /** The running sub-agents, by agent id, with their `agent_type`. */
+  readonly subagents: ReadonlyMap<string, string | undefined>;
+}
+
+/** No agent of a session works yet. */
+export const INITIAL_WORKING_AGENTS: WorkingAgents = { main: false, subagents: new Map() };
+
+/** `agent_type` of an agent a workflow started. */
+const WORKFLOW_AGENT_TYPE = "workflow-subagent";
+
+/**
+ * Follow which agents work.
+ *
+ * SubagentStart and SubagentStop bracket every sub-agent, in the foreground and
+ * the background (checked on a turn with 22 background ones, where the count
+ * matched background_tasks at every Stop). The main agent's Stop puts right what
+ * they missed — a sub-agent that was interrupted, or resumed without a new start:
+ * no foreground one outlives the turn, and background_tasks lists the others.
+ * Workflow agents are not listed, only their workflow, so they stay while one runs.
+ *
+ * Only a prompt or the main agent's own PreToolUse starts its turn here: a
+ * PostToolUse is a request of its own and may land after the Stop.
+ */
+export function trackWorkingAgents(
+  agents: WorkingAgents,
+  hookName: ClaudeCodeHookName,
+  payload: ClaudeCodeBridgePayload
+): WorkingAgents {
+  const { main, subagents } = agents;
+  const { agent_id: agentId } = payload;
+  switch (hookName) {
+    case "WrapperStart":
+    case "WrapperEnd":
+    case "SessionEnd":
+      return INITIAL_WORKING_AGENTS;
+    case "UserPromptSubmit":
+    case "PreToolUse":
+      return agentId !== undefined || main ? agents : { main: true, subagents };
+    case "SubagentStart":
+      if (agentId === undefined) return agents;
+      return { main, subagents: new Map(subagents).set(agentId, payload.agent_type) };
+    case "SubagentStop": {
+      if (agentId === undefined || !subagents.has(agentId)) return agents;
+      const left = new Map(subagents);
+      left.delete(agentId);
+      return { main, subagents: left };
+    }
+    case "StopFailure":
+      return agentId === undefined ? { main: false, subagents } : agents;
+    case "Stop": {
+      if (agentId !== undefined) return agents;
+      const running = (
+        Array.isArray(payload.background_tasks) ? payload.background_tasks : []
+      ).filter(isRunning);
+      const left = new Map<string, string | undefined>();
+      if (running.some((task) => task.type === "workflow")) {
+        for (const [id, type] of subagents) if (type === WORKFLOW_AGENT_TYPE) left.set(id, type);
+      }
+      for (const task of running) {
+        if (task.type === "subagent" && task.id !== undefined) left.set(task.id, task.agent_type);
+      }
+      return { main: false, subagents: left };
+    }
+    default:
+      return agents;
+  }
+}
+
+/**
+ * How many agents work in a busy workspace. At least 1: what else keeps it busy
+ * (a background shell, a compaction) counts as the main agent's work.
+ */
+export function countWorkingAgents({ main, subagents }: WorkingAgents): number {
+  return Math.max(1, (main ? 1 : 0) + subagents.size);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -437,7 +521,8 @@ export function deriveStatus(
 
   // Sub-agent status is derived from the Stop payload's background_tasks below
   // (background sub-agents surface there as type "subagent"), so SubagentStart/
-  // SubagentStop do not drive status — they stay subscribed for logging only.
+  // SubagentStop do not drive status, only the count of working agents
+  // (trackWorkingAgents).
   // A synchronous sub-agent runs nested inside its parent Agent tool call, so
   // no Stop fires while it runs and the workspace stays busy from the tool.
 

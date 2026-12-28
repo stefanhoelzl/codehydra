@@ -31,6 +31,11 @@ export interface CliMapping extends InputShaping {
    */
   readonly text?: boolean;
   /**
+   * As text, the result's lists of records print as tables below its other
+   * fields, instead of as compact JSON on one line.
+   */
+  readonly tables?: boolean;
+  /**
    * A string field that reads standard input when its value is `-`, so text
    * that is long or awkward to quote can be piped in (`… | ch ws agent message -`).
    */
@@ -133,6 +138,8 @@ export const CLI_MAP: Readonly<Record<OperationName, CliMapping | null>> = {
   "config.reset": { path: ["config", "reset"], positionals: ["key"] },
   log: { path: ["log"], positionals: ["level", "message"] },
   "report.issue": { path: ["report-issue"], positionals: ["description"] },
+  "stats.summary": { path: ["stats", "summary"], tables: true },
+  "stats.events": { path: ["stats", "events"] },
   guide: { path: ["guide"], positionals: ["section"], text: true },
 };
 

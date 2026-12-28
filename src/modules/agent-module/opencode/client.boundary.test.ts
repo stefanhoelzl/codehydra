@@ -757,6 +757,50 @@ describe("OpenCodeClient boundary tests", () => {
   );
 
   it(
+    "counts the sub-agents that work, and ends idle",
+    async () => {
+      await withOpencode(
+        { binaryPath, mockLlmMode: "slow-stream" },
+        async ({ client, sdk, step, waitFor }) => {
+          const statuses = recordStatuses(client);
+          const counts: number[] = [];
+          client.onWorkingAgentsChanged(() => counts.push(client.workingAgents));
+          await step("connect", client.connect());
+          const rootId = await createTrackedSession(client, step);
+
+          // Two sub-agents, each in a child session of its own, at work at once.
+          const children = await step(
+            "create child sessions",
+            Promise.all(
+              [1, 2].map(
+                async () => (await sdk.session.create({ body: { parentID: rootId } })).data!.id
+              )
+            )
+          );
+          const turns = Promise.all(
+            children.map((id) =>
+              sdk.session.prompt({
+                path: { id },
+                body: { parts: [{ type: "text", text: "Say hello" }] },
+              })
+            )
+          );
+
+          await waitFor("both counted", () => {
+            expect(counts).toContain(2);
+          });
+          await step("prompts complete", turns);
+          await waitFor("idle again", () => {
+            expect(statuses).toEqual(["busy", "idle"]);
+          });
+          expect(Math.max(...counts)).toBe(2);
+        }
+      );
+    },
+    CI_TIMEOUT_MS
+  );
+
+  it(
     "subagent permission request emits an asked event",
     async () => {
       await withOpencode(

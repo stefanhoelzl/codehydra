@@ -21,6 +21,7 @@ import { createServer, type Server as HttpServer } from "node:http";
 import { resolve } from "node:path";
 import type { AddressInfo } from "node:net";
 import { Server } from "socket.io";
+import { DESCRIBE_CHANNEL } from "../api/adapters/describe";
 import { assertCompiledScript } from "../modules/agent-module/wrapper-boundary-test-utils";
 
 const COMPILED_SCRIPT_PATH = resolve(__dirname, "../../dist/bin/ch.cjs");
@@ -87,6 +88,58 @@ describe("ch mcp", () => {
       cwd: process.cwd(),
       workspace: WORKSPACE,
     });
+  });
+
+  it("delivers a tool list larger than a pipe holds before it exits", async () => {
+    const server = await recordingServer();
+    const tools = Array.from({ length: 40 }, (_, index) => ({
+      name: `tool${index}`,
+      tool: `tool${index}`,
+      kind: "command",
+      description: "x".repeat(10_000),
+      inputSchema: { type: "object" },
+    }));
+    io!.on("connection", (socket) => {
+      socket.on(DESCRIBE_CHANNEL, (_request: unknown, reply: (result: unknown) => void) =>
+        reply({ success: true, data: tools })
+      );
+    });
+
+    const mcp = spawn(process.execPath, [COMPILED_SCRIPT_PATH, "mcp"], {
+      env: {
+        PATH: process.env.PATH ?? "",
+        _CH_API_PORT: String(server.port),
+        _CH_API_TOKEN: TOKEN,
+      },
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    child = mcp;
+    let output = "";
+    mcp.stdout.setEncoding("utf-8").on("data", (chunk: string) => (output += chunk));
+    const closed = new Promise<number | null>((done) => mcp.once("close", done));
+
+    // As an agent that asks and hangs up at once: everything on stdin, then its end.
+    const initialize = {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0" },
+    };
+    mcp.stdin.end(
+      [
+        { jsonrpc: "2.0", id: 1, method: "initialize", params: initialize },
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      ]
+        .map((message) => `${JSON.stringify(message)}\n`)
+        .join("")
+    );
+
+    expect(await closed).toBe(0);
+    const replies = output
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { id: number; result: { tools?: unknown[] } });
+    expect(replies.find((reply) => reply.id === 2)?.result.tools).toHaveLength(tools.length);
   });
 
   it("names no workspace when its agent runs outside one", async () => {

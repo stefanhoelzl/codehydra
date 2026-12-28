@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { EXIT, render, renderError, renderHuman, useJson } from "./output";
+import { EXIT, render, renderError, renderHuman, renderWithTables, useJson } from "./output";
 
 describe("useJson", () => {
   it("defaults to JSON when stdout is not a TTY", () => {
@@ -55,6 +55,23 @@ describe("renderHuman", () => {
 
   it("falls back to compact JSON for a nested value", () => {
     expect(renderHuman({ tags: [{ name: "x" }] })).toBe('tags  [{"name":"x"}]');
+  });
+});
+
+describe("renderWithTables", () => {
+  it("prints lists of records as titled tables below the other fields", () => {
+    expect(
+      renderWithTables({
+        from: "2026-12-01",
+        projects: [{ project: "a", minutes: 5 }],
+        workspaces: [],
+        deleted: 2,
+      })
+    ).toBe("from     2026-12-01\ndeleted  2\n\nprojects\nproject  minutes\na        5");
+  });
+
+  it("renders anything else as usual", () => {
+    expect(renderWithTables("text")).toBe("text");
   });
 });
 

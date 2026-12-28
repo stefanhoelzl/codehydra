@@ -11,6 +11,8 @@
  * renderer displays it.
  */
 
+import type { StatsQuery, StatsReport } from "./stats-types";
+
 // ---- Sections ----
 
 /**
@@ -335,6 +337,33 @@ interface SettingRowSection extends SectionBase {
   readonly helpLabel?: string;
 }
 
+/**
+ * Statistics section - a report on how the user's and the agents' time was
+ * spent: totals, activity squares, bars, a table and the workspaces' lifecycle.
+ * It fills the dialog by itself, bringing its own header, close button and
+ * scrolling body.
+ *
+ * Its controls (time range, project) ask the backend: each emits a
+ * DialogFieldChangeEvent with the section's id and the wanted StatsQuery as
+ * `data`, answered by an update carrying the new report. Which metric the
+ * squares show and which projects are unfolded stays in the renderer.
+ *
+ * - closeId: the action id its close button and Escape emit
+ * - query: what `report` answers
+ * - projects: every project with anything recorded
+ * - earliest / today: the days a custom range can span
+ */
+interface StatsSection extends SectionBase {
+  readonly type: "stats";
+  readonly id: string;
+  readonly closeId: string;
+  readonly query: StatsQuery;
+  readonly projects: readonly { readonly ref: string; readonly name: string }[];
+  readonly earliest: string;
+  readonly today: string;
+  readonly report: StatsReport;
+}
+
 export type DialogSection =
   | TextSection
   | MarkdownSection
@@ -345,7 +374,8 @@ export type DialogSection =
   | InputSection
   | CheckboxSection
   | GroupSection
-  | SettingRowSection;
+  | SettingRowSection
+  | StatsSection;
 
 // ---- Progress Items ----
 

@@ -162,6 +162,10 @@ describe("a turn that spawns a sub-agent", () => {
     expect(after).toBe(before);
   });
 
+  it("counts the sub-agent beside the main agent, and alone after the main Stop", () => {
+    expect(run.agentCounts.slice(0, 3)).toEqual([1, 2, 1]);
+  });
+
   it("the main Stop stays busy while the sub-agent is still running", () => {
     expect(run.statusAcross("Stop", 0)).toEqual({ before: "busy", after: "busy" });
   });

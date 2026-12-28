@@ -48,7 +48,9 @@
     CheckboxSectionConfig,
     DropdownSectionConfig,
     FieldSectionConfig,
+    StatsSectionConfig,
   } from "./types";
+  import type { StatsQuery } from "@shared/stats-types";
 
   let formRef: HTMLElement | undefined;
   let searchRef: HTMLInputElement | undefined = $state();
@@ -127,6 +129,9 @@
     }
     return -1;
   });
+
+  /** The statistics fill the card, with a header and a scrolling body of their own. */
+  const fillsCard = $derived(config.sections.some((section) => section.type === "stats"));
 
   const splitFooter = $derived(kind === "modal" && layout === "form" && footerIndex >= 0);
 
@@ -612,6 +617,11 @@
     sendDialogEvent(event);
   }
 
+  /** The statistics' controls want another report: a change event carrying the query. */
+  function handleStatsQuery(section: StatsSectionConfig, query: StatsQuery): void {
+    sendDialogEvent({ kind: "change", dialogId, fieldId: section.id, data: { ...query } });
+  }
+
   /**
    * The button Enter activates from a radio group: the first button declared
    * with an explicit variant "primary". Without one, Enter does nothing — a
@@ -635,6 +645,10 @@
    */
   function findCancelButton(cfg: DialogConfig): ButtonItem | undefined {
     for (const section of cfg.sections) {
+      // The statistics bring a close button of their own.
+      if (section.type === "stats") {
+        return { type: "button", id: section.closeId, role: "cancel" };
+      }
       if (section.type !== "group") continue;
       for (const item of section.items) {
         if (item.type === "button" && item.role === "cancel" && !item.disabled && !item.busy) {
@@ -723,6 +737,7 @@
   class="form"
   class:layout-form={layout === "form"}
   class:split-footer={splitFooter}
+  class:fills-card={fillsCard}
   role="none"
   tabindex="-1"
   bind:this={formRef}
@@ -743,6 +758,7 @@
       onType={handleDropdownInput}
       onToggle={handleCheckboxToggle}
       onAction={handleButton}
+      onQuery={handleStatsQuery}
       onSubmit={triggerPrimaryAction}
     />
   {/snippet}
@@ -884,6 +900,13 @@
     flex: 1;
     min-height: 0;
     gap: 0;
+  }
+
+  .form.fills-card {
+    flex: 1;
+    min-height: 0;
+    align-items: stretch;
+    text-align: left;
   }
 
   .form.split-footer .form-body {

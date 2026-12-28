@@ -4,6 +4,7 @@
  * dialog-types, so each leaf component picks its slice via Extract here.
  */
 import type { DialogSection } from "@shared/dialog-types";
+import type { StatsQuery } from "@shared/stats-types";
 
 export type TextSectionConfig = Extract<DialogSection, { type: "text" }>;
 export type MarkdownSectionConfig = Extract<DialogSection, { type: "markdown" }>;
@@ -15,6 +16,7 @@ export type InputSectionConfig = Extract<DialogSection, { type: "input" }>;
 export type CheckboxSectionConfig = Extract<DialogSection, { type: "checkbox" }>;
 export type GroupSectionConfig = Extract<DialogSection, { type: "group" }>;
 export type SettingRowSectionConfig = Extract<DialogSection, { type: "setting-row" }>;
+export type StatsSectionConfig = Extract<DialogSection, { type: "stats" }>;
 
 export type GroupItem = GroupSectionConfig["items"][number];
 export type ButtonItem = Extract<GroupItem, { type: "button" }>;
@@ -47,6 +49,8 @@ export interface SectionHandlers {
   readonly onToggle: (section: CheckboxSectionConfig, checked: boolean) => void;
   /** A button was clicked. */
   readonly onAction: (button: ButtonItem) => void;
+  /** The statistics' controls ask for another report. */
+  readonly onQuery: (section: StatsSectionConfig, query: StatsQuery) => void;
   /** A field requested the primary action (Enter). */
   readonly onSubmit: () => void;
 }

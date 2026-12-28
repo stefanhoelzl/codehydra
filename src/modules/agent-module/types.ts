@@ -53,6 +53,13 @@ export type { AggregatedAgentStatus, InternalAgentCounts } from "../../shared/ip
  */
 export type AgentActivity = "none" | "idle" | "busy";
 
+/**
+ * Told a workspace's status and, while it is busy, how many agents work: the main
+ * agent during its turn, and each running sub-agent. At least 1, also when the
+ * workspace is only kept busy by a background shell.
+ */
+export type StatusCallback = (status: AgentActivity, workingAgents?: number) => void;
+
 import type { SupportedPlatform, SupportedArch } from "../../boundaries/platform/platform-info";
 // Re-export platform types from canonical location
 export type { SupportedPlatform, SupportedArch };
@@ -201,8 +208,12 @@ export interface AgentProvider {
   /** Reconnect to agent server after restart */
   reconnect(): Promise<void>;
 
-  /** Subscribe to status changes - callback receives computed status */
-  onStatusChange(callback: (status: AgentActivity) => void): () => void;
+  /**
+   * Subscribe to status changes - callback receives computed status. While busy
+   * it also gets how many agents work (see {@link StatusCallback}), and is called
+   * again when only that changes.
+   */
+  onStatusChange(callback: StatusCallback): () => void;
 
   /**
    * Subscribe to the title of the agent's current session: the one the agent

@@ -59,6 +59,9 @@ export function sectionText(section: DialogSection | ButtonItem): string {
     case "checkbox":
       parts.push(section.label ?? "");
       break;
+    case "stats":
+      parts.push("Statistics", ...section.projects.map((project) => project.name));
+      break;
     case "button":
       parts.push(...buttonText(section));
       break;

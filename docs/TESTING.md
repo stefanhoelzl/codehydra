@@ -36,7 +36,7 @@ CodeHydra uses behavior-driven testing with vitest. Tests verify **behavior** th
 
 **Boundaries**:
 
-- Node.js: `FileSystemBoundary`, `ProcessRunner`, `HttpClient`, `PortManager`, `ArchiveExtractor`
+- Node.js: `FileSystemBoundary`, `ProcessRunner`, `HttpClient`, `PortManager`, `ArchiveExtractor`, `DatabaseBoundary`
 - Git: `IGitClient`
 - OpenCode: the two wire clients (`WireClient`, `major: 1` and `major: 2`) — `client.boundary.test.ts` runs the 1.x lane, `client-v2.boundary.test.ts` the 2.x lane, both through `withOpencode` (`boundary-test-utils.ts`) against a real `opencode serve` with a mock model
 - Electron Shell: `WindowBoundary`, `ViewBoundary`, `SessionBoundary`

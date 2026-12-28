@@ -14,7 +14,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createClaudeModuleProvider } from "./module-provider";
 import type { ClaudeCodeServerManager } from "./server-manager";
-import type { AgentProvider, AgentActivity } from "../types";
+import type { AgentProvider, StatusCallback } from "../types";
 import type { AggregatedAgentStatus } from "../../../shared/ipc";
 import { Path } from "../../../utils/path/path";
 import { SILENT_LOGGER } from "../../../boundaries/platform/logging";
@@ -36,7 +36,7 @@ import { workspaceRefSchema, type WorkspaceRef } from "../../../intents/contract
 // =============================================================================
 
 /** Captured status callback from the latest mock provider's onStatusChange. */
-let capturedStatusCallback: ((status: AgentActivity) => void) | null = null;
+let capturedStatusCallback: StatusCallback | null = null;
 
 /** Captured title callback from the latest mock provider's onTitleChange. */
 let capturedTitleCallback: ((title: string) => void) | null = null;
@@ -50,7 +50,7 @@ vi.mock("./provider", () => ({
     disconnect = vi.fn();
     reconnect = vi.fn().mockResolvedValue(undefined);
     dispose = vi.fn();
-    onStatusChange = vi.fn((cb: (status: AgentActivity) => void) => {
+    onStatusChange = vi.fn((cb: StatusCallback) => {
       capturedStatusCallback = cb;
       return vi.fn();
     });
@@ -429,6 +429,27 @@ describe("createClaudeModuleProvider", () => {
         path: WS_REF,
         status: { status: "busy", counts: { idle: 0, busy: 1 } },
       });
+    });
+
+    it("forwards how many agents work, and reports busy again only when that changes", async () => {
+      const provider = createInitializedProvider();
+      const statusChanges: AggregatedAgentStatus[] = [];
+      provider.onStatusChange((_wp, status) => statusChanges.push(status));
+      await serverStartedCallback()(WS_REF, 8080);
+      statusChanges.length = 0;
+
+      capturedStatusCallback!("busy", 1);
+      capturedStatusCallback!("busy", 22);
+      capturedStatusCallback!("busy", 22);
+      capturedStatusCallback!("idle");
+
+      expect(statusChanges).toMatchObject([
+        { status: "busy", counts: { busy: 1 }, workingAgents: 1 },
+        { status: "busy", counts: { busy: 1 }, workingAgents: 22 },
+        { status: "idle" },
+      ]);
+      // Still the same spell of work, whatever the number.
+      expect(statusChanges[1]!.changedAt).toBe(statusChanges[0]!.changedAt);
     });
 
     it("deduplicates status changes - same status not emitted twice", async () => {

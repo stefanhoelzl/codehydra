@@ -24,6 +24,7 @@
   import ProgressSection from "./ProgressSection.svelte";
   import RadioSection from "./RadioSection.svelte";
   import SettingRow from "./SettingRow.svelte";
+  import StatsSection from "./stats/StatsSection.svelte";
   import TableSection from "./TableSection.svelte";
   import TextSection from "./TextSection.svelte";
   import type { ButtonItem, FormLayout, SectionHandlers } from "./types";
@@ -52,6 +53,7 @@
     onType,
     onToggle,
     onAction,
+    onQuery,
     onSubmit,
   }: Props = $props();
 </script>
@@ -102,6 +104,12 @@
   />
 {:else if section.type === "table"}
   <TableSection {section} />
+{:else if section.type === "stats"}
+  <StatsSection
+    {section}
+    onQuery={(query) => onQuery(section, query)}
+    onClose={() => onAction({ type: "button", id: section.closeId })}
+  />
 {:else if section.type === "button"}
   <FormButton button={section} onClick={() => onAction(section)} />
 {/if}

@@ -58,6 +58,21 @@ export function renderHuman(value: unknown): string {
   return renderPairs(value as Record<string, unknown>);
 }
 
+/**
+ * Render a result whose lists of records are the point of it: its other fields
+ * as pairs, then a titled table for each list that has rows.
+ */
+export function renderWithTables(value: unknown): string {
+  if (!isRecord(value)) return renderHuman(value);
+  const fields: Record<string, unknown> = {};
+  const tables: string[] = [];
+  for (const [key, field] of Object.entries(value)) {
+    if (!Array.isArray(field) || !field.every(isRecord)) fields[key] = field;
+    else if (field.length > 0) tables.push(`${key}\n${renderTable(field)}`);
+  }
+  return [renderPairs(fields), ...tables].filter((part) => part !== "").join("\n\n");
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

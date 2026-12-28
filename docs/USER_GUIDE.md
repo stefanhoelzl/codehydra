@@ -189,7 +189,8 @@ name, after [Scratch](#scratch) when it has a card.
   window); the width is saved as `sidebar.width`. Docked, the workspace
   follows the drag.
 - The **footer** counts all workspaces by [status](#status-indicators), and has
-  **+** (New workspace), the **pulse** (process summary, below), the **dock**
+  **+** (New workspace), the **pulse** (process summary, below), the **bar
+  chart** ([statistics](#statistics)), the **dock**
   button, the **speaker** (mute the [sound](#notifications-and-updates)), the
   **gear** (settings) and **?** (this guide). Hover any sidebar icon for what it
   does.
@@ -771,6 +772,64 @@ priority and gets no head start over other work. Programs you run
 interactively inside a terminal shell (a REPL, an editor) are started by the
 shell, so they run at normal priority too. Turn it off with
 `terminal.priority-boost` (applies after a restart).
+
+### Statistics
+
+CodeHydra records how much time you and your agents spend in each project and
+workspace. The **bar chart** in the sidebar's footer shows it; there is no
+keyboard shortcut.
+
+- **Your time** is time you were active: a workspace was selected, CodeHydra's
+  window had the focus, and you pressed a key, clicked or moved the mouse within
+  the last 2 minutes. It counts for the selected workspace, and not at all while
+  none is selected. Scrolling alone does not count, and neither does what an
+  agent clicks or types in a [browser](#the-browser) tab.
+- **Agent time** is the time agents worked, added up over every agent, in all
+  workspaces. Sub-agents count one by one: ten of them working side by side for
+  an hour are 10 hours, and so is an agent's own turn on top while it runs. Only
+  time in which the workspace is [busy](#agent-status) counts, so not a `[bg]`
+  sub-agent working on beside an idle one.
+- **Agent busy** is the time at least one workspace was busy: the same hour is 1 hour.
+
+Pick a project and a time range at the top: today, 7, 30 or 90 days, 1 year, all
+time, or your own dates. Everything below covers just that:
+
+- **Activity**: a square per day, or per hour for up to 7 days, for one of the
+  three times above.
+- **You and agents** per day, or per week for more than 60 days.
+- **Projects and workspaces**: the times of each. Open a project to see its
+  workspaces, deleted ones included.
+- **Workspace lifecycle**: how many were created and deleted, how long deleted
+  ones typically lived, and how much of the time workspaces were hibernated.
+
+Days are days of your computer's clock, and [Scratch](#scratch) counts like any
+other project. The numbers are approximate. When the computer sleeps or CodeHydra
+crashes, a running period ends at the last time CodeHydra noted that it was
+running (once a minute). A new workspace with the name of a deleted one is counted
+separately.
+
+Recording is always on and starts with the first version that has it. What is
+recorded: when you became active and inactive, when an agent became busy and
+idle and how many worked, when a workspace was created, deleted, hibernated and woken, and the names
+of the project and workspace. Never what you typed or clicked. It is kept forever
+in `stats.db` in CodeHydra's data directory, stays on your computer, and is not
+part of telemetry or bug reports. To start over, quit CodeHydra and delete that
+file.
+
+From a shell, or for an agent:
+
+```sh
+ch stats summary                          # the last 30 days, all projects
+ch stats summary --range 90d --by week --project my-app
+ch stats events --from 2026-12-01 --to 2026-12-07   # the recorded events
+```
+
+`ch stats summary` gives the numbers of the dialog, in minutes; `--by hour|day|week`
+sets what one row of the series covers. `ch stats events` lists what was recorded,
+by default today; `agents` is how many agents worked from then on, and `estimated` marks an end that sleep or a crash left unknown.
+Both take `--range today|7d|30d|90d|1y|all`, or `--from` and `--to` (dates, both
+included), and `--project` and `--workspace`, which may name closed projects and
+deleted workspaces.
 
 ## Configuration
 
@@ -2258,6 +2317,7 @@ exits 0 when it is running (or starting) and 3 when it is not.
 | `config list\|get\|set\|reset`                                     | Settings, see [Configuration](#configuration)                                                                                                                                                                                             |
 | `plugin list\|enable\|disable\|errors\|schema\|render`             | Plugins, see [Managing plugins](#managing-plugins)                                                                                                                                                                                        |
 | `guide [section]`                                                  | This guide, or one `##` section of it                                                                                                                                                                                                     |
+| `stats summary`, `stats events`                                    | Time spent by you and by agents, see [Statistics](#statistics)                                                                                                                                                                            |
 | `log <level> <message>`                                            | Write to CodeHydra's log                                                                                                                                                                                                                  |
 | `report-issue <description>`                                       | File a bug report                                                                                                                                                                                                                         |
 | `bg <cmd…>`                                                        | Run a command without keeping the workspace busy                                                                                                                                                                                          |
@@ -2285,10 +2345,10 @@ ch guide plugins
   in that project only. An origin with no type in front means git. A workspace's path is not accepted. A name that matches no open
   workspace fails the command with exit 6; one that matches several fails it
   with exit 2 — add `--project` or pass the ref. `--project` without `--workspace` is exit 2 (except on
-  `ws create` and `ws switch`, whose own `--project` it is). On a command that
+  `ws create`, `ws switch` and `stats`, whose own `--project` it is). On a command that
   acts on no workspace (`project`, `config`, `guide`, `log`, `lock ls`,
   `ws create`, …) `--workspace` is exit 2 rather than ignored.
-- `project`, `config`, `guide`, `log`, `report-issue`, `lock ls`,
+- `project`, `config`, `guide`, `log`, `stats`, `report-issue`, `lock ls`,
   `notification`, `ws switch`, `ws open` and `ws create --project …` work
   outside a workspace, and so does every workspace command given `--workspace`;
   other workspace commands exit 4 there.
@@ -2526,7 +2586,7 @@ agents launch):
 | Projects   | `project_list`, `project_open`, `project_close`                                                                                                                                                                                                                                                                                                                                  |
 | Locks      | `lock_take` (does not wait unless asked), `lock_release`, `lock_list`                                                                                                                                                                                                                                                                                                            |
 | Sidebar    | `notification_show`, `notification_close`                                                                                                                                                                                                                                                                                                                                        |
-| Other      | `config_get`, `config_list`, `config_set`, `config_reset`, `guide`, `log`, `report_bug`                                                                                                                                                                                                                                                                                          |
+| Other      | `config_get`, `config_list`, `config_set`, `config_reset`, `guide`, `log`, `report_bug`, `stats_summary`, `stats_events`                                                                                                                                                                                                                                                         |
 
 Tools that can act on another workspace take `workspace` (a name,
 `<project>::<name>` or a ref, looked up like `--workspace`: the agent's own

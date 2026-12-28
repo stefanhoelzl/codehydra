@@ -168,6 +168,7 @@ function createDeps() {
     processMonitor: createFakeProcessMonitor(),
     onOpenSettings: vi.fn<() => void>(),
     onOpenHelp: vi.fn<() => void>(),
+    onOpenStats: vi.fn<() => void>(),
     onOpenNewWorkspace: vi.fn<(projectRef: ProjectRef | null, deselecting: boolean) => void>(),
     /** Whether the New workspace form holds input; a test sets it. */
     formEdited: false,
@@ -2434,6 +2435,15 @@ describe("PresentationModule - sidebar resize", () => {
     emitUiEvent(deps, { kind: "open-help" });
 
     expect(deps.onOpenHelp).toHaveBeenCalledTimes(1);
+  });
+
+  it("open-stats opens the statistics dialog", async () => {
+    const deps = createDeps();
+    await startModule(deps);
+
+    emitUiEvent(deps, { kind: "open-stats" });
+
+    expect(deps.onOpenStats).toHaveBeenCalledTimes(1);
   });
 
   it("open-new-workspace deselects and presets the project", async () => {

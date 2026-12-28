@@ -95,5 +95,7 @@ export const MCP_MAP: Readonly<Record<OperationName, McpMapping | null>> = {
   "config.reset": { tool: "config_reset" },
   log: { tool: "log" },
   "report.issue": { tool: "report_bug" },
+  "stats.summary": { tool: "stats_summary" },
+  "stats.events": { tool: "stats_events" },
   guide: { tool: "guide", text: true },
 };

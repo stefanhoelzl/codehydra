@@ -1,0 +1,96 @@
+/**
+ * What the statistics dialog shows: a report over a range of days.
+ * Shared between main and renderer.
+ *
+ * NOTE: This file must be browser-compatible (no Node.js imports).
+ *
+ * Durations are milliseconds. Days are the user's local calendar days, written
+ * `YYYY-MM-DD` so that both sides mean the same day without agreeing on a time
+ * zone.
+ */
+
+/** The preset time ranges, and `custom` for a `from`/`to` pair. */
+export const STATS_RANGES = ["today", "7d", "30d", "90d", "1y", "all", "custom"] as const;
+export type StatsRange = (typeof STATS_RANGES)[number];
+
+/** The three things measured. */
+export interface StatsTotals {
+  /** Time the user was active. */
+  readonly active: number;
+  /** Time agents worked, summed over every agent, sub-agents included. */
+  readonly agent: number;
+  /** Time at least one agent worked. */
+  readonly busy: number;
+}
+
+export type StatsUnit = "hour" | "day" | "week";
+
+/** One square or pair of bars. */
+export interface StatsBucket extends StatsTotals {
+  /** First day it covers. */
+  readonly from: string;
+  /** Last day it covers (the same day, except for a week). */
+  readonly to: string;
+  /** Hour of the day (0-23), for an hourly bucket. */
+  readonly hour?: number;
+}
+
+export interface StatsSeries {
+  readonly unit: StatsUnit;
+  readonly buckets: readonly StatsBucket[];
+}
+
+export interface StatsWorkspaceRow extends StatsTotals {
+  /** Tells a workspace from an earlier one of the same name. */
+  readonly instance: string;
+  readonly name: string;
+  readonly deleted: boolean;
+}
+
+export interface StatsProjectRow extends StatsTotals {
+  readonly ref: string;
+  readonly name: string;
+  /** Most active first. */
+  readonly workspaces: readonly StatsWorkspaceRow[];
+}
+
+/** Workspaces created and deleted in one week. */
+export interface StatsLifecycleWeek {
+  readonly from: string;
+  readonly to: string;
+  readonly created: number;
+  readonly deleted: number;
+}
+
+export interface StatsLifecycle {
+  readonly created: number;
+  readonly deleted: number;
+  /** Median lifetime of the workspaces deleted in the range; null when none was. */
+  readonly typicalLifetime: number | null;
+  /** Share (0-1) of their lifetime workspaces spent hibernated; null without any. */
+  readonly hibernated: number | null;
+  readonly weeks: readonly StatsLifecycleWeek[];
+}
+
+export interface StatsReport {
+  /** First and last day covered, both inclusive. */
+  readonly from: string;
+  readonly to: string;
+  readonly days: number;
+  readonly totals: StatsTotals;
+  /** One bucket per hour for up to a week, else per day. */
+  readonly activity: StatsSeries;
+  /** One bucket per day, or per week for more than 60 days. */
+  readonly bars: StatsSeries;
+  readonly projects: readonly StatsProjectRow[];
+  readonly lifecycle: StatsLifecycle;
+}
+
+/** What the dialog is showing. */
+export interface StatsQuery {
+  readonly range: StatsRange;
+  readonly from: string;
+  readonly to: string;
+  /** A project ref, or "" for all projects. */
+  readonly project: string;
+}

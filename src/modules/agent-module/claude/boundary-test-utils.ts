@@ -103,6 +103,8 @@ export interface ScenarioRun {
   readonly deliveredMessage: string | undefined;
   /** Every session title the bridge reported (`onTitleChange`), in order. */
   readonly titles: readonly string[];
+  /** How many agents worked, each time the bridge reported busy. */
+  readonly agentCounts: readonly number[];
 }
 
 /** What a scenario waits for before it kills `claude`. */
@@ -808,8 +810,10 @@ async function runScenarioInner(
   bridge.port = await manager.startServer(BOUNDARY_WORKSPACE_REF);
   const settingsPath = manager.getHooksConfigPath(BOUNDARY_WORKSPACE_REF).toNative();
 
-  manager.onStatusChange(BOUNDARY_WORKSPACE_REF, (next) => {
+  const agentCounts: number[] = [];
+  manager.onStatusChange(BOUNDARY_WORKSPACE_REF, (next, agents) => {
     status = next;
+    if (agents !== undefined) agentCounts.push(agents);
   });
   const titles: string[] = [];
   manager.onTitleChange(BOUNDARY_WORKSPACE_REF, (title) => titles.push(title));
@@ -877,7 +881,7 @@ async function runScenarioInner(
     await waitForRecording(records, (entries) => seen(entries, "SessionEnd"), agent, progress);
   }
 
-  return buildRun(records, deliveredMessage, titles);
+  return buildRun(records, deliveredMessage, titles, agentCounts);
 }
 
 /** A running `claude`, however it was started. */
@@ -1326,7 +1330,8 @@ async function waitForRecording(
 function buildRun(
   records: readonly HookRecord[],
   deliveredMessage: string | undefined,
-  titles: readonly string[]
+  titles: readonly string[],
+  agentCounts: readonly number[]
 ): ScenarioRun {
   const pick = (hook: ClaudeCodeHookName, index: number): HookRecord => {
     const matches = records.filter((entry) => entry.hook === hook);
@@ -1351,6 +1356,7 @@ function buildRun(
     finalStatus: records.at(-1)?.after ?? "none",
     deliveredMessage,
     titles,
+    agentCounts,
   };
 }
 
