@@ -819,6 +819,15 @@
       <button
         type="button"
         class="ib"
+        title="Statistics"
+        aria-label="Statistics"
+        onclick={() => api.emitEvent({ kind: "open-stats" })}
+      >
+        <SidebarIcon name="bars" />
+      </button>
+      <button
+        type="button"
+        class="ib"
         class:on={docked}
         title={`${docked ? "Undock" : "Dock"} sidebar (Alt+X, D)`}
         aria-label={docked ? "Undock sidebar" : "Dock sidebar"}

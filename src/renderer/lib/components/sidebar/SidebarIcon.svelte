@@ -27,6 +27,7 @@
     | "close"
     | "refresh"
     | "pulse"
+    | "bars"
     | "cpu"
     | "memory"
     | "processes"
@@ -116,6 +117,9 @@
     <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />
   {:else if name === "pulse"}
     <path d="M1.5 8.5h3l1.8-4 3 8 1.9-4h3.3" />
+  {:else if name === "bars"}
+    <!-- A bar chart: three bars of different heights on a baseline. -->
+    <path d="M2 13.5h12M4 11V8M8 11V3.5M12 11V6" />
   {:else if name === "cpu"}
     <rect x="4" y="4" width="8" height="8" rx="1.5" /><path
       d="M6.5 2v2M9.5 2v2M6.5 12v2M9.5 12v2M2 6.5h2M2 9.5h2M12 6.5h2M12 9.5h2"

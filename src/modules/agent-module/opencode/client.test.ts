@@ -437,6 +437,25 @@ describe("OpenCodeClient", () => {
         expect(listener.mock.calls).toEqual([["busy"], ["idle"]]);
       });
 
+      it("counts the root and each busy child, and tells when that changes", () => {
+        const { client, mock } = withChildren([
+          { id: CHILD, title: "review auth" },
+          { id: "child-2", title: "[bg] review docs" },
+        ]);
+        const counts: number[] = [];
+        client.onWorkingAgentsChanged(() => counts.push(client.workingAgents));
+        status(mock, ROOT, "busy");
+        expect(client.workingAgents).toBe(1);
+        status(mock, CHILD, "busy");
+        status(mock, CHILD, "busy");
+        status(mock, "child-2", "busy");
+        status(mock, ROOT, "idle");
+        status(mock, "child-2", "idle");
+        // The last one's end is a status change, not another count.
+        status(mock, CHILD, "idle");
+        expect(counts).toEqual([2, 3, 2, 1]);
+      });
+
       it("goes idle with the root when only [bg] children run on", () => {
         const { mock, listener } = withChildren([
           { id: CHILD, title: "[BG] review auth (@general subagent)" },

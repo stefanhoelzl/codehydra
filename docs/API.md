@@ -1079,6 +1079,20 @@ $ ch config reset sidebar.width             # remove from config.json
 
 The app must be running: `ch config` never edits config.json on its own.
 
+### Statistics
+
+`ch stats summary|events` reads the usage statistics (MCP: `stats_summary`, `stats_events`; not on
+the API server or as a plugin action). What the numbers mean is in the user guide (Statistics).
+
+```console
+$ ch stats summary --range 90d --by week    # totals, series, projects, workspaces (minutes)
+$ ch stats events --project my-app          # the raw events, today by default
+```
+
+`--range` and `--from`/`--to` exclude each other (exit 2). `--project` and `--workspace` are the
+command's own filters, matched against what was recorded, so closed projects and deleted workspaces
+resolve too.
+
 ### Plugins
 
 `ch plugin list|enable|disable|add|remove|update|errors|schema|render` manages plugins (MCP:

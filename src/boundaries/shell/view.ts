@@ -272,6 +272,20 @@ export interface ViewBoundary {
   ): Unsubscribe;
 
   /**
+   * Subscribe to mouse input anywhere in the view, its nested frames and
+   * webviews included: moves, presses and releases. Scrolling is not reported
+   * for nested frames. Input an agent dispatches over CDP is, like the user's.
+   *
+   * Called for every mouse move, so the callback must be cheap.
+   *
+   * @param handle - Handle to the view
+   * @param callback - Called on each input
+   * @returns Unsubscribe function
+   * @throws ShellError with code VIEW_NOT_FOUND if handle is invalid
+   */
+  onMouseInput(handle: ViewHandle, callback: () => void): Unsubscribe;
+
+  /**
    * Subscribe to view destruction.
    *
    * @param handle - Handle to the view
@@ -707,6 +721,15 @@ export class DefaultViewBoundary implements ViewBoundary {
     state.webContents.on("before-input-event", handler);
     return guardedUnsubscribe(state.webContents, () =>
       state.webContents.off("before-input-event", handler)
+    );
+  }
+
+  onMouseInput(handle: ViewHandle, callback: () => void): Unsubscribe {
+    const state = this.getView(handle);
+    const handler = (): void => callback();
+    state.webContents.on("before-mouse-event", handler);
+    return guardedUnsubscribe(state.webContents, () =>
+      state.webContents.off("before-mouse-event", handler)
     );
   }
 

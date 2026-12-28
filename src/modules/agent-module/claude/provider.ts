@@ -16,7 +16,7 @@ import type {
   AgentMessageOptions,
   AgentProvider,
   AgentSessionInfo,
-  AgentActivity,
+  StatusCallback,
 } from "../types";
 import type { ClaudeCodeServerManager } from "./server-manager";
 import type { Logger } from "../../../boundaries/platform/logging";
@@ -48,7 +48,7 @@ export class ClaudeCodeProvider implements AgentProvider {
   private port: number | null = null;
 
   /** Status change callbacks */
-  private readonly statusCallbacks = new Set<(status: AgentActivity) => void>();
+  private readonly statusCallbacks = new Set<StatusCallback>();
 
   /** Session title callbacks */
   private readonly titleCallbacks = new Set<(title: string) => void>();
@@ -111,8 +111,8 @@ export class ClaudeCodeProvider implements AgentProvider {
 
   /** Subscribe to the ServerManager's status and title changes for this workspace. */
   private subscribe(): void {
-    const unsubscribeStatus = this.serverManager.onStatusChange(this.workspaceRef, (status) => {
-      this.notifyStatusChange(status);
+    const unsubscribeStatus = this.serverManager.onStatusChange(this.workspaceRef, (...change) => {
+      for (const callback of this.statusCallbacks) callback(...change);
     });
     const unsubscribeTitle = this.serverManager.onTitleChange(this.workspaceRef, (title) => {
       for (const callback of this.titleCallbacks) {
@@ -129,7 +129,7 @@ export class ClaudeCodeProvider implements AgentProvider {
    * Subscribe to status changes.
    * Returns an unsubscribe function.
    */
-  onStatusChange(callback: (status: AgentActivity) => void): () => void {
+  onStatusChange(callback: StatusCallback): () => void {
     this.statusCallbacks.add(callback);
     return () => this.statusCallbacks.delete(callback);
   }
@@ -235,14 +235,5 @@ export class ClaudeCodeProvider implements AgentProvider {
     this.titleCallbacks.clear();
 
     this.logger.info("Provider disposed");
-  }
-
-  /**
-   * Notify all status change callbacks.
-   */
-  private notifyStatusChange(status: AgentActivity): void {
-    for (const callback of this.statusCallbacks) {
-      callback(status);
-    }
   }
 }

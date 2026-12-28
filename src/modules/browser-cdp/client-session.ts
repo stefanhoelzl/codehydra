@@ -53,6 +53,8 @@ export interface ClientSessionDeps {
   readonly actions: PageActions;
   /** Send a JSON message to the client. */
   readonly send: (message: Record<string, unknown>) => void;
+  /** Called around every input the client dispatches, so it is not taken for the user's. */
+  readonly onInput: () => void;
   /** Hang up on the client. */
   readonly hangUp: () => void;
   /** The Chromium version the browser reports. */
@@ -339,7 +341,10 @@ export class ClientSession {
       URL_COMMANDS.has(method) && typeof params.url === "string"
         ? { ...params, url: toFrameUrl(params.url) }
         : params;
+    const isInput = INPUT_METHODS.has(method);
+    if (isInput) this.deps.onInput();
     const result = clientUrls(method, await this.deps.channel.send(method, forwarded, sessionId));
+    if (isInput) this.deps.onInput();
     if (method === "Page.getFrameTree" && owned.root) return rootFrameTree(result);
     return result;
   }

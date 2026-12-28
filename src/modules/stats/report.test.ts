@@ -1,0 +1,304 @@
+/**
+ * Focused tests for the statistics' day ranges and aggregation.
+ * Times are built from local dates, so they hold in every time zone.
+ */
+
+import { describe, expect, it } from "vitest";
+import { makeProjectRef, makeWorkspaceRef } from "../../utils/ref";
+import {
+  addDays,
+  clampRange,
+  countDays,
+  dayOf,
+  isDay,
+  localIso,
+  presetRange,
+  startOf,
+} from "./days";
+import { barUnit, buildReport } from "./report";
+import type { StatsEvent, StatsEventType, StatsWorkspace } from "./store";
+
+const HOUR = 3_600_000;
+const MINUTE = 60_000;
+
+/** `at("2026-12-27", 9, 30)` — a local time. */
+const at = (day: string, hour = 0, minute = 0): number => startOf(day, hour) + minute * MINUTE;
+
+function workspace(
+  project: string,
+  name: string,
+  times: Partial<Pick<StatsWorkspace, "createdAt" | "firstSeenAt" | "deletedAt">> = {}
+): StatsWorkspace {
+  const projectRef = makeProjectRef("git", `/p/${project}`);
+  return {
+    instance: `${project}/${name}`,
+    ref: makeWorkspaceRef(projectRef, name),
+    name,
+    projectRef,
+    projectName: project,
+    createdAt: null,
+    firstSeenAt: at("2026-01-01"),
+    deletedAt: null,
+    ...times,
+  };
+}
+
+const event = (
+  time: number,
+  type: StatsEventType,
+  instance: string,
+  agents: number | null = null
+): StatsEvent => ({ time, type, instance, estimated: false, agents });
+
+const NOW = at("2026-12-27", 20);
+const one = workspace("app", "one");
+const two = workspace("app", "two");
+const site = workspace("site", "three");
+
+describe("days", () => {
+  it("steps over month ends and counts both ends of a range", () => {
+    expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
+    expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
+    // Spans both clock changes of the zones that have them.
+    expect(countDays("2026-01-01", "2026-12-31")).toBe(365);
+    expect(dayOf(at("2026-12-27", 23, 59))).toBe("2026-12-27");
+  });
+
+  it("knows which days exist", () => {
+    expect(isDay("2026-02-28")).toBe(true);
+    expect(isDay("2026-02-30")).toBe(false);
+    expect(isDay("yesterday")).toBe(false);
+  });
+
+  it("resolves the presets, today included", () => {
+    const today = "2026-12-27";
+    expect(presetRange("today", today, null)).toEqual({ from: today, to: today });
+    expect(presetRange("7d", today, null)).toEqual({ from: "2026-12-21", to: today });
+    expect(presetRange("all", today, "2026-03-04")).toEqual({ from: "2026-03-04", to: today });
+    expect(presetRange("all", today, null)).toEqual({ from: today, to: today });
+  });
+
+  it("cuts a custom range to where anything can be recorded", () => {
+    const wide = { from: "0002-01-01", to: "9999-12-31" };
+    expect(clampRange(wide, "2026-12-27", "2026-12-01")).toEqual({
+      from: "2026-12-01",
+      to: "2026-12-27",
+    });
+    const before = { from: "2026-01-01", to: "2026-01-02" };
+    expect(clampRange(before, "2026-12-27", "2026-12-01")).toEqual({
+      from: "2026-01-02",
+      to: "2026-01-02",
+    });
+  });
+
+  it("writes local time with its offset", () => {
+    const time = at("2026-12-27", 9, 2);
+    expect(localIso(time)).toMatch(/^2026-12-27T09:02:00[+-]\d{2}:\d{2}$/);
+    expect(new Date(localIso(time)).getTime()).toBe(time);
+  });
+});
+
+describe("buildReport", () => {
+  const day = { from: "2026-12-27", to: "2026-12-27" };
+
+  it("sums agent time over workspaces, and counts overlap once for agent busy", () => {
+    const report = buildReport(
+      {
+        workspaces: [one, two],
+        events: [
+          event(at("2026-12-27", 9), "agent.busy", one.instance),
+          event(at("2026-12-27", 9, 30), "agent.busy", two.instance),
+          event(at("2026-12-27", 10), "agent.idle", one.instance),
+          event(at("2026-12-27", 11), "agent.idle", two.instance),
+          event(at("2026-12-27", 9), "user.active", one.instance),
+          event(at("2026-12-27", 9, 20), "user.inactive", one.instance),
+        ],
+      },
+      day,
+      NOW
+    );
+
+    expect(report.totals).toEqual({ active: 20 * MINUTE, agent: 2.5 * HOUR, busy: 2 * HOUR });
+    expect(report.activity.unit).toBe("hour");
+    expect(report.activity.buckets).toHaveLength(24);
+    expect(report.activity.buckets[9]).toEqual({
+      from: "2026-12-27",
+      to: "2026-12-27",
+      hour: 9,
+      active: 20 * MINUTE,
+      agent: 1.5 * HOUR,
+      busy: HOUR,
+    });
+    expect(report.bars.unit).toBe("day");
+    expect(report.bars.buckets).toHaveLength(1);
+  });
+
+  it("counts agent time once per agent, over midnight and in every bucket", () => {
+    const report = buildReport(
+      {
+        workspaces: [one],
+        events: [
+          event(at("2026-12-25", 22), "agent.busy", one.instance, 3),
+          event(at("2026-12-26", 1), "agent.busy", one.instance, 20),
+          event(at("2026-12-26", 2), "agent.idle", one.instance),
+        ],
+      },
+      { from: "2026-12-26", to: "2026-12-26" },
+      NOW
+    );
+    expect(report.totals).toEqual({ active: 0, agent: 23 * HOUR, busy: 2 * HOUR });
+    expect(report.projects[0]).toMatchObject({ agent: 23 * HOUR, busy: 2 * HOUR });
+    expect(report.activity.buckets.slice(0, 3).map(({ agent, busy }) => [agent, busy])).toEqual([
+      [3 * HOUR, HOUR],
+      [20 * HOUR, HOUR],
+      [0, 0],
+    ]);
+  });
+
+  it("splits a period at midnight and cuts it to the range", () => {
+    const events = [
+      event(at("2026-12-25", 23), "agent.busy", one.instance),
+      event(at("2026-12-26", 2), "agent.idle", one.instance),
+    ];
+    const both = buildReport(
+      { workspaces: [one], events },
+      { from: "2026-12-25", to: "2026-12-26" },
+      NOW
+    );
+    expect(both.bars.buckets.map((bucket) => bucket.agent)).toEqual([HOUR, 2 * HOUR]);
+
+    const second = buildReport(
+      { workspaces: [one], events },
+      { from: "2026-12-26", to: "2026-12-26" },
+      NOW
+    );
+    expect(second.totals.agent).toBe(2 * HOUR);
+  });
+
+  it("lets a period that has not ended last until now", () => {
+    const report = buildReport(
+      {
+        workspaces: [one],
+        events: [event(at("2026-12-27", 19), "agent.busy", one.instance)],
+      },
+      day,
+      NOW
+    );
+    expect(report.totals.agent).toBe(HOUR);
+  });
+
+  it("buckets add up to the totals in every unit", () => {
+    const events = Array.from({ length: 40 }, (_, i) => {
+      const start = at(addDays("2026-10-01", i * 2), 22, 17);
+      return [
+        event(start, "agent.busy", one.instance),
+        event(start + 5 * HOUR, "agent.idle", one.instance),
+      ];
+    }).flat();
+    const range = { from: "2026-10-01", to: "2026-12-27" };
+    for (const activity of ["hour", "day", "week"] as const) {
+      const report = buildReport({ workspaces: [one], events }, range, NOW, { activity });
+      const sum = report.activity.buckets.reduce((total, bucket) => total + bucket.agent, 0);
+      expect(sum).toBe(report.totals.agent);
+      expect(sum).toBe(200 * HOUR);
+    }
+  });
+
+  it("switches units with the length of the range", () => {
+    const units = (from: string) => {
+      const report = buildReport({ workspaces: [], events: [] }, { from, to: "2026-12-27" }, NOW);
+      return [report.days, report.activity.unit, report.bars.unit];
+    };
+    expect(units("2026-12-21")).toEqual([7, "hour", "day"]);
+    expect(units("2026-12-20")).toEqual([8, "day", "day"]);
+    expect(units("2026-10-29")).toEqual([60, "day", "day"]);
+    expect(units("2026-10-28")).toEqual([61, "day", "week"]);
+    expect(barUnit(61)).toBe("week");
+  });
+
+  it("lists projects and their workspaces by the user's time, deleted ones too", () => {
+    const gone = workspace("app", "gone", { deletedAt: at("2026-12-27", 12) });
+    const active = (ws: StatsWorkspace, hour: number, minutes: number): StatsEvent[] => [
+      event(at("2026-12-27", hour), "user.active", ws.instance),
+      event(at("2026-12-27", hour, minutes), "user.inactive", ws.instance),
+    ];
+    const report = buildReport(
+      {
+        workspaces: [one, gone, site, workspace("quiet", "none")],
+        events: [...active(one, 8, 10), ...active(gone, 9, 20), ...active(site, 10, 50)],
+      },
+      day,
+      NOW
+    );
+    expect(
+      report.projects.map((project) => [
+        project.name,
+        project.active / MINUTE,
+        project.workspaces.map((ws) => [ws.name, ws.active / MINUTE, ws.deleted]),
+      ])
+    ).toEqual([
+      ["site", 50, [["three", 50, false]]],
+      [
+        "app",
+        30,
+        [
+          ["gone", 20, true],
+          ["one", 10, false],
+        ],
+      ],
+    ]);
+  });
+
+  it("ignores events of workspaces that are filtered out", () => {
+    const report = buildReport(
+      {
+        workspaces: [one],
+        events: [event(at("2026-12-27", 9), "agent.busy", site.instance)],
+      },
+      day,
+      NOW
+    );
+    expect(report.totals.agent).toBe(0);
+  });
+
+  it("reports the lifecycle: counts, median lifetime, share hibernated, weeks", () => {
+    const range = { from: "2026-12-14", to: "2026-12-27" };
+    const born = at("2026-12-14");
+    const lived = (name: string, days: number) =>
+      workspace("app", name, {
+        createdAt: born,
+        firstSeenAt: born,
+        deletedAt: at(addDays("2026-12-14", days)),
+      });
+    const workspaces = [lived("a", 2), lived("b", 4), lived("c", 10)];
+    const report = buildReport(
+      {
+        workspaces,
+        events: [
+          event(at("2026-12-16"), "workspace.hibernated", "app/b"),
+          event(at("2026-12-18"), "workspace.deleted", "app/b"),
+          event(at("2026-12-20"), "workspace.hibernated", "app/c"),
+          event(at("2026-12-22"), "workspace.woken", "app/c"),
+        ],
+      },
+      range,
+      NOW
+    );
+    expect(report.lifecycle).toEqual({
+      created: 3,
+      deleted: 3,
+      typicalLifetime: 4 * 24 * HOUR,
+      // 2 + 2 of 2 + 4 + 10 days
+      hibernated: 0.25,
+      weeks: [
+        { from: "2026-12-14", to: "2026-12-20", created: 3, deleted: 2 },
+        { from: "2026-12-21", to: "2026-12-27", created: 0, deleted: 1 },
+      ],
+    });
+  });
+
+  it("has no lifetime or hibernated share without workspaces", () => {
+    const { lifecycle } = buildReport({ workspaces: [], events: [] }, day, NOW);
+    expect(lifecycle).toMatchObject({ typicalLifetime: null, hibernated: null });
+  });
+});

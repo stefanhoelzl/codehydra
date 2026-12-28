@@ -299,6 +299,46 @@ describe("OpenCodeClient boundary tests (2.x wire)", () => {
   );
 
   it(
+    "counts the sub-agents that work, and ends idle",
+    async () => {
+      await withOpencode(
+        { binaryPath, mockLlmMode: "slow-stream", major: 2 },
+        async ({ client, v2, cwd, step, waitFor }) => {
+          const statuses = recordStatuses(client);
+          const counts: number[] = [];
+          client.onWorkingAgentsChanged(() => counts.push(client.workingAgents));
+          await step("connect", client.connect());
+          const rootId = await createTrackedSession(client, step);
+
+          // Two sub-agents, each in a child session of its own, at work at once.
+          const children = await step(
+            "create child sessions",
+            Promise.all(
+              [1, 2].map(
+                async () =>
+                  (await v2.session.create({ parentID: rootId, location: { directory: cwd } })).id
+              )
+            )
+          );
+          const turns = Promise.all(
+            children.map((id) => v2.session.prompt({ sessionID: id, text: "Say hello" }))
+          );
+
+          await waitFor("both counted", () => {
+            expect(counts).toContain(2);
+          });
+          await step("prompts complete", turns);
+          await waitFor("idle again", () => {
+            expect(statuses.at(-1)).toBe("idle");
+          });
+          expect(client.workingAgents).toBe(1);
+        }
+      );
+    },
+    CI_TIMEOUT_MS
+  );
+
+  it(
     "tracks a subagent session without emitting its events as the root's",
     async () => {
       await withOpencode(

@@ -44,6 +44,7 @@ import { DefaultImageBoundary } from "./boundaries/shell/image";
 import { DefaultDialogBoundary } from "./boundaries/shell/dialog";
 import { DefaultMenuBoundary } from "./boundaries/shell/menu";
 import { DefaultWindowBoundary } from "./boundaries/shell/window";
+import { DefaultDatabaseBoundary } from "./boundaries/platform/database";
 import { DefaultViewBoundary } from "./boundaries/shell/view";
 import { DefaultSessionBoundary } from "./boundaries/shell/session";
 import { WindowManager } from "./boundaries/shell/window-manager";
@@ -202,6 +203,7 @@ import { createDevtoolsModule } from "./modules/devtools-module";
 import { createDebugModule } from "./modules/debug-module";
 import { createPresentationModule } from "./modules/presentation/presentation-module";
 import { createSettingsModule } from "./modules/settings-module";
+import { createStatsModule } from "./modules/stats/stats-module";
 import { createHelpModule } from "./modules/help-module";
 import { createCloneNotificationModule } from "./modules/clone-notification-module";
 import { createErrorNotificationModule } from "./modules/error-notification-module";
@@ -352,6 +354,7 @@ const windowLayer = new DefaultWindowBoundary(
   platformInfo,
   loggingService.createLogger("window")
 );
+const databaseLayer = new DefaultDatabaseBoundary();
 const viewLayer = new DefaultViewBoundary(windowLayer, loggingService.createLogger("view"));
 const sessionLayer = new DefaultSessionBoundary(loggingService.createLogger("view"));
 const appLayer = new DefaultAppBoundary(loggingService.createLogger("badge"));
@@ -555,12 +558,14 @@ const uiHtmlPath = `file://${nodePath.join(__dirname, "../renderer/index.html")}
 // .dialog()/.notification() for any module to inject. Constructed early so the
 // consumer modules below can take it as `ui`.
 // Forwards the sidebar gear's open-settings ui event to the settings module,
-// and the question mark's open-help to the help module, and asks the creation
-// module whether the New workspace form holds input. Assigned once those
-// modules are constructed below (they need the presenter for their dialogs),
-// so the presenter closes over mutable refs.
+// the question mark's open-help to the help module and the bar chart's
+// open-stats to the stats module, and asks the creation module whether the New
+// workspace form holds input. Assigned once those modules are constructed below
+// (they need the presenter for their dialogs), so the presenter closes over
+// mutable refs.
 let openSettings: () => void = () => {};
 let openHelp: () => void = () => {};
+let openStats: () => void = () => {};
 let presetNewWorkspaceProject: (projectRef: ProjectRef, deselecting: boolean) => void = () => {};
 let creationFormEdited: () => boolean = () => false;
 // Scans the workspaces' processes: for the sidebar's process summary (the
@@ -626,6 +631,7 @@ const presentationModule = createPresentationModule({
     projectTypes.isSealed() && projectTypes.of(projectTypes.typeOf(projectRef))?.permanent === true,
   onOpenSettings: () => openSettings(),
   onOpenHelp: () => openHelp(),
+  onOpenStats: () => openStats(),
   onOpenNewWorkspace: (projectRef, deselecting) => {
     if (projectRef !== null) presetNewWorkspaceProject(projectRef, deselecting);
   },
@@ -648,6 +654,16 @@ const helpModule = createHelpModule({
   logger: loggingService.createLogger("help"),
 });
 openHelp = helpModule.openHelp;
+const statsModule = createStatsModule({
+  database: databaseLayer,
+  pathProvider,
+  viewLayer,
+  viewManager,
+  windowManager,
+  ui: presentationModule,
+  logger: loggingService.createLogger("stats"),
+});
+openStats = statsModule.openStats;
 const cloneNotificationModule = createCloneNotificationModule({ dispatcher });
 const errorNotificationModule = createErrorNotificationModule({ dispatcher });
 // A repository's secrets from the user's password manager, for its workspaces,
@@ -785,6 +801,7 @@ const operationRegistry = createRegistry(
     plugins: () => pluginModule.api,
     wakeups: wakeupModule.api,
     processes: processMonitorModule,
+    stats: statsModule.api,
     browserCdp: () => browserCdpModule.api,
   },
   apiLogger
@@ -810,6 +827,7 @@ const browserCdpModule = createBrowserCdpModule({
   viewManager,
   apiServer: apiServerModule,
   dispatcher,
+  onAgentInput: statsModule.noteAgentInput,
   logger: loggingService.createLogger("browser-cdp"),
 });
 
@@ -1272,6 +1290,7 @@ dispatcher.registerModule(opencodeAgentModule);
 dispatcher.registerModule(badgeModule);
 dispatcher.registerModule(osNotificationModule);
 dispatcher.registerModule(powerModule);
+dispatcher.registerModule(statsModule.module);
 dispatcher.registerModule(frameWatchdogModule);
 dispatcher.registerModule(deletionDialogModule);
 presetNewWorkspaceProject = creationModule.presetProject;

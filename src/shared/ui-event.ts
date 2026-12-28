@@ -101,6 +101,9 @@ export const uiEventSchema = z.discriminatedUnion("kind", [
   // Open the user guide dialog (sidebar question-mark click). The presenter
   // forwards this to the help module.
   z.object({ kind: z.literal("open-help") }),
+  // Open the statistics dialog (sidebar bar-chart click). The presenter
+  // forwards this to the stats module.
+  z.object({ kind: z.literal("open-stats") }),
   // Collapse or expand a project card (its header bar). The presenter flips the
   // project in the persisted `sidebar.collapsed-projects` state. Collapsing the
   // project of the active workspace moves to the first awake workspace of the

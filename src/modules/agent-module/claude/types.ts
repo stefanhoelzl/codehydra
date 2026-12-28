@@ -176,7 +176,7 @@ const HOOK_SPEC: Readonly<Record<ClaudeCodeHookName, HookSpec>> = {
   Stop: { status: "idle", register: {} },
   // Agent stopped due to API error (rate limit, auth failure), waiting for retry
   StopFailure: { status: "idle", register: {} },
-  // Subagent done, main agent continues (no change)
+  // Subagent done: no longer counted, main agent continues (no status change)
   SubagentStop: { status: null, register: {} },
   // Tool starting - handled specially: busy if workspace was idle (see server-manager.ts)
   PreToolUse: { status: null, register: { matcher: "*" } },
@@ -188,7 +188,7 @@ const HOOK_SPEC: Readonly<Record<ClaudeCodeHookName, HookSpec>> = {
   Notification: { status: null, register: {} },
   // Compacting context, agent working
   PreCompact: { status: "busy", register: {} },
-  // Subagent spawned, logged for analysis (no change)
+  // Subagent spawned: counted as working (no status change)
   SubagentStart: { status: null, register: {} },
   // Agent team teammate going idle, logged for analysis (no change)
   TeammateIdle: { status: null, register: {} },
@@ -313,7 +313,7 @@ function isShellLike(task: ClaudeCodeBackgroundTask): boolean {
   return task.type === "shell" || task.type === "monitor";
 }
 
-function isRunning(task: ClaudeCodeBackgroundTask): boolean {
+export function isRunning(task: ClaudeCodeBackgroundTask): boolean {
   return task.status === undefined || task.status === "running";
 }
 

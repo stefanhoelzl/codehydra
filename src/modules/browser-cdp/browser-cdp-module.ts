@@ -68,6 +68,8 @@ export interface BrowserCdpModuleDeps {
     mountHttp(mount: HttpMount): void;
   };
   readonly dispatcher: Dispatcher;
+  /** An agent sends a click or a key press to a page (called before and after it arrives). */
+  readonly onAgentInput?: () => void;
   readonly logger: Logger;
   /** How often bringToFront looks at the tab; tests make it fast. */
   readonly revealPollMs?: number;
@@ -315,6 +317,7 @@ export function createBrowserCdpModule(deps: BrowserCdpModuleDeps): BrowserCdpMo
           send: (message) => {
             if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
           },
+          onInput: () => deps.onAgentInput?.(),
           hangUp: () => socket.close(1001, "CodeHydra's browser went away"),
           product,
           ...(deps.revealPollMs !== undefined && { revealPollMs: deps.revealPollMs }),

@@ -219,7 +219,7 @@ interface AgentProvider {
   connect(port: number): Promise<void>;
   disconnect(): void; // for restart, preserves session info
   reconnect(): Promise<void>;
-  onStatusChange(callback: (status: AgentActivity) => void): () => void;
+  onStatusChange(callback: StatusCallback): () => void; // (status, workingAgents?)
   onTitleChange(callback: (title: string) => void): () => void;
   getSession(): AgentSessionInfo | null;
   getEnvironmentVariables(): Record<string, string>;
@@ -234,6 +234,11 @@ interface AgentProvider {
 
 - `disconnect()` preserves state for reconnection; `dispose()` is final cleanup
 - Status changes should be emitted as soon as they occur
+- While busy, `onStatusChange` also reports how many agents work (main agent and
+  sub-agents, at least 1), again whenever that changes; the statistics' agent time
+  is weighed by it. Claude counts `SubagentStart`/`SubagentStop` and corrects itself
+  from `background_tasks` at the main `Stop` (`trackWorkingAgents`); OpenCode counts
+  the root and its busy child sessions
 - `getEnvironmentVariables()` provides env vars the sidekick sets for all new terminals
 - `sendMessage()` puts `{ text, from }` into the running agent's conversation and resolves
   once the agent took it (sent, not read). It rejects when no agent is reachable within

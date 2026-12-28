@@ -13,7 +13,7 @@ import type {
   AgentMessageOptions,
   AgentProvider,
   AgentSessionInfo,
-  AgentActivity,
+  StatusCallback,
 } from "../types";
 import type { IDisposable, Unsubscribe, ClientStatus, Result, Session } from "./types";
 import { OpenCodeClient, type UserRequestEvent } from "./client";
@@ -80,7 +80,7 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
   /**
    * Callbacks to notify when status changes.
    */
-  private readonly statusChangeListeners = new Set<(status: AgentActivity) => void>();
+  private readonly statusChangeListeners = new Set<StatusCallback>();
 
   /** Session title subscribers, and the title last reported to them. */
   private readonly titleChangeListeners = new Set<(title: string) => void>();
@@ -329,6 +329,7 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
 
     // Subscribe to status changes from client
     client.onStatusChanged((status) => this.handleStatusChanged(status));
+    client.onWorkingAgentsChanged(() => this.notifyStatusChange());
     client.onTitleChanged((title) => this.handleTitle(title));
     // Subscribe to session events for user request correlation
     client.onSessionEvent((event) => this.handleSessionEvent(this._port!, event));
@@ -368,10 +369,11 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
 
   /**
    * Subscribe to status changes.
-   * Callback receives computed status ("none" | "idle" | "busy").
+   * Callback receives computed status ("none" | "idle" | "busy"), and while busy
+   * how many agents work.
    * Returns an unsubscribe function.
    */
-  onStatusChange(callback: (status: AgentActivity) => void): Unsubscribe {
+  onStatusChange(callback: StatusCallback): Unsubscribe {
     this.statusChangeListeners.add(callback);
     return () => this.statusChangeListeners.delete(callback);
   }
@@ -574,8 +576,10 @@ export class OpenCodeProvider implements AgentProvider, IDisposable {
    */
   private notifyStatusChange(): void {
     const status = countsToStatus(this.getEffectiveCounts());
+    const workingAgents = this.client?.workingAgents;
     for (const listener of this.statusChangeListeners) {
-      listener(status);
+      if (status === "busy") listener(status, workingAgents);
+      else listener(status);
     }
   }
 }

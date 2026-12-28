@@ -280,6 +280,8 @@ describe("registry contents", () => {
         "project.list",
         "project.open",
         "report.issue",
+        "stats.events",
+        "stats.summary",
         "system.open",
         "workspace.create",
         "workspace.switch",

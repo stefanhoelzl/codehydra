@@ -38,6 +38,10 @@ export interface InternalAgentCounts {
  * agent (`none`), waiting (`idle`) and working (`busy` or `mixed`); a move
  * between busy and mixed, or a change of the counts alone, keeps it. Absent
  * while nothing has stamped it (a workspace that has reported no status yet).
+ *
+ * `workingAgents`, while busy, is how many agents work in the workspace: the main
+ * agent during its turn, and each of its sub-agents (at least 1). Absent when
+ * who reported the status does not know. `counts` is about workspaces, not this.
  */
 export type AggregatedAgentStatus =
   | {
@@ -53,6 +57,7 @@ export type AggregatedAgentStatus =
   | {
       readonly status: "busy";
       readonly counts: InternalAgentCounts;
+      readonly workingAgents?: number | undefined;
       readonly changedAt?: string | undefined;
     }
   | {

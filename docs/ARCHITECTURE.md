@@ -172,6 +172,16 @@ Projects can be created by cloning from a git URL. A "remote" (managed) project 
 - **Sidebar.** Held and awaited locks show as `tags.lock` (🔒) and `tags.lock-wait` (⏳) metadata tags. The tags persist but the table does not, so they are reconciled on `workspace:created`.
 - **`ch lock run <name>[,<name>…] [-- <cmd…>]`** (`src/cli/lock-run.ts`) is a CLI built-in over the hidden `lock.hold`: one call per name, in name order, and a failed take releases the ones already acquired. `lock.hold` releases when the caller's connection closes, via `OperationContext.signal` (aborted per connection by the API server adapter), so a killed run frees its locks. It spawns the command asynchronously (`src/cli/main.ts`) so socket heartbeats keep flowing. With no command it holds until killed.
 
+### Usage Statistics
+
+`src/modules/stats/` records how long the user and the agents work, always on, in `<dataRoot>/stats.db` (SQLite through `DatabaseBoundary`), never sent anywhere.
+
+- **An event log.** `user.active`/`user.inactive`, `agent.busy`/`agent.idle` and `workspace.created/deleted/hibernated/woken`, each with an instance id: a workspace reusing a name is a new instance. Every number is derived from it at read time (`report.ts`), split at local midnight.
+- **User activity** (`recorder.ts`) = a selected workspace, a focused window, and `ViewBoundary.onBeforeInputEvent` / `onMouseInput` within 2 minutes. Both fire for nested iframes; the wheel in one does not. Input an agent dispatches over the CDP endpoint is announced by BrowserCdpModule (`onAgentInput`) and ignored.
+- **Agent time** weighs each busy period by how many agents worked: `workingAgents` on the busy status of `agent:status-updated`, counted by the providers (Claude: `trackWorkingAgents` in `hook-status.ts`; OpenCode: busy child sessions). A changed number is another `agent.busy`.
+- **Estimated ends.** An alive timestamp is saved every minute. A period left open by a crash, or spanning a sleep, ends at the last one, with `estimated` set.
+- **Readers**: the statistics dialog (a `stats` form section, queried by change events) and the `stats.*` registry entries.
+
 ### Wakeup Scripts
 
 A workspace may carry one wakeup script (`src/modules/wakeup-module.ts`) that decides when it wakes from hibernation, usually set by its own agent before it goes to sleep ("wake me when CI on PR #12 finishes").
@@ -598,6 +608,7 @@ For detailed platform abstraction documentation including interface definitions,
 | Port operations    | `PortManager`           | `DefaultNetworkLayer`        |
 | Local sockets      | `LocalSocketClient`     | `DefaultNetworkLayer`        |
 | Process spawning   | `ProcessRunner`         | `ExecaProcessRunner`         |
+| SQLite databases   | `DatabaseBoundary`      | `DefaultDatabaseBoundary`    |
 | Build info         | `BuildInfo`             | `ElectronBuildInfo`          |
 | Platform info      | `PlatformInfo`          | `NodePlatformInfo`           |
 | Path resolution    | `PathProvider`          | `DefaultPathProvider`        |

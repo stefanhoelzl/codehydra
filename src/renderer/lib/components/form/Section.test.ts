@@ -35,6 +35,7 @@ function renderSection(section: DialogSection | ButtonItem) {
       onType: vi.fn(),
       onToggle: vi.fn(),
       onAction: vi.fn(),
+      onQuery: vi.fn(),
       onSubmit: vi.fn(),
     },
   });

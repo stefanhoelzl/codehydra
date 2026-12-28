@@ -6,11 +6,14 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  countWorkingAgents,
   deriveNoticeSeen,
   deriveStatus,
   INITIAL_BACKGROUND_OWNERS,
   INITIAL_HOOK_FLAGS,
+  INITIAL_WORKING_AGENTS,
   trackBackgroundOwners,
+  trackWorkingAgents,
   type BackgroundOwners,
   type DerivedStatus,
   type HookFlags,
@@ -37,6 +40,77 @@ function derive(
   if (result.kind !== "derived") throw new Error(`hook was ignored: ${result.reason}`);
   return result;
 }
+
+describe("trackWorkingAgents", () => {
+  /** How many agents work after each hook. */
+  const counts = (
+    ...hooks: readonly (readonly [ClaudeCodeHookName, ClaudeCodeBridgePayload?])[]
+  ): number[] => {
+    let agents = INITIAL_WORKING_AGENTS;
+    return hooks.map(([hookName, payload = {}]) => {
+      agents = trackWorkingAgents(agents, hookName, payload);
+      return countWorkingAgents(agents);
+    });
+  };
+  const running = (...ids: string[]): ClaudeCodeBridgePayload => ({
+    background_tasks: ids.map((id) => ({ id, type: "subagent", status: "running" })),
+  });
+
+  it("counts the main agent's turn and each sub-agent", () => {
+    expect(
+      counts(
+        ["UserPromptSubmit"],
+        ["SubagentStart", { agent_id: "a" }],
+        ["SubagentStart", { agent_id: "b" }],
+        ["PreToolUse", { agent_id: "a" }],
+        ["SubagentStop", { agent_id: "a" }],
+        // A sub-agent's last tool hook may land after its stop.
+        ["PostToolUse", { agent_id: "a" }],
+        ["Stop", running("b")],
+        ["UserPromptSubmit"],
+        ["SubagentStop", { agent_id: "b" }],
+        ["Stop", running()]
+      )
+    ).toEqual([1, 2, 3, 3, 2, 2, 1, 2, 1, 1]);
+  });
+
+  it("puts itself right at the main agent's Stop", () => {
+    expect(
+      counts(
+        ["UserPromptSubmit"],
+        // Interrupted without a stop, while two others resumed without a start.
+        ["SubagentStart", { agent_id: "gone" }],
+        ["Stop", running("x", "y", "z")],
+        ["Stop", { agent_id: "x", background_tasks: [] }]
+      )
+    ).toEqual([1, 2, 3, 3]);
+  });
+
+  it("keeps a workflow's agents, which no Stop lists, while a workflow runs", () => {
+    const agent = { agent_id: "w", agent_type: "workflow-subagent" };
+    const workflow = { background_tasks: [{ id: "wf", type: "workflow", status: "running" }] };
+    expect(
+      counts(
+        ["UserPromptSubmit"],
+        ["SubagentStart", agent],
+        ["SubagentStart", { ...agent, agent_id: "v" }],
+        ["Stop", workflow],
+        ["Stop", running()]
+      )
+    ).toEqual([1, 2, 3, 2, 1]);
+  });
+
+  it("starts over with the session", () => {
+    expect(
+      counts(
+        ["UserPromptSubmit"],
+        ["SubagentStart", { agent_id: "a" }],
+        ["SessionEnd"],
+        ["UserPromptSubmit"]
+      )
+    ).toEqual([1, 2, 1, 1]);
+  });
+});
 
 describe("deriveStatus", () => {
   describe("sub-agent hooks", () => {

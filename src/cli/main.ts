@@ -35,6 +35,9 @@ import { run } from "./run";
 
 const VERSION = "1.0.0";
 
+/** How long `ch mcp` waits, once its agent hung up, for the agent to read the last output. */
+const STDOUT_DRAIN_MS = 5_000;
+
 const fs: DiscoveryFs = { readFileSync, realpathSync };
 
 /** Signal 0 probes without signalling; EPERM means it exists but is not ours. */
@@ -234,8 +237,16 @@ async function main(): Promise<number> {
     }
     // Exit rather than return: the socket client can leave handles that keep the
     // event loop alive, and a stdio MCP server that does not exit when its agent
-    // closes stdin leaks a process per session. Nothing is pending on stdout
-    // here — the transport writes each response as it is produced.
+    // closes stdin leaks a process per session. But only once stdout has drained:
+    // exiting drops what a pipe has not taken yet, and the tool list alone is
+    // more than a pipe holds (64 KiB). An agent that stopped reading must not
+    // keep the process alive, so the wait is bounded.
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, STDOUT_DRAIN_MS);
+      // The agent is gone, and its end of the pipe with it.
+      process.stdout.once("error", () => resolve());
+      process.stdout.write("", () => resolve());
+    });
     process.exit(EXIT.OK);
   }
 

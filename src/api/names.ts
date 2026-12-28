@@ -72,6 +72,8 @@ export const OPERATION_NAMES = [
   "config.reset",
   "log",
   "report.issue",
+  "stats.summary",
+  "stats.events",
   "guide",
 ] as const;
 

@@ -99,11 +99,14 @@ describe("ClaudeCodeServerManager integration", () => {
     await serverManager.dispose();
   });
 
-  /** Record every status `workspace` reports through the public onStatusChange seam. */
+  /**
+   * Record every status `workspace` reports through the public onStatusChange seam.
+   * A repeated busy only tells another number of working agents, so it is left out.
+   */
   function captureStatus(workspace: WorkspaceRef): AgentActivity[] {
     const statusChanges: AgentActivity[] = [];
     serverManager.onStatusChange(workspace, (status) => {
-      statusChanges.push(status);
+      if (status !== "busy" || statusChanges.at(-1) !== "busy") statusChanges.push(status);
     });
     return statusChanges;
   }
@@ -1809,7 +1812,28 @@ describe("ClaudeCodeServerManager integration", () => {
       expect(statusChanges).toEqual(["idle", "busy", "idle"]);
     });
 
-    it("SubagentStart/SubagentStop do not drive status (kept for logging only)", async () => {
+    it("reports how many agents work while busy, and again when that changes", async () => {
+      const { port } = await start();
+      const reports: (readonly [AgentActivity, number | undefined])[] = [];
+      serverManager.onStatusChange(refOf(WS), (status, agents) => reports.push([status, agents]));
+      const sub = (id: string) => ({ workspaceRef: refOf(WS), agent_id: id });
+
+      await sendHook(port, "SubagentStart", sub("sub-1"));
+      await sendHook(port, "SubagentStart", sub("sub-2"));
+      await sendHook(port, "PostToolUse", sub("sub-2"));
+      await sendHook(port, "SubagentStop", sub("sub-1"));
+      await sendHook(port, "SubagentStop", sub("sub-2"));
+      await sendHook(port, "Stop", stopWith([]));
+      expect(reports).toEqual([
+        ["busy", 2],
+        ["busy", 3],
+        ["busy", 2],
+        ["busy", 1],
+        ["idle", undefined],
+      ]);
+    });
+
+    it("SubagentStart/SubagentStop do not drive status", async () => {
       const { port, statusChanges } = await start();
       // The sub-agent lifecycle hooks no longer move status; busy-ness is derived
       // from the Stop payload instead.

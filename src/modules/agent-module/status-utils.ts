@@ -14,15 +14,23 @@ export function createNoneStatus(): AggregatedAgentStatus {
 
 /**
  * Convert a single-workspace agent status to its aggregated representation.
+ * `workingAgents` only means something while busy.
  */
-export function convertToAggregatedStatus(status: AgentActivity): AggregatedAgentStatus {
+export function convertToAggregatedStatus(
+  status: AgentActivity,
+  workingAgents?: number
+): AggregatedAgentStatus {
   switch (status) {
     case "none":
       return { status: "none", counts: { idle: 0, busy: 0 } };
     case "idle":
       return { status: "idle", counts: { idle: 1, busy: 0 } };
     case "busy":
-      return { status: "busy", counts: { idle: 0, busy: 1 } };
+      return {
+        status: "busy",
+        counts: { idle: 0, busy: 1 },
+        ...(workingAgents !== undefined && { workingAgents }),
+      };
   }
 }
 

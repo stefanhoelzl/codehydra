@@ -263,6 +263,10 @@ What `ch` needs to start the app, beside the session file and, like it, not `Sta
 - `ready.json` — `{ "pid" }`, written on `app:started` (every saved project opened), deleted at `app:start` `start` before the session file is written and in `app:shutdown` `stop`. Ready means its `pid` is the one in `session.json`, so a crashed launch leaves no false "ready". A `ch` that started the app waits for it; `ch running` reports it as `ready`. A `ch` meeting an app that is up but not ready does not wait: that app's own startup (a plugin hook) may be the caller.
 - `launch.json` — `{ "executable", "rootOverride" }`: what `ch` launches when the instance is not running (`process.execPath`, or `$APPIMAGE` when that is inside `$APPDIR` (an AppImage's own executable sits in a mount that is gone after exit; both variables are inherited, so elsewhere they name another app); `null` for an unpackaged build, which `ch` never starts) and the `_CHDEV_ROOT_DIR` to launch it with (`null` = default root). Checked every start, written only when it changed, kept after stop.
 
+## Statistics database (stats.db)
+
+`<dataRoot>/stats.db` (SQLite, WAL: `-wal` and `-shm` beside it while the app runs) is the usage statistics' event log, written by `src/modules/stats/` only. Never part of telemetry or bug reports. Deleting it while the app is stopped starts over.
+
 ## Redaction
 
 A key definition may carry `redact`, which scrubs its value in any payload that leaves the machine (e.g. bug reports). `getRedactedOverrides()` — on both `Config` and `StateService`, backed by `PersistedStore` — returns the non-default, non-deprecated values with each key's policy applied:
@@ -340,4 +344,5 @@ The `LoggerName` union in `src/boundaries/platform/logging-types.ts` is the sour
 | `workspaces-root` | WorkspacesRootModule (`paths.workspaces`, migration)                                               |
 | `workspace-log`   | WorkspaceLogModule (a workspace's log in its IDE)                                                  |
 | `browser-cdp`     | BrowserCdpModule (the CDP endpoint of browser tabs)                                                |
+| `stats`           | StatsModule (usage statistics, `stats.db`)                                                         |
 | reserved          | `opencode`, `opencode-server`, `claude`, `api-server`, `mcp` — declared, no logger uses them today |

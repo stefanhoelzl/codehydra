@@ -238,6 +238,11 @@ export interface PresentationModuleDeps {
    */
   readonly onOpenHelp: () => void;
   /**
+   * Called when the renderer emits the `open-stats` ui event (the sidebar
+   * bar chart). Wired in the composition root to the stats module.
+   */
+  readonly onOpenStats: () => void;
+  /**
    * Called when the renderer emits the `open-new-workspace` ui event (a
    * sidebar + button), after the switch to the creation panel is dispatched.
    * `projectRef` is the project to preset (a project card's +), null to keep
@@ -1429,6 +1434,9 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
         return;
       case "open-help":
         deps.onOpenHelp();
+        return;
+      case "open-stats":
+        deps.onOpenStats();
         return;
       case "toggle-project-collapsed": {
         const project = knownProject(event.kind, event.projectId);

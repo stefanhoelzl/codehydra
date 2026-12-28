@@ -79,6 +79,9 @@ export interface ViewBoundaryMockState extends MockState {
    */
   triggerBeforeInputEvent(handle: ViewHandle, input: KeyboardInput): { defaultPrevented: boolean };
 
+  /** Simulates mouse input in the view: invokes all onMouseInput handlers. */
+  triggerMouseInput(handle: ViewHandle): void;
+
   /**
    * Simulates a view being destroyed.
    * Invokes all registered destroyed handlers and removes the view.
@@ -199,6 +202,7 @@ class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
   private readonly _devToolsOpen: Set<string>;
 
   readonly beforeInputEventCallbacks = new CallbackRegistry<[KeyboardInput, () => void]>();
+  readonly mouseInputCallbacks = new CallbackRegistry();
   readonly destroyedCallbacks = new CallbackRegistry();
   readonly uncaughtExceptionCallbacks = new CallbackRegistry<[UncaughtExceptionDetails]>();
   readonly renderProcessGoneCallbacks = new CallbackRegistry<[RenderProcessGoneDetails]>();
@@ -237,6 +241,10 @@ class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
     return { defaultPrevented };
   }
 
+  triggerMouseInput(handle: ViewHandle): void {
+    this.mouseInputCallbacks.trigger(handle.id);
+  }
+
   triggerDestroyed(handle: ViewHandle): void {
     const callbacks = this.destroyedCallbacks.get(handle.id);
     if (callbacks) {
@@ -246,6 +254,7 @@ class ViewBoundaryMockStateImpl implements ViewBoundaryMockState {
     }
     // Clean up callbacks for the destroyed view
     this.beforeInputEventCallbacks.delete(handle.id);
+    this.mouseInputCallbacks.delete(handle.id);
     this.destroyedCallbacks.delete(handle.id);
   }
 
@@ -362,6 +371,7 @@ export function createViewBoundaryMock(): MockViewBoundary {
   const state = new ViewBoundaryMockStateImpl();
   const registries = [
     state.beforeInputEventCallbacks,
+    state.mouseInputCallbacks,
     state.destroyedCallbacks,
     state.uncaughtExceptionCallbacks,
     state.renderProcessGoneCallbacks,
@@ -477,6 +487,11 @@ export function createViewBoundaryMock(): MockViewBoundary {
     ): Unsubscribe {
       getView(handle); // Validate handle exists
       return state.beforeInputEventCallbacks.add(handle.id, callback);
+    },
+
+    onMouseInput(handle: ViewHandle, callback: () => void): Unsubscribe {
+      getView(handle); // Validate handle exists
+      return state.mouseInputCallbacks.add(handle.id, callback);
     },
 
     onDestroyed(handle: ViewHandle, callback: () => void): Unsubscribe {

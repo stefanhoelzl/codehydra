@@ -23,6 +23,7 @@ import type {
   StopServerResult,
   RestartServerResult,
   AgentActivity,
+  StatusCallback,
   McpConfig,
   AgentPromptConfig,
   AgentMessage,
@@ -46,10 +47,14 @@ import {
 import {
   deriveNoticeSeen,
   deriveStatus,
+  countWorkingAgents,
   INITIAL_BACKGROUND_OWNERS,
   INITIAL_HOOK_FLAGS,
+  INITIAL_WORKING_AGENTS,
   trackBackgroundOwners,
+  trackWorkingAgents,
   type BackgroundOwners,
+  type WorkingAgents,
   type HookFlags,
 } from "./hook-status";
 
@@ -286,8 +291,10 @@ export interface WorkspaceState {
   flags: HookFlags;
   /** Which background shells `[bg]` sub-agents started (see hook-status.ts). */
   backgroundOwners: BackgroundOwners;
+  /** Which agents work (see hook-status.ts). */
+  workingAgents: WorkingAgents;
   /** Callbacks for status changes */
-  statusCallbacks: Set<(status: AgentActivity) => void>;
+  statusCallbacks: Set<StatusCallback>;
   /** Callbacks for session title changes */
   titleCallbacks: Set<(title: string) => void>;
   /** The session title last reported to {@link titleCallbacks}. */
@@ -480,6 +487,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       status: "none",
       flags: INITIAL_HOOK_FLAGS,
       backgroundOwners: INITIAL_BACKGROUND_OWNERS,
+      workingAgents: INITIAL_WORKING_AGENTS,
       statusCallbacks: new Set(),
       titleCallbacks: new Set(),
     });
@@ -566,6 +574,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       status: "none",
       flags: { ...INITIAL_HOOK_FLAGS, terminalOpen: state.flags.terminalOpen },
       backgroundOwners: INITIAL_BACKGROUND_OWNERS,
+      workingAgents: state.workingAgents,
       statusCallbacks: savedCallbacks,
       titleCallbacks: state.titleCallbacks,
       ...(savedInbox !== undefined && { inbox: savedInbox }),
@@ -612,16 +621,14 @@ export class ClaudeCodeServerManager implements AgentServerManager {
   }
 
   /**
-   * Subscribe to status changes for a specific workspace.
+   * Subscribe to status changes for a specific workspace, and while it is busy
+   * to changes of how many agents work.
    *
    * @param workspaceRef - The workspace
    * @param callback - Callback invoked on status change
    * @returns Unsubscribe function
    */
-  onStatusChange(
-    workspaceRef: WorkspaceRef,
-    callback: (status: AgentActivity) => void
-  ): () => void {
+  onStatusChange(workspaceRef: WorkspaceRef, callback: StatusCallback): () => void {
     const state = this.workspaces.get(workspaceRef);
 
     if (!state) {
@@ -1096,6 +1103,9 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     }
     // Before deriveStatus: ownership is learned from sub-agent hooks it ignores.
     state.backgroundOwners = trackBackgroundOwners(state.backgroundOwners, hookName, payload);
+    const agentsBefore = countWorkingAgents(state.workingAgents);
+    state.workingAgents = trackWorkingAgents(state.workingAgents, hookName, payload);
+    const agentsChanged = countWorkingAgents(state.workingAgents) !== agentsBefore;
     const result = deriveStatus(
       {
         flags: state.flags,
@@ -1169,6 +1179,16 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       // transition is what matters, not the dwell time, so this is a plain
       // synchronous edge rather than a timed flash.
       this.emitBusyIdleEdge(workspaceRef, state);
+    } else if (agentsChanged && state.status === "busy") {
+      this.notifyStatus(state);
+    }
+  }
+
+  /** Tell the subscribers the status, and while busy how many agents work. */
+  private notifyStatus(state: WorkspaceState): void {
+    for (const callback of state.statusCallbacks) {
+      if (state.status === "busy") callback("busy", countWorkingAgents(state.workingAgents));
+      else callback(state.status);
     }
   }
 
@@ -1268,10 +1288,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       .scoped({ workspace: workspaceRef })
       .info("Status changed", { from: oldStatus, to: newStatus, hookName });
 
-    // Notify subscribers
-    for (const callback of state.statusCallbacks) {
-      callback(newStatus);
-    }
+    this.notifyStatus(state);
 
     // When status becomes idle, or WrapperStart fires (even if busy due to initial prompt),
     // mark the workspace active.
@@ -1310,13 +1327,9 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       .scoped({ workspace: workspaceRef })
       .info("Emitting busy→idle edge for untracked turn");
     state.status = "busy";
-    for (const callback of state.statusCallbacks) {
-      callback("busy");
-    }
+    this.notifyStatus(state);
     state.status = "idle";
-    for (const callback of state.statusCallbacks) {
-      callback("idle");
-    }
+    this.notifyStatus(state);
     this.markActiveHandler?.(workspaceRef);
   }
 

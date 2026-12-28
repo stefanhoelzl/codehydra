@@ -40,13 +40,20 @@
     const last = config.sections[config.sections.length - 1];
     return last?.type === "group" && last.items.every((i) => i.type === "button");
   });
+
+  /** The statistics bring their own header and scrolling body, and need room for charts. */
+  const statsLayout = $derived(config.sections.some((section) => section.type === "stats"));
 </script>
 
 <div class="dialog-view" role="dialog" aria-label={heading}>
   <div class="backdrop" aria-hidden="true">
     <Logo />
   </div>
-  <div class="card" class:scroll-layout={scrollLayout}>
+  <div
+    class="card"
+    class:scroll-layout={scrollLayout || statsLayout}
+    class:stats-layout={statsLayout}
+  >
     <!-- Wall off the form, as PanelView does: a render error in it degrades to
          a fallback inside the card. DialogHost's per-dialog boundary still
          catches the chrome around it. -->
@@ -111,5 +118,11 @@
     text-align: left;
     display: flex;
     flex-direction: column;
+  }
+
+  .card.stats-layout {
+    max-width: 900px;
+    max-height: 90%;
+    background: var(--ch-surface-1, var(--ch-background));
   }
 </style>

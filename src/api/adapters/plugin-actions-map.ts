@@ -103,6 +103,8 @@ export const PLUGIN_ACTIONS_MAP: Readonly<Record<OperationName, PluginActionMapp
   "config.reset": null,
   log: INVOKE,
   "report.issue": null,
+  "stats.summary": null,
+  "stats.events": null,
   guide: null,
 };
 

@@ -39,6 +39,8 @@ export interface OperationDescriptor {
   readonly hidden?: boolean;
   /** The result is a document, delivered as plain text rather than JSON. */
   readonly text?: boolean;
+  /** As text, lists of records in the result print as tables, when describing the CLI view. */
+  readonly tables?: boolean;
   /** Field that reads standard input when given as `-`, when describing the CLI view. */
   readonly stdin?: string;
   /** With `stdin`: an omitted field reads standard input too (a filter). */
@@ -82,6 +84,7 @@ export function describe(
       ...(positionals !== undefined && { positionals }),
       ...("hidden" in mapping && mapping.hidden === true && { hidden: true }),
       ...(mapping.text === true && { text: true }),
+      ...("tables" in mapping && mapping.tables === true && { tables: true }),
       ...("stdin" in mapping && mapping.stdin !== undefined && { stdin: mapping.stdin }),
       ...("stdinByDefault" in mapping &&
         mapping.stdinByDefault === true && { stdinByDefault: true }),

@@ -149,6 +149,8 @@ class TestClient {
 }
 
 interface Harness {
+  /** How often the module told of input a client dispatched. */
+  agentInputs: number;
   browser: FakeCdpBrowser;
   views: MockViewBoundary;
   dispatcher: Dispatcher;
@@ -237,12 +239,16 @@ async function setup(): Promise<Harness> {
       },
     },
     dispatcher,
+    onAgentInput: () => {
+      result.agentInputs++;
+    },
     logger: SILENT_LOGGER,
     revealPollMs: 1,
   });
 
   const result: Harness = {
     ...(partial as Harness),
+    agentInputs: 0,
     browser,
     views,
     dispatcher,
@@ -541,6 +547,15 @@ describe("BrowserCdpModule screen", () => {
     expect(harness.browser.calls.some((call) => call.method === "Input.dispatchMouseEvent")).toBe(
       false
     );
+  });
+
+  it("tells of a client's input, so that it is not taken for the user's", async () => {
+    const { client, session } = await connectAttached();
+    await client.send("Runtime.evaluate", { expression: "1" }, session);
+    expect(harness.agentInputs).toBe(0);
+
+    await client.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 }, session);
+    expect(harness.agentInputs).toBe(2);
   });
 
   it("warns once in the console when the page is driven in the background", async () => {

@@ -664,6 +664,12 @@ describe("locks tied to a CLI connection", () => {
         config: createMockConfig(),
         wakeups: { set: async () => {}, show: async () => null },
         processes: { list: async () => null },
+        stats: {
+          summary: () => {
+            throw new Error("unused");
+          },
+          events: () => [],
+        },
         pathExists: async () => false,
         readUserGuide: async () => "",
         plugins: () => {

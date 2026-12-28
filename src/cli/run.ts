@@ -13,7 +13,7 @@ import { CallError, UnreachableError, type Client } from "./client";
 import { DiscoveryError } from "./discovery";
 import type { ApiErrorCategory } from "../api/errors";
 import { renderCommandHelp, renderHelp } from "./help";
-import { EXIT, render, renderError, useJson, type ExitCode } from "./output";
+import { EXIT, render, renderError, renderWithTables, useJson, type ExitCode } from "./output";
 import { renderEvent } from "./progress";
 import { getErrorMessage } from "../shared/error-utils";
 
@@ -140,7 +140,9 @@ export async function run(options: RunOptions): Promise<RunResult> {
       const stdout =
         resolved.match.text === true && readFormat(argv) !== "json" && typeof data === "string"
           ? data
-          : render(data, json);
+          : resolved.match.tables === true && !json
+            ? renderWithTables(data)
+            : render(data, json);
       return { stdout, stderr: "", exitCode: EXIT.OK };
     } finally {
       stopWatching?.();

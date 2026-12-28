@@ -14,6 +14,7 @@ import type { OperationRegistry } from "../registry";
 import type { ProjectTypeOptions } from "../../intents/project-type-options";
 import type { Config } from "../../boundaries/platform/config";
 import type { Path } from "../../utils/path/path";
+import type { StatsRange, StatsUnit } from "../../shared/stats-types";
 
 /**
  * Where a lock name lives.
@@ -317,6 +318,73 @@ export interface ProcessMonitorAccess {
   list(workspace: WorkspaceRef): Promise<WorkspaceProcesses | null>;
 }
 
+/** Which statistics to report on (`ch stats`). Without a filter: everything recorded. */
+export interface StatsFilter {
+  /** A preset range; not together with `from` / `to`. */
+  readonly range?: Exclude<StatsRange, "custom"> | undefined;
+  /** First and last day, `YYYY-MM-DD`, both inclusive. */
+  readonly from?: string | undefined;
+  readonly to?: string | undefined;
+  /** A project's name, ref or identifier; it may be closed. */
+  readonly project?: string | undefined;
+  /** A workspace's name, ref or instance id; it may be deleted. */
+  readonly workspace?: string | undefined;
+}
+
+/** Durations in whole minutes. */
+export interface StatsMinutes {
+  /** Time the user was active. */
+  readonly activeMinutes: number;
+  /** Time agents worked, summed over every agent, sub-agents included. */
+  readonly agentMinutes: number;
+  /** Time at least one agent worked. */
+  readonly agentBusyMinutes: number;
+}
+
+/** What the statistics dialog shows, as data. */
+export interface StatsSummary extends StatsMinutes {
+  readonly from: string;
+  readonly to: string;
+  readonly created: number;
+  readonly deleted: number;
+  /** Median, over the workspaces deleted in the range; null when none was. */
+  readonly typicalLifetimeMinutes: number | null;
+  /** Share of their lifetime workspaces spent hibernated; null without any. */
+  readonly hibernatedPercent: number | null;
+  /** What one row of `series` covers. */
+  readonly by: StatsUnit;
+  /** `start` is a local day, with the time for an hour. */
+  readonly series: readonly ({ readonly start: string } & StatsMinutes)[];
+  readonly projects: readonly ({ readonly project: string } & StatsMinutes & {
+      readonly ref: string;
+    })[];
+  readonly workspaces: readonly ({
+    readonly project: string;
+    readonly workspace: string;
+  } & StatsMinutes & { readonly deleted: boolean; readonly instance: string })[];
+}
+
+/** One recorded event. */
+export interface StatsEventRow {
+  /** Local time, ISO 8601 with its UTC offset. */
+  readonly time: string;
+  readonly type: string;
+  readonly project: string;
+  readonly workspace: string;
+  /** Tells a workspace from an earlier one of the same name. */
+  readonly instance: string;
+  /** The time is a guess, made after a sleep or a crash. */
+  readonly estimated: boolean;
+  /** Of agent.busy: how many agents work from here on. Null for every other type. */
+  readonly agents: number | null;
+}
+
+/** The recorded statistics, owned by the stats module. */
+export interface Stats {
+  summary(filter: StatsFilter, by?: StatsUnit): StatsSummary;
+  events(filter: StatsFilter): readonly StatsEventRow[];
+}
+
 /** The browser tabs' CDP endpoints (`ch ws browser --cdp`). */
 export interface BrowserCdpAccess {
   /** The workspace's endpoint URL; null while the API server is not up. */
@@ -376,6 +444,8 @@ export interface EntryDeps {
   readonly wakeups: Wakeups;
   /** The process monitor, owned by the process-monitor module. */
   readonly processes: ProcessMonitorAccess;
+  /** The recorded statistics, owned by the stats module. */
+  readonly stats: Stats;
   /**
    * The browser tabs' CDP endpoints, owned by the browser-cdp module. A getter:
    * that module serves on the API server, which is built after the registry.

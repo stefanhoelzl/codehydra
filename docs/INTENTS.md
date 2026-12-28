@@ -1568,6 +1568,7 @@ All paths below are relative to `src/boundaries/`.
 | `HttpClient`         | `createMockHttpClient()`       | `platform/http-client.state-mock.ts`       |
 | `PortManager`        | `createPortManagerMock()`      | `platform/port-manager.state-mock.ts`      |
 | `ProcessRunner`      | `createMockProcessRunner()`    | `platform/process.state-mock.ts`           |
+| `DatabaseBoundary`   | `createMockDatabaseBoundary()` | `platform/database.test-utils.ts`          |
 | `PathProvider`       | `createMockPathProvider()`     | `platform/path-provider.test-utils.ts`     |
 
 ### Shell Layer Mocks

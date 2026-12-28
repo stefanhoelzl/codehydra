@@ -352,14 +352,21 @@ export function createAgentModuleProvider<P extends AgentProvider>(
     return status;
   }
 
-  function handleStatusUpdate(workspaceRef: WorkspaceRef, agentStatus: AgentActivity): void {
-    const status = convertToAggregatedStatus(agentStatus);
+  function handleStatusUpdate(
+    workspaceRef: WorkspaceRef,
+    agentStatus: AgentActivity,
+    workingAgents?: number
+  ): void {
+    const status = convertToAggregatedStatus(agentStatus, workingAgents);
     const previous = statusCache.get(workspaceRef);
     const hasChanged =
       !previous ||
       previous.status !== status.status ||
       previous.counts.idle !== status.counts.idle ||
-      previous.counts.busy !== status.counts.busy;
+      previous.counts.busy !== status.counts.busy ||
+      (previous.status === "busy" &&
+        status.status === "busy" &&
+        previous.workingAgents !== status.workingAgents);
 
     if (hasChanged) {
       statusCache.set(workspaceRef, status);
@@ -380,7 +387,9 @@ export function createAgentModuleProvider<P extends AgentProvider>(
   function addProvider(workspaceRef: WorkspaceRef, provider: P): void {
     if (providers.has(workspaceRef)) return;
 
-    provider.onStatusChange((status) => handleStatusUpdate(workspaceRef, status));
+    provider.onStatusChange((status, workingAgents) =>
+      handleStatusUpdate(workspaceRef, status, workingAgents)
+    );
     provider.onTitleChange((title) => {
       for (const listener of titleChangeListeners) listener(workspaceRef, title);
     });

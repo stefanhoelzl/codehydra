@@ -78,6 +78,7 @@ export class OpenCodeClient implements IDisposable {
   private readonly listeners = new Set<SessionEventCallback>();
   private readonly userRequestListeners = new Set<UserRequestEventCallback>();
   private readonly statusListeners = new Set<StatusChangedCallback>();
+  private readonly workingAgentsListeners = new Set<() => void>();
   private readonly titleListeners = new Set<(title: string) => void>();
   private connected = false;
   private disposed = false;
@@ -140,6 +141,9 @@ export class OpenCodeClient implements IDisposable {
    */
   private _currentStatus: ClientStatus = "idle";
 
+  /** {@link workingAgents} when a listener was last told. */
+  private reportedAgents = 1;
+
   constructor(
     port: number,
     logger: Logger,
@@ -190,6 +194,21 @@ export class OpenCodeClient implements IDisposable {
   onStatusChanged(callback: StatusChangedCallback): Unsubscribe {
     this.statusListeners.add(callback);
     return () => this.statusListeners.delete(callback);
+  }
+
+  /**
+   * How many agents work: the root during its turn, and each busy child session.
+   * At least 1; only means something while the status is busy.
+   */
+  get workingAgents(): number {
+    const root = this.rootStatus === "busy" ? 1 : 0;
+    return Math.max(1, root + this.busyChildSessions.size + this.busyOptedOutChildSessions.size);
+  }
+
+  /** Subscribe to {@link workingAgents} changing while the status stays busy. */
+  onWorkingAgentsChanged(callback: () => void): Unsubscribe {
+    this.workingAgentsListeners.add(callback);
+    return () => this.workingAgentsListeners.delete(callback);
   }
 
   /**
@@ -365,6 +384,7 @@ export class OpenCodeClient implements IDisposable {
     this.listeners.clear();
     this.userRequestListeners.clear();
     this.statusListeners.clear();
+    this.workingAgentsListeners.clear();
     this.titleListeners.clear();
     this.rootSessionIds.clear();
     this.childToRootSession.clear();
@@ -473,10 +493,15 @@ export class OpenCodeClient implements IDisposable {
   }
 
   /**
-   * Update current status and emit if changed.
+   * Update current status and emit if it, or the number of working agents, changed.
    */
   private updateCurrentStatus(newStatus: ClientStatus): void {
-    if (this._currentStatus !== newStatus) {
+    const agentsChanged = this.reportedAgents !== this.workingAgents;
+    this.reportedAgents = this.workingAgents;
+    if (this._currentStatus === newStatus) {
+      if (newStatus !== "busy" || !agentsChanged) return;
+      for (const listener of this.workingAgentsListeners) listener();
+    } else {
       this._currentStatus = newStatus;
       for (const listener of this.statusListeners) {
         listener(newStatus);
