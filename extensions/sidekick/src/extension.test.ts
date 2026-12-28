@@ -405,6 +405,21 @@ describe("sidekick workspace environment", () => {
     expect(Object.fromEntries(collection.values)).toEqual({ DATABASE_URL: "postgres://x" });
   });
 
+  it("tells the browser extension the workspace's CDP endpoint", async () => {
+    activate(makeContext());
+    const cdpUrl = vi
+      .mocked(commands.registerCommand)
+      .mock.calls.find(([name]) => name === "codehydra.browser.cdpUrl")?.[1] as () => unknown;
+    expect(cdpUrl()).toBeNull();
+
+    await getSocket()._handlers.config!({
+      ...CONFIG,
+      workspaceEnv: { CODEHYDRA_BROWSER_CDP_URL: "http://127.0.0.1:4000/cdp/abc" },
+    });
+
+    expect(cdpUrl()).toBe("http://127.0.0.1:4000/cdp/abc");
+  });
+
   it("gives terminals nothing when the workspace has no environment", async () => {
     const collection = makeEnvCollection();
     activate(makeContext(collection));

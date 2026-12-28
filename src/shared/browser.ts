@@ -35,6 +35,26 @@ export const BROWSER_LIST_COMMAND = "codehydra.browser.list";
 /** Close a tab: `{ tab }`, answering {@link BrowserCloseResult}. */
 export const BROWSER_CLOSE_COMMAND = "codehydra.browser.close";
 
+/**
+ * The sidekick's command answering the workspace's CDP endpoint URL, or null
+ * when it has none. The browser extension builds a tab's DevTools URL from it.
+ */
+export const BROWSER_CDP_URL_COMMAND = "codehydra.browser.cdpUrl";
+
+/** The workspace environment variable holding the workspace's CDP endpoint. */
+export const BROWSER_CDP_ENV_VAR = "CODEHYDRA_BROWSER_CDP_URL";
+
+/** Path below the CDP endpoint of the DevTools frontend's files. */
+export const DEVTOOLS_FRONTEND_PATH = "devtools/frontend/";
+/** Path below the CDP endpoint of the WebSocket on one tab's page; the tab's handle follows. */
+export const DEVTOOLS_TAB_PATH = "devtools/tab/";
+
+/** The URL showing DevTools for a tab, from the workspace's CDP endpoint URL. */
+export function devtoolsUrl(cdpUrl: string, tab: string): string {
+  const socket = `${cdpUrl.replace(/^http:\/\//, "")}/${DEVTOOLS_TAB_PATH}${tab}`;
+  return `${cdpUrl}/${DEVTOOLS_FRONTEND_PATH}devtools_app.html?ws=${socket}`;
+}
+
 /** What a tab handle may look like: letters, digits, `-` and `_`. */
 export const BROWSER_TAB_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 

@@ -10,6 +10,8 @@
  */
 import { chromium, expect, test } from "@playwright/test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -80,7 +82,10 @@ test("renders a file:// page with its stylesheet and scripts", async () => {
   await waitForWorkspaceFrame(app(), "local-page");
   const workspace = join(workspacesDir(repo.path), "local-page");
   await expect
-    .poll(() => existsSync(workspace), { intervals: POLL_INTERVALS, timeout: 60_000 })
+    .poll(() => existsSync(workspace), {
+      intervals: POLL_INTERVALS,
+      timeout: 60_000,
+    })
     .toBe(true);
   // Editor commands go through the workspace's sidekick extension, which
   // connects some time after the frame shows; before that they fail. And once
@@ -295,6 +300,10 @@ test("drives a tab with Playwright over the workspace's CDP endpoint", async () 
     const shot = await tab.screenshot();
     expect(shot.subarray(1, 4).toString()).toBe("PNG");
 
+    await tab.reload();
+    expect(await tab.locator("#field").count()).toBe(0);
+    expect(await tab.textContent("#title")).toBe("local page ü");
+
     // newPage opens a tab of its own; file:// goes where the tab would load it.
     const second = await context.newPage();
     await second.goto(pathToFileURL(join(site, "docs", "notes.txt")).href);
@@ -325,7 +334,9 @@ test("opens the same url in the same tab, with fresh content", async () => {
   const reportTabs = (): { tab: string; url: string }[] => {
     const run = ch(["ws", "browser", "--list"], workspace);
     expect(run.status, run.stderr).toBe(0);
-    const { tabs } = JSON.parse(run.stdout) as { tabs: { tab: string; url: string }[] };
+    const { tabs } = JSON.parse(run.stdout) as {
+      tabs: { tab: string; url: string }[];
+    };
     return tabs.filter((t) => t.url.includes("/report.html"));
   };
 
@@ -378,5 +389,112 @@ test("opens the same url in the same tab, with fresh content", async () => {
     expect(reportTabs()).toHaveLength(1);
   } finally {
     await browser.close();
+  }
+});
+
+/**
+ * DevTools in a split of the tab. Only a real run has the extracted frontend,
+ * the sidekick handing its endpoint to the browser extension, and Chromium
+ * letting both frames live in one webview.
+ */
+test("shows DevTools for the tab's page in a split of the tab", async () => {
+  const workspace = join(workspacesDir(repo.path), "local-page");
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "text/html");
+    const name = request.url === "/other" ? "other-page" : "first-page";
+    response.end(
+      `<!doctype html><h1 id="${name}">${name}</h1><script>console.log("log of ${name}")</script>`
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const { port } = server.address() as AddressInfo;
+  const first = `http://localhost:${port}/`;
+
+  /** The tab's page, brought forward while it is not there (see localFrame). */
+  const pageFrame = async (url: string) => {
+    try {
+      return (await app().findTarget(url)).frame;
+    } catch (error) {
+      ch(["ws", "browser", "--tab", "inspected", "--foreground"], workspace);
+      throw error;
+    }
+  };
+  /** Everything DevTools shows, shadow roots included. */
+  const devtoolsText = async (): Promise<string> => {
+    const { frame } = await app().findTarget("devtools_app.html");
+    return frame.evaluate(() => {
+      const read = (node: Node): string => {
+        if (node instanceof Text) return node.data;
+        if (node instanceof HTMLStyleElement) return "";
+        const shadow = node instanceof Element && node.shadowRoot ? read(node.shadowRoot) : "";
+        return shadow + [...node.childNodes].map(read).join("");
+      };
+      return read(document.body);
+    });
+  };
+  const devtoolsShows = (text: string) =>
+    expect
+      .poll(() => devtoolsText().catch(() => ""), {
+        intervals: POLL_INTERVALS,
+        timeout: 60_000,
+      })
+      .toContain(text);
+
+  try {
+    const run = ch(["ws", "browser", "--tab", "inspected", "--foreground", first], workspace);
+    expect(run.status, run.stderr).toBe(0);
+    await expect
+      .poll(async () => (await pageFrame(first).catch(() => null)) !== null, {
+        intervals: POLL_INTERVALS,
+        timeout: 60_000,
+      })
+      .toBe(true);
+    const tab = (await pageFrame(first)).parentFrame();
+    if (tab === null) throw new Error("The browser tab's page has no toolbar frame");
+
+    await tab.click("#devtools");
+    await devtoolsShows("first-page");
+
+    // Beside the page, then below it.
+    const boxes = () =>
+      tab.evaluate(() => {
+        const box = (id: string) => document.getElementById(id)!.getBoundingClientRect();
+        const page = box("page");
+        const devtools = box("devtools-frame");
+        return {
+          beside: devtools.left >= page.right && devtools.top === page.top,
+          below: devtools.top >= page.bottom && devtools.left === page.left,
+        };
+      });
+    expect(await boxes()).toEqual({ beside: true, below: false });
+    await tab.click("#dock");
+    expect(await boxes()).toEqual({ beside: false, below: true });
+
+    // Dragging the divider up gives DevTools more room.
+    const height = () =>
+      tab.evaluate(() => document.getElementById("devtools-frame")!.getBoundingClientRect().height);
+    const before = await height();
+    const divider = (await tab.locator("#divider").boundingBox())!;
+    const { mouse } = tab.page();
+    await mouse.move(divider.x + 50, divider.y + 2);
+    await mouse.down();
+    await mouse.move(divider.x + 50, divider.y - 78, { steps: 4 });
+    await mouse.up();
+    expect(Math.abs((await height()) - before - 80)).toBeLessThan(10);
+
+    // It follows the page to another site.
+    await (
+      await pageFrame(first)
+    ).evaluate((url) => {
+      location.href = url;
+    }, `http://127.0.0.1:${port}/other`);
+    await devtoolsShows("other-page");
+
+    await tab.click("#devtools");
+    expect(await tab.locator("#devtools-frame").count()).toBe(0);
+  } finally {
+    ch(["ws", "browser", "--tab", "inspected", "--foreground", "about:blank"], workspace);
+    server.closeAllConnections();
+    server.close();
   }
 });

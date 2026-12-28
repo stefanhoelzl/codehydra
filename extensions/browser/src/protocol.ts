@@ -14,6 +14,9 @@ export interface TabState {
   readonly zoom: number;
 }
 
+/** Where DevTools sits in a tab's split: beside the page, or below it. */
+export type DevtoolsDock = "right" | "bottom";
+
 /** Webview → extension. */
 export type FromWebview =
   /** The page changed: a load, an in-page navigation, a new title or favicon, a zoom. */
@@ -30,12 +33,18 @@ export type FromWebview =
   /** Something typed into the address bar. */
   | { readonly type: "navigate"; readonly input: string }
   /** The toolbar's "open in system browser" button. */
-  | { readonly type: "external"; readonly url: string };
+  | { readonly type: "external"; readonly url: string }
+  /** The toolbar's DevTools button: asks for the URL to show in the split. */
+  | { readonly type: "devtools" }
+  /** DevTools moved to the other side; new tabs start with it there. */
+  | { readonly type: "dock"; readonly dock: DevtoolsDock };
 
 /** Extension → webview. */
 export type ToWebview =
   /** `refetch`: fetch the page again even where going to the URL only scrolls it. */
   | { readonly type: "load"; readonly url: string; readonly refetch?: true }
   | { readonly type: "reload" }
+  /** Show DevTools for the tab's page. */
+  | { readonly type: "devtools"; readonly url: string }
   /** The iframe's name changed: the system-browser patterns did. */
   | { readonly type: "frame-name"; readonly name: string };

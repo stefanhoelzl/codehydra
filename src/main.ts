@@ -827,6 +827,8 @@ const browserCdpModule = createBrowserCdpModule({
   viewManager,
   apiServer: apiServerModule,
   dispatcher,
+  fileSystem: fileSystemLayer,
+  devtoolsDir: pathProvider.runtimePath("devtools"),
   onAgentInput: statsModule.noteAgentInput,
   logger: loggingService.createLogger("browser-cdp"),
 });

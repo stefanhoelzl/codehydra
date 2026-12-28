@@ -15,6 +15,7 @@
  * - `bringToFront` brings the workspace and the tab to the front; nothing else
  *   does. Raw input to a page that is not on screen fails; anything else that
  *   drives it reports a console warning saying why it stalls.
+ * - `Page.reload`, which CDP has for top-level targets only, is run by the page.
  * - The viewport is the tab's size: emulating another one fails.
  *
  * Browser-level commands are answered here: the page list, attach/detach,
@@ -318,6 +319,14 @@ export class ClientSession {
         case "Page.close":
           await this.deps.actions.close(page);
           return {};
+        case "Page.reload":
+          // The page reloads itself, so `ignoreCache` has no effect.
+          await this.deps.channel.send(
+            "Runtime.evaluate",
+            { expression: "location.reload()" },
+            sessionId
+          );
+          return {};
         case "Emulation.clearDeviceMetricsOverride":
           return {};
       }
@@ -457,7 +466,7 @@ export class ClientSession {
   }
 
   /** The client's own session on a page, created once. */
-  private attach(page: BrowserPage): Promise<string> {
+  attach(page: BrowserPage): Promise<string> {
     const existing = this.pageSessions.get(page.targetId);
     if (existing !== undefined) return Promise.resolve(existing);
     let attaching = this.attaching.get(page.targetId);

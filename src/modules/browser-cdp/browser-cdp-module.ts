@@ -9,6 +9,11 @@
  * workspace's environment carries its URL as `CODEHYDRA_BROWSER_CDP_URL`, and
  * `ch ws browser --cdp` prints it.
  *
+ * The split of a browser tab showing DevTools for its page is a client too: the
+ * endpoint serves Chromium's DevTools frontend (`devtools/frontend/…`, see
+ * scripts/extract-devtools.ts), which connects to a WebSocket speaking for that
+ * one page (`devtools/tab/<tab>`, {@link TabConnection}).
+ *
  * Pages are found by the {@link PageTracker}; each client connection is a
  * {@link ClientSession}. Connecting to a hibernated workspace wakes it.
  */
@@ -16,6 +21,7 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import mime from "mime";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 
 import type { IntentModule } from "../../intents/lib/module";
@@ -41,21 +47,35 @@ import type { IViewManager } from "../../boundaries/shell/view-manager.interface
 import type { Logger } from "../../boundaries/platform/logging";
 import type { HttpMount } from "../api-server-module";
 import {
+  BROWSER_CDP_ENV_VAR,
   BROWSER_CLOSE_COMMAND,
   BROWSER_OPEN_COMMAND,
+  BROWSER_TAB_PATTERN,
+  DEVTOOLS_FRONTEND_PATH,
+  DEVTOOLS_TAB_PATH,
   type BrowserCloseArgs,
   type BrowserOpenArgs,
   type BrowserOpenResult,
 } from "../../shared/browser";
 import { getErrorMessage } from "../../shared/error-utils";
+import type { FileSystemBoundary } from "../../boundaries/platform/filesystem";
+import { Path } from "../../utils/path/path";
+import { TabConnection } from "./tab-connection";
 import { PageTracker, type BrowserPage } from "./page-tracker";
-import { ClientSession, type ClientMessage, type PageActions } from "./client-session";
+import {
+  ClientSession,
+  type ClientMessage,
+  type ClientSessionDeps,
+  type PageActions,
+} from "./client-session";
 
-/** The workspace environment variable holding the workspace's CDP endpoint. */
-export const BROWSER_CDP_ENV_VAR = "CODEHYDRA_BROWSER_CDP_URL";
+export { BROWSER_CDP_ENV_VAR };
 
 /** The path prefix of every endpoint on the API server's port. */
 const CDP_PREFIX = "/cdp/";
+
+/** A file of the DevTools frontend, relative to its directory. */
+const DEVTOOLS_FILE_PATTERN = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/;
 
 /** How long opening a tab waits for its page to appear. */
 const OPEN_TIMEOUT_MS = 15_000;
@@ -68,6 +88,9 @@ export interface BrowserCdpModuleDeps {
     mountHttp(mount: HttpMount): void;
   };
   readonly dispatcher: Dispatcher;
+  readonly fileSystem: Pick<FileSystemBoundary, "readFileBuffer">;
+  /** Where the DevTools frontend is (`devtools` under the runtime root). */
+  readonly devtoolsDir: Path;
   /** An agent sends a click or a key press to a page (called before and after it arrives). */
   readonly onAgentInput?: () => void;
   readonly logger: Logger;
@@ -88,7 +111,7 @@ export interface BrowserCdpModuleHandle {
 interface Client {
   readonly workspaceRef: WorkspaceRef;
   readonly socket: WebSocket;
-  session: ClientSession | null;
+  session: Pick<ClientSession, "handle" | "close"> | null;
 }
 
 export function createBrowserCdpModule(deps: BrowserCdpModuleDeps): BrowserCdpModuleHandle {
@@ -222,6 +245,30 @@ export function createBrowserCdpModule(deps: BrowserCdpModuleDeps): BrowserCdpMo
     response.end(JSON.stringify(body));
   }
 
+  /** One file of the DevTools frontend. */
+  async function serveDevtools(response: ServerResponse, file: string): Promise<void> {
+    if (!DEVTOOLS_FILE_PATTERN.test(file)) {
+      json(response, 404, { error: "Not found" });
+      return;
+    }
+    let body: Buffer;
+    try {
+      body = await deps.fileSystem.readFileBuffer(new Path(deps.devtoolsDir, file));
+    } catch (error) {
+      logger.warn("Could not read a DevTools file", { file, error: getErrorMessage(error) });
+      json(response, 404, { error: "Not found" });
+      return;
+    }
+    response.writeHead(200, {
+      "content-type": mime.getType(file) ?? "application/octet-stream",
+      "cache-control": "private, max-age=86400",
+      // A process of its own: a page on 127.0.0.1 is same-site with this one,
+      // and would otherwise share its process with the DevTools debugging it.
+      "origin-agent-cluster": "?1",
+    });
+    response.end(body);
+  }
+
   function wake(workspaceRef: WorkspaceRef): void {
     if (!hibernated.has(workspaceRef)) return;
     logger.info("Waking the workspace for a CDP client", { workspace: workspaceRef });
@@ -273,22 +320,34 @@ export function createBrowserCdpModule(deps: BrowserCdpModuleDeps): BrowserCdpMo
       );
       return;
     }
+    if (rest.startsWith(DEVTOOLS_FRONTEND_PATH)) {
+      await serveDevtools(response, rest.slice(DEVTOOLS_FRONTEND_PATH.length));
+      return;
+    }
     json(response, 404, { error: "Not found" });
   }
 
   function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     const routed = route(req);
-    if (!routed || !routed.rest.startsWith("devtools/browser")) {
+    const tab = routed?.rest.startsWith(DEVTOOLS_TAB_PATH)
+      ? routed.rest.slice(DEVTOOLS_TAB_PATH.length)
+      : null;
+    const known =
+      tab === null
+        ? routed?.rest.startsWith("devtools/browser") === true
+        : BROWSER_TAB_PATTERN.test(tab);
+    if (!routed || !known) {
       socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
     const { workspaceRef } = routed;
-    wss.handleUpgrade(req, socket, head, (ws) => connect(workspaceRef, ws));
+    wss.handleUpgrade(req, socket, head, (ws) => connect(workspaceRef, ws, tab));
   }
 
-  function connect(workspaceRef: WorkspaceRef, socket: WebSocket): void {
-    logger.info("CDP client connected", { workspace: workspaceRef });
+  /** Serve a client: the whole workspace, or with `tab` that tab's page alone. */
+  function connect(workspaceRef: WorkspaceRef, socket: WebSocket, tab: string | null): void {
+    logger.info("CDP client connected", { workspace: workspaceRef, tab });
     wake(workspaceRef);
     const client: Client = { workspaceRef, socket, session: null };
     clients.add(client);
@@ -307,9 +366,10 @@ export function createBrowserCdpModule(deps: BrowserCdpModuleDeps): BrowserCdpMo
     });
 
     pages()
-      .then((pageTracker) => {
+      .then(async (pageTracker) => {
+        const page = tab === null ? null : await waitForPage(pageTracker, workspaceRef, tab);
         if (socket.readyState !== socket.OPEN) return;
-        client.session = new ClientSession({
+        const sessionDeps: ClientSessionDeps = {
           workspaceRef,
           channel: deps.viewLayer.cdp(deps.viewManager.getUIViewHandle()),
           tracker: pageTracker,
@@ -322,7 +382,13 @@ export function createBrowserCdpModule(deps: BrowserCdpModuleDeps): BrowserCdpMo
           product,
           ...(deps.revealPollMs !== undefined && { revealPollMs: deps.revealPollMs }),
           logger,
-        });
+        };
+        client.session =
+          page === null
+            ? new ClientSession(sessionDeps)
+            : await TabConnection.open(page, sessionDeps);
+        // Closed while the page was being attached.
+        if (!clients.has(client)) client.session.close();
         for (const message of queue.splice(0)) void client.session.handle(message);
       })
       .catch((error: unknown) => {

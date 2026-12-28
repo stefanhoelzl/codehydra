@@ -20,6 +20,7 @@ interface FakePanel extends BrowserPanel {
 function setup(
   options: {
     patterns?: string[];
+    cdpUrl?: string;
     /** What the last session saved, and the labels of its tabs VS Code has not brought back. */
     persisted?: TabState[];
     dormant?: { label: string; column: number }[];
@@ -27,6 +28,7 @@ function setup(
 ) {
   const panels: FakePanel[] = [];
   const external: string[] = [];
+  const docks: string[] = [];
   let patterns = options.patterns ?? [];
   const dormant = [...(options.dormant ?? [])];
   let saved: readonly TabState[] = options.persisted ?? [];
@@ -75,6 +77,8 @@ function setup(
     createPanel: fakePanel,
     openExternal: (url) => external.push(url),
     patterns: () => patterns,
+    cdpUrl: () => Promise.resolve(options.cdpUrl ?? null),
+    saveDock: (dock) => docks.push(dock),
     addressEnv: { home: "/home/me", toFileUrl: (path) => `file://${path}` },
     dormantLabels: () => dormant.map((d) => d.label),
     takeDormant(label) {
@@ -92,6 +96,7 @@ function setup(
     manager,
     panels,
     external,
+    docks,
     dormant,
     saved: () => saved,
     restore: (saved: Partial<TabState> | undefined) => {
@@ -511,5 +516,45 @@ describe("BrowserManager restoring a tab never shown", () => {
     const { manager } = setup({ persisted: [home], dormant: [{ label: "index.html", column: 1 }] });
 
     expect(manager.restoredState(undefined, "index.html")).toEqual(home);
+  });
+});
+
+describe("DevTools", () => {
+  it("answers the toolbar button with the tab's own DevTools URL", async () => {
+    const { manager, panels } = setup({ cdpUrl: "http://127.0.0.1:4000/cdp/abc" });
+    manager.open({ url: "http://localhost:3000/", tab: "app" });
+
+    panels[0]!.send({ type: "devtools" });
+    await Promise.resolve();
+
+    expect(panels[0]!.posted).toEqual([
+      {
+        type: "devtools",
+        url: "http://127.0.0.1:4000/cdp/abc/devtools/frontend/devtools_app.html?ws=127.0.0.1:4000/cdp/abc/devtools/tab/app",
+      },
+    ]);
+  });
+
+  it("shows nothing without a CDP endpoint, or once the tab is closed", async () => {
+    const without = setup();
+    without.manager.open({ url: "http://localhost:3000/", tab: "app" });
+    without.panels[0]!.send({ type: "devtools" });
+    const closed = setup({ cdpUrl: "http://127.0.0.1:4000/cdp/abc" });
+    closed.manager.open({ url: "http://localhost:3000/", tab: "app" });
+    closed.panels[0]!.send({ type: "devtools" });
+    closed.panels[0]!.close();
+    await Promise.resolve();
+
+    expect(without.panels[0]!.posted).toEqual([]);
+    expect(closed.panels[0]!.posted).toEqual([]);
+  });
+
+  it("remembers the side DevTools was moved to", () => {
+    const { manager, panels, docks } = setup();
+    manager.open({ url: "http://localhost:3000/", tab: "app" });
+
+    panels[0]!.send({ type: "dock", dock: "bottom" });
+
+    expect(docks).toEqual(["bottom"]);
   });
 });

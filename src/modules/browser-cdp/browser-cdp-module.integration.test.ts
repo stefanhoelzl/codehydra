@@ -35,6 +35,8 @@ import {
   type MockViewBoundary,
 } from "../../boundaries/shell/view.state-mock";
 import { createWindowHandle, type ViewHandle } from "../../boundaries/shell/types";
+import { createFileSystemMock, file } from "../../boundaries/platform/filesystem.state-mock";
+import { Path } from "../../utils/path/path";
 import { SILENT_LOGGER } from "../../boundaries/platform/logging.test-utils";
 import { workspaceRefIn } from "../../shared/test-fixtures";
 import type { HttpMount } from "../api-server-module";
@@ -239,6 +241,14 @@ async function setup(): Promise<Harness> {
       },
     },
     dispatcher,
+    fileSystem: createFileSystemMock({
+      entries: {
+        "/assets/devtools/devtools_app.html": file("<title>DevTools</title>"),
+        "/assets/devtools/core/sdk/sdk.js": file("export {};"),
+        "/assets/secret.txt": file("secret"),
+      },
+    }),
+    devtoolsDir: new Path("/assets/devtools"),
     onAgentInput: () => {
       result.agentInputs++;
     },
@@ -605,6 +615,88 @@ describe("BrowserCdpModule screen", () => {
     expect(
       harness.browser.calls.some((call) => call.method === "Emulation.setDeviceMetricsOverride")
     ).toBe(false);
+  });
+});
+
+describe("BrowserCdpModule DevTools", () => {
+  const tabUrl = (tab: string): string =>
+    `${harness.baseUrl(WS1).replace("http:", "ws:")}/devtools/tab/${tab}`;
+
+  async function connectTab(tab: string): Promise<TestClient> {
+    const client = await TestClient.connect(tabUrl(tab));
+    harness.clients.push(client);
+    return client;
+  }
+
+  it("serves the DevTools frontend, in a process of its own", async () => {
+    const base = `${harness.baseUrl(WS1)}/devtools/frontend`;
+    const page = await fetch(`${base}/devtools_app.html?ws=x`);
+    const script = await fetch(`${base}/core/sdk/sdk.js`);
+
+    expect(await page.text()).toBe("<title>DevTools</title>");
+    expect(page.headers.get("content-type")).toBe("text/html");
+    expect(page.headers.get("origin-agent-cluster")).toBe("?1");
+    expect(script.headers.get("content-type")).toBe("text/javascript");
+  });
+
+  it("serves nothing outside the frontend's directory", async () => {
+    const base = `${harness.baseUrl(WS1)}/devtools/frontend`;
+
+    expect((await getJson(`${base}/missing.js`)).status).toBe(404);
+    expect((await getJson(`${base}/%2e%2e%2fsecret.txt`)).status).toBe(404);
+    expect((await getJson(`${base}/..%2fsecret.txt`)).status).toBe(404);
+  });
+
+  it("speaks for the tab's page without session ids", async () => {
+    const client = await connectTab("tab-1");
+
+    const { frameTree } = await client.send("Page.getFrameTree");
+    harness.browser.emitOnTarget("page-1", "Runtime.consoleAPICalled", { type: "log" });
+
+    expect(frameTree).toMatchObject({ frame: { id: "page-1" } });
+    const event = await waitFor(() => client.events[0]);
+    expect(event).toEqual({ method: "Runtime.consoleAPICalled", params: { type: "log" } });
+  });
+
+  it("keeps the sessions of frames inside the page", async () => {
+    const client = await connectTab("tab-1");
+    harness.browser.addFrame({
+      targetId: "inner",
+      parent: "page-1",
+      attributes: {},
+      url: "https://ads.example/",
+      geometry: { shown: true, x: 0, y: 0, width: 10, height: 10 },
+    });
+
+    await client.send("Target.setAutoAttach", { autoAttach: true, flatten: true });
+    const { sessionId } = await client.waitForEvent("Target.attachedToTarget");
+    await client.send("Runtime.enable", {}, String(sessionId));
+
+    expect(harness.browser.calls.at(-1)).toMatchObject({ method: "Runtime.enable", sessionId });
+  });
+
+  it("hangs up when the page goes away", async () => {
+    const client = await connectTab("tab-1");
+    await client.send("Runtime.enable");
+
+    harness.browser.removeFrame("page-1");
+
+    expect(await client.closed()).toBe(1001);
+  });
+
+  it("refuses a malformed tab name", async () => {
+    await expect(TestClient.connect(tabUrl("a%20b"))).rejects.toThrow();
+  });
+
+  it("reloads the page from inside: CDP reloads top-level targets only", async () => {
+    const client = await connectTab("tab-1");
+
+    await client.send("Page.reload", { ignoreCache: true });
+
+    expect(harness.browser.calls.at(-1)).toMatchObject({
+      method: "Runtime.evaluate",
+      params: { expression: "location.reload()" },
+    });
   });
 });
 
