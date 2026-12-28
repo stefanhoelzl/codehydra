@@ -58,6 +58,7 @@ export default defineConfig({
       viteStaticCopy({
         targets: [
           { src: "dist/extensions/*", dest: "assets/extensions", rename: { stripBase: true } },
+          { src: "dist/devtools/**/*", dest: "assets/devtools", rename: { stripBase: 2 } },
           { src: "resources/bin/*", dest: "assets/bin", rename: { stripBase: true } },
           { src: "dist/bin/*", dest: "assets/bin", rename: { stripBase: true } },
         ],

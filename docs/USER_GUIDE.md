@@ -2159,12 +2159,21 @@ open. Pages open in it from `ch ws browser` (and the MCP tool
 VS Code's own Simple Browser is still there for extensions that use it.
 
 - **Toolbar** — back, forward, reload, the address bar, the zoom level (shown
-  when not 100%; click to reset) and **Open in system browser**. The address
+  when not 100%; click to reset), **DevTools** and **Open in system browser**. The address
   bar and the tab's title and icon follow the page as you click around, and
   reload reloads the page you are on. Alt+Left / Alt+Right go back and
   forward; Ctrl + / Ctrl - / Ctrl 0 zoom the page (per tab). The address bar
   takes a URL, a host (`localhost:3000` opens over http, other hosts over
   https) or an absolute path (`/…`, `~/…`).
+- **DevTools** — the `<>` button splits the tab: the page and Chromium's
+  DevTools for it, side by side. The button next to it, there while DevTools is
+  open, moves DevTools below the page or back beside it; drag the divider to
+  resize. New tabs open it on the side you last chose. Click `<>` again to close
+  it. Each tab has its own, it is closed after the editor reloads, and it does
+  not disconnect scripts or agents driving the tab (see CDP below) — though a
+  page paused in the debugger is paused for them too. There is no device
+  emulation (the viewport is the tab's size), and a hard reload from DevTools is
+  a normal one: tick **Disable cache** in its Network panel instead.
 - **Local files** — a `file://` URL or a path opens from disk, with the
   page's relative links, stylesheets and scripts. A folder shows its
   `index.html`, or else a listing. A file that is missing or unreadable shows a

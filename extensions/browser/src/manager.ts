@@ -10,6 +10,7 @@
  */
 
 import {
+  devtoolsUrl,
   matchesAnyBrowserPattern,
   sameDocumentUrl,
   type BrowserCloseResult,
@@ -18,7 +19,7 @@ import {
   type BrowserTabInfo,
 } from "../../../src/shared/browser";
 import { addressToUrl, type AddressEnv } from "./address";
-import type { FromWebview, TabState, ToWebview } from "./protocol";
+import type { DevtoolsDock, FromWebview, TabState, ToWebview } from "./protocol";
 
 /** One tab's webview panel, as the manager drives it. */
 export interface BrowserPanel {
@@ -44,6 +45,10 @@ export interface BrowserHost {
   openExternal(url: string): void;
   /** The system-browser patterns (`codehydra.browser.openExternally`). */
   patterns(): readonly string[];
+  /** The workspace's CDP endpoint; null when there is none (the user has been told). */
+  cdpUrl(): Promise<string | null>;
+  /** Remember where DevTools sits, for new tabs. */
+  saveDock(dock: DevtoolsDock): void;
   readonly addressEnv: AddressEnv;
   /** Labels of the browser tabs VS Code restored but has not brought back yet. */
   dormantLabels(): readonly string[];
@@ -247,7 +252,20 @@ export class BrowserManager {
       case "external":
         this.host.openExternal(message.url);
         return;
+      case "devtools":
+        void this.showDevtools(entry);
+        return;
+      case "dock":
+        this.host.saveDock(message.dock);
+        return;
     }
+  }
+
+  private async showDevtools(entry: OpenTab): Promise<void> {
+    const cdpUrl = await this.host.cdpUrl();
+    // The tab may have been closed meanwhile.
+    if (cdpUrl === null || this.tabs.get(entry.state.tab) !== entry) return;
+    entry.panel.post({ type: "devtools", url: devtoolsUrl(cdpUrl, entry.state.tab) });
   }
 
   private nextName(): string {

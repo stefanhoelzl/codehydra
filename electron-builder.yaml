@@ -20,6 +20,8 @@ files:
   - package.json
   - "!out/**/*.map"
   - "!out/**/*.test.*"
+  # Shipped once, through extraResources
+  - "!out/main/assets/devtools/**"
 
 # Copy files outside ASAR for external process access
 # (ASAR contents not accessible by child_process.spawn/exec)
@@ -36,6 +38,10 @@ extraResources:
   # VSIX files (installed by code-server)
   - from: out/main/assets/extensions
     to: extensions
+  # DevTools frontend (scripts/extract-devtools.ts). The app reads files with
+  # original-fs, which does not look inside the asar
+  - from: out/main/assets/devtools
+    to: devtools
 
 # ASAR archive settings
 asar: true

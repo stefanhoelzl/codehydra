@@ -13,6 +13,7 @@ import {
   reconstructVscodeObjects,
   type VscodeFactories,
 } from "../../../src/shared/vscode-serialization";
+import { BROWSER_CDP_ENV_VAR, BROWSER_CDP_URL_COMMAND } from "../../../src/shared/browser";
 import { getErrorMessage, toError } from "../../../src/shared/error-utils";
 import {
   closeAgentTerminal,
@@ -55,12 +56,15 @@ interface ExtensionState {
   isDevelopment: boolean;
   /** Development-only output for the debug commands. */
   debugOutputChannel: vscode.OutputChannel | null;
+  /** The CDP endpoint of the workspace's browser tabs. */
+  browserCdpUrl: string | null;
 }
 
 const state: ExtensionState = {
   context: null,
   isDevelopment: false,
   debugOutputChannel: null,
+  browserCdpUrl: null,
 };
 
 /**
@@ -72,6 +76,7 @@ const state: ExtensionState = {
  * Replaced wholesale, so a key the hook stopped returning does not linger.
  */
 function applyWorkspaceEnv(workspaceEnv: Record<string, string> | null | undefined): void {
+  state.browserCdpUrl = workspaceEnv?.[BROWSER_CDP_ENV_VAR] ?? null;
   const collection = state.context?.environmentVariableCollection;
   if (!collection) return;
   collection.persistent = false;
@@ -347,6 +352,10 @@ export function activate(context: vscode.ExtensionContext): { codehydra: typeof 
 
   registerAgentCommands(context);
   registerWorkspaceCommands(context);
+  // For the browser extension; not contributed, so not in the command palette.
+  context.subscriptions.push(
+    vscode.commands.registerCommand(BROWSER_CDP_URL_COMMAND, () => state.browserCdpUrl)
+  );
 
   const server = resolveApiServer();
   if (server) {

@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import {
+  BROWSER_CDP_URL_COMMAND,
   BROWSER_CLOSE_COMMAND,
   BROWSER_LIST_COMMAND,
   BROWSER_OPEN_COMMAND,
@@ -23,13 +24,15 @@ import {
 } from "../../../src/shared/browser";
 import { addressToUrl } from "./address";
 import { BrowserManager, type BrowserHost, type BrowserPanel } from "./manager";
-import type { FromWebview, TabState } from "./protocol";
+import type { DevtoolsDock, FromWebview, TabState } from "./protocol";
 import { webviewHtml } from "./webview-html";
 
 const VIEW_TYPE = "codehydra.browser";
 const PATTERNS_SETTING = "codehydra.browser.openExternally";
 /** workspaceState key: every tab, so a handle finds a tab VS Code has not brought back yet. */
 const TABS_KEY = "codehydra.browser.tabs";
+/** globalState key: where DevTools sits in a new tab. */
+const DOCK_KEY = "codehydra.browser.devtoolsDock";
 
 function patterns(): readonly string[] {
   const value = vscode.workspace.getConfiguration().get<unknown>(PATTERNS_SETTING);
@@ -82,6 +85,7 @@ export function activate(context: vscode.ExtensionContext): void {
     panel.webview.options = { enableScripts: true, localResourceRoots: [media] };
     panel.webview.html = webviewHtml({
       state,
+      dock: context.globalState.get<DevtoolsDock>(DOCK_KEY) ?? "right",
       frameName: browserFrameName(patterns()),
       cspSource: panel.webview.cspSource,
       nonce: randomBytes(16).toString("base64"),
@@ -158,6 +162,19 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.env.openExternal(vscode.Uri.parse(url, true));
     },
     patterns,
+    async cdpUrl() {
+      const url = await Promise.resolve(
+        vscode.commands.executeCommand<unknown>(BROWSER_CDP_URL_COMMAND)
+      ).catch(() => null);
+      if (typeof url === "string") return url;
+      void vscode.window.showErrorMessage(
+        "DevTools is not available: this editor is not connected to CodeHydra."
+      );
+      return null;
+    },
+    saveDock(dock) {
+      void context.globalState.update(DOCK_KEY, dock);
+    },
     addressEnv: { home: homedir(), toFileUrl: (path) => pathToFileURL(path).href },
     dormantLabels: () => dormantTabs().map((tab) => tab.label),
     takeDormant(label) {

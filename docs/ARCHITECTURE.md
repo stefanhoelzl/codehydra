@@ -1474,8 +1474,9 @@ extensions/
 ### Build Process
 
 1. `pnpm build:extensions` - auto-discovers extension folders, packages them to `dist/extensions/`, downloads external extensions from VS Code Marketplace, and generates `manifest.json` (flat array of all extensions)
-2. `vite-plugin-static-copy` - copies `dist/extensions/*` to `out/main/assets/` during build
-3. `pnpm build` - runs both steps sequentially
+2. `pnpm build:devtools` - runs the installed Electron once to extract its DevTools frontend to `dist/devtools/` (skipped while it is from that Electron version); the `browser-cdp` module serves it to the DevTools split of a browser tab
+3. `vite-plugin-static-copy` - copies `dist/extensions/*` and `dist/devtools/*` to `out/main/assets/` during build
+4. `pnpm build` - runs all steps sequentially
 
 **Note:** External extensions are downloaded during the build process, not at runtime. This ensures reproducible builds and eliminates runtime network dependencies for extension installation.
 
