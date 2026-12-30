@@ -262,10 +262,12 @@ interface AgentProvider {
     `ai-title` (generated during the first turn) and `custom-title` (`/rename`; empty
     clears it) lines, both written again after every prompt. The server manager reads
     what was appended since its last read on `SessionStart` and the main agent's `Stop`
-    (`readTranscriptTitle`; `FileSystemBoundary.readFileRange`), starting a new
+    (`queueTranscriptRead`; `FileSystemBoundary.readFileRange`), starting a new
     transcript 1 MB from its end and capping a read at 8 MB; the custom title wins, as in
     Claude (`transcript-title.ts`). A new transcript keeps the title reported last until it
-    has one.
+    has one. Claude generates the title beside the first turn and no hook tells when it is
+    written, so while a session has none, the transcript is read again every 500 ms for up
+    to 30 s after a `Stop` (`scheduleTitleRecheck`).
   - **OpenCode**: a root session's title from `session.created` and its retitles (1.x
     `session.updated`, 2.x `session.renamed`, normalized to `session.retitled`), and the
     title of the session found at connect, which a new subscriber is told at once. The
