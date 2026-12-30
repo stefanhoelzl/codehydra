@@ -999,6 +999,10 @@ line is replaced by CodeHydra itself, the same on every system, and so is the
 quoting: the line is split at spaces, `"…"` or `'…'` keep spaces together, and
 a backslash is literal (inside `"…"`, `\"` is a quote). No shell runs it.
 
+The tool runs with `ch` on its `PATH`, so a wrapper script of yours can call it.
+A change the tool makes to `PATH` itself is not taken over: launchers such as
+`uvx` put their own folder on it, which is not a secret.
+
 The tool gets no input: a prompt (a login, an extra password) fails at once
 instead of waiting for an answer, so unlock your password manager beforehand
 or let it unlock through its desktop app. While it runs for a workspace that
