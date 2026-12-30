@@ -1007,7 +1007,16 @@ The tool gets no input: a prompt (a login, an extra password) fails at once
 instead of waiting for an answer, so unlock your password manager beforehand
 or let it unlock through its desktop app. While it runs for a workspace that
 is opening, the loading panel offers **Cancel**; for a workspace being
-removed, the deletion panel does.
+removed, the deletion panel does. Workspaces you are not looking at share one
+**Loading secrets (…)** sidebar notification, shown once a run has taken about
+a second and a half. It names the workspaces, and its Cancel stops the tool for
+all workspaces that are opening. The **Loading workspace...** screen at start
+shows one such line, too.
+
+When secrets are needed in several places at once — many workspaces opening, or
+automations beside them — the tool first runs for one of them alone, so it asks
+you to unlock it only once. When that works, it runs for the others in
+parallel; when it fails, it does not run for them.
 
 **When secrets are fetched** — every time they are needed, never kept:
 
@@ -1019,7 +1028,9 @@ removed, the deletion panel does.
 - just before every run of a [repository's automation](#repository-automations),
   in its default branch's checkout, and every poll of a
   [wakeup script](#wakeup-scripts). The fetch counts towards that run's
-  `poll.timeout`; other scripts do not wait for it;
+  `poll.timeout`, and so does waiting for another run of the tool (see above):
+  when the time is up, the script is skipped until the next poll. Scripts that
+  need no secrets do not wait;
 - once for a deletion's `before-worktree-deleted` hooks, and once for the
   `on-workspace-opened` hooks after each open.
 
@@ -1611,7 +1622,7 @@ for it, naming the entry and the plugin:
   are looking at. A script of a workspace you are not looking at (a background
   creation, a wake, a workspace of a project being opened, at start too) gets
   a sidebar notification with Cancel once it has run for about a second and a
-  half.
+  half. (A password manager's runs [share one](#secrets-from-a-password-manager).)
 - `before-worktree-deleted`: on the deletion progress panel, below the
   row.
 

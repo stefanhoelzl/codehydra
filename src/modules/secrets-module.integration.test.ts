@@ -430,6 +430,7 @@ describe("SecretsModule", () => {
       workspaceRef: WORKSPACE_REF,
       workspaceName: "feature-x",
       entry: "password manager (op)",
+      group: "Loading secrets (op)",
       phase: "open",
     });
     harness.running[0]!.cancel();
@@ -438,6 +439,81 @@ describe("SecretsModule", () => {
     expect(result).toEqual({ env: VARIABLES, missing: "canceled" });
     expect(harness.runner.$.spawned(0).$.killCalls).toHaveLength(1);
     expect(harness.running).toHaveLength(0);
+  });
+
+  describe("several resolutions at once", () => {
+    /** Three resolutions, the first one's manager still running. */
+    async function startThree(harness: Harness) {
+      harness.manager = { fails: { untilKilled: true } };
+      const results = [1, 2, 3].map(() => harness.secrets.secrets.resolve(OPEN_TARGET));
+      await harness.cards.settle();
+      return results;
+    }
+
+    it("runs the first alone, then the others when it worked", async () => {
+      const harness = createHarness({ command: ONE_PASSWORD });
+      // Every manager finishes only once `unlock` is called.
+      let unlock = (): void => {};
+      const unlocked = new Promise<void>((resolve) => (unlock = resolve));
+      const run = harness.runner.run.bind(harness.runner);
+      harness.runner.run = (...args) => {
+        const proc = run(...args);
+        const wait = proc.wait.bind(proc);
+        proc.wait = () => unlocked.then(() => wait());
+        return proc;
+      };
+
+      const results = [1, 2, 3].map(() => harness.secrets.secrets.resolve(TARGET));
+      await harness.cards.settle();
+      expect(harness.runner.$.spawnedCount).toBe(1);
+
+      unlock();
+      for (const result of await Promise.all(results)) {
+        expect(result.env).toMatchObject({ API_TOKEN: "s3cret" });
+      }
+      expect(harness.runner.$.spawnedCount).toBe(3);
+    });
+
+    it("runs only the first when it fails, and offers a Cancel for those waiting", async () => {
+      const harness = createHarness({ command: ONE_PASSWORD });
+      const results = await startThree(harness);
+      expect(harness.runner.$.spawnedCount).toBe(1);
+      expect(harness.running).toHaveLength(3);
+
+      harness.running[0]!.cancel();
+
+      for (const result of await Promise.all(results)) expect(result.missing).toBe("canceled");
+      await harness.cards.settle();
+      expect(harness.runner.$.spawnedCount).toBe(1);
+      expect(harness.cards.notifications).toHaveLength(1);
+      expect(harness.running).toHaveLength(0);
+    });
+
+    it("stops waiting on a cancel, without starting the manager", async () => {
+      const harness = createHarness({ command: ONE_PASSWORD });
+      const [first, second] = await startThree(harness);
+
+      harness.running[1]!.cancel();
+      expect((await second!).missing).toBe("canceled");
+      expect(harness.runner.$.spawnedCount).toBe(1);
+
+      harness.running[0]!.cancel();
+      await first;
+    });
+
+    it("counts the wait towards a caller's timeout, which is no failure of the manager", async () => {
+      const harness = createHarness({ command: ONE_PASSWORD });
+      const [first] = await startThree(harness);
+
+      const waited = await harness.secrets.secrets.resolve(TARGET, { timeoutMs: 5 });
+
+      expect(waited.missing).toContain("took too long");
+      expect(harness.runner.$.spawnedCount).toBe(1);
+      expect(harness.cards.notifications).toHaveLength(0);
+
+      harness.running[0]!.cancel();
+      await first;
+    });
   });
 
   it("offers no cancel for a script that is not a workspace's open or deletion", async () => {
