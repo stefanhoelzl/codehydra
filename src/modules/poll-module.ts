@@ -13,11 +13,12 @@
  * armed, so a change applies once the current wait elapses.
  *
  * Failures are this module's to announce, for every owner alike:
- * - a run that did not exit 0 (a timeout after `poll.timeout`, or the job's
- *   own), a script that could not start, or errors its owner returned from
- *   "result" (output that does not parse, a refused item) fail the job;
- * - exit 75 (`EX_TEMPFAIL`) is a temporary failure: listed at once, raised as a
- *   card only once it has gone on for ten minutes;
+ * - a run that did not exit 0, a script that could not start, or errors its
+ *   owner returned from "result" (output that does not parse, a refused item)
+ *   fail the job;
+ * - exit 75 (`EX_TEMPFAIL`) and a timeout (after `poll.timeout`, or the job's
+ *   own) are temporary failures: listed at once, raised as a card only once
+ *   they have gone on for ten minutes;
  * - one card per failing job, raised per distinct message — a job failing
  *   every tick raises one card, not one per tick — with an Open log button for
  *   its newest failed run (scripts/failure-cards.ts);
@@ -204,22 +205,24 @@ export function createPollModule(deps: PollModuleDeps): PollModule {
   }
 
   /**
-   * Exit 75: listed at once, raised as a card only once the failures have gone
-   * on for the grace period — then as an ordinary `exit 75`, whose new message
-   * is what raises the card.
+   * Exit 75 or a timeout: listed at once, raised as a card only once the
+   * failures have gone on for the grace period — then under its plain reason
+   * (`exit 75`, `timed out`), whose new message is what raises the card.
    */
-  function failTemporarily(job: PollJob, logPath?: Path): void {
+  function failTemporarily(job: PollJob, run: PollRun, logPath?: Path): void {
+    const reason = run.status === "timed-out" ? "timed out" : `exit ${TEMPORARY_FAILURE_EXIT}`;
     const key = jobKey(job);
     const since = temporarySince.get(key) ?? now();
     temporarySince.set(key, since);
     deps.logger.debug("Poll job failed temporarily, retrying next tick", {
       owner: job.owner,
       id: job.id,
+      reason,
     });
     if (now() - since >= TEMPORARY_FAILURE_GRACE_MS) {
-      fail(job, `exit ${TEMPORARY_FAILURE_EXIT}`, logPath);
+      fail(job, reason, logPath);
     } else {
-      fail(job, `temporary failure (exit ${TEMPORARY_FAILURE_EXIT}), retrying`, logPath, true);
+      fail(job, `temporary failure (${reason}), retrying`, logPath, true);
     }
   }
 
@@ -281,7 +284,9 @@ export function createPollModule(deps: PollModuleDeps): PollModule {
 
     const { result } = run;
     const ok = result.status === "exited" && result.exitCode === 0;
-    const temporary = result.status === "exited" && result.exitCode === TEMPORARY_FAILURE_EXIT;
+    const temporary =
+      result.status === "timed-out" ||
+      (result.status === "exited" && result.exitCode === TEMPORARY_FAILURE_EXIT);
     return {
       status: result.status,
       exitCode: result.exitCode,
@@ -290,7 +295,7 @@ export function createPollModule(deps: PollModuleDeps): PollModule {
       temporary,
       ...(!ok && {
         failure: temporary
-          ? `temporary failure (exit ${TEMPORARY_FAILURE_EXIT})`
+          ? `temporary failure (${describeStatus(result)})`
           : describeStatus(result),
       }),
     };
@@ -314,7 +319,7 @@ export function createPollModule(deps: PollModuleDeps): PollModule {
     reported.add(key);
 
     if (run.failure !== undefined && run.temporary) {
-      failTemporarily(job, logPath);
+      failTemporarily(job, run, logPath);
       return;
     }
     temporarySince.delete(key);

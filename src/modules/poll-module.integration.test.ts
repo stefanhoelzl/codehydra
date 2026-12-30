@@ -40,6 +40,8 @@ const MINUTE = 60_000;
 interface Outcome {
   readonly exitCode?: number;
   readonly stdout?: string;
+  /** Killed for running too long. */
+  readonly timedOut?: boolean;
   /** The shell is not installed. */
   readonly unavailable?: boolean;
 }
@@ -85,12 +87,14 @@ function createSetup(options?: { config?: Record<string, unknown>; secrets?: Sec
       return {
         result: canceled
           ? { status: "canceled", exitCode: null, stdout: "", stderr: "" }
-          : {
-              status: "exited",
-              exitCode: outcome.exitCode ?? 0,
-              stdout: outcome.stdout ?? "",
-              stderr: "",
-            },
+          : outcome.timedOut
+            ? { status: "timed-out", exitCode: null, stdout: "", stderr: "" }
+            : {
+                status: "exited",
+                exitCode: outcome.exitCode ?? 0,
+                stdout: outcome.stdout ?? "",
+                stderr: "",
+              },
         finish: async (judgement) => {
           logs.push({ entry: request.entry, ...judgement });
           return new Path(request.logDir, `${logs.length}.log`);
@@ -494,6 +498,47 @@ describe("poll module: failures", () => {
     expect(setup.cards.map((card) => card.message)).toEqual([
       "local:test automations.a: exit 75 — see the test",
     ]);
+  });
+
+  it("treats a timeout like exit 75: retrying, and raised once it has lasted ten minutes", async () => {
+    const setup = createSetup();
+    setup.setJobs([job("a")]);
+    setup.outcomes["a"] = { timedOut: true };
+    await setup.start();
+    await setup.settle();
+
+    expect(setup.results[0]!.run).toMatchObject({ status: "timed-out", temporary: true });
+    expect(setup.poll.errors()[0]?.message).toBe("temporary failure (timed out), retrying");
+    expect(setup.logs[0]).toMatchObject({ outcome: "failed" });
+    expect(setup.cards).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    await setup.settle();
+    expect(setup.cards.map((card) => card.message)).toEqual([
+      "local:test automations.a: timed out — see the test",
+    ]);
+  });
+
+  it("counts timeouts and exit 75 in a row as one spell, over at the next success", async () => {
+    const setup = createSetup();
+    setup.setJobs([job("a")]);
+    setup.outcomes["a"] = { exitCode: 75 };
+    await setup.start();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    setup.outcomes["a"] = { timedOut: true };
+    await vi.advanceTimersByTimeAsync(4 * MINUTE);
+    await setup.settle();
+    expect(setup.cards).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await setup.settle();
+    expect(setup.cards).toHaveLength(1);
+
+    setup.outcomes["a"] = {};
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await setup.settle();
+    expect(setup.poll.errors()).toEqual([]);
+    expect(setup.notifications[0]!.closed).toBe(true);
   });
 });
 

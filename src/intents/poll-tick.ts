@@ -98,7 +98,7 @@ export const pollRunSchema = z
     stderr: z.string(),
     /** Why the run failed, in the words a notification uses; absent when it exited 0. */
     failure: z.string().optional(),
-    /** It exited 75 (`EX_TEMPFAIL`): try again next tick, quietly at first. */
+    /** It exited 75 (`EX_TEMPFAIL`) or timed out: try again next tick, quietly at first. */
     temporary: z.boolean(),
   })
   .readonly();
