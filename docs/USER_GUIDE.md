@@ -231,7 +231,8 @@ projects open, colors repeat.
 
 - Click the header bar to **collapse** the project to its header, and again to
   expand it; each project remembers this, also after a restart, until you close
-  it. Switching to a workspace in a collapsed project expands it. The header
+  it. Switching to a workspace in a collapsed project expands it, and so does
+  creating one there, also when an agent or automation does. The header
   counts the project's workspaces like the footer
   ([status](#status-indicators)). Short of room, the name is cut off, the
   counts never; a click on a count

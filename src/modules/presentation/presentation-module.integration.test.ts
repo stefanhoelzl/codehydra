@@ -2041,24 +2041,25 @@ describe("PresentationModule - sidebar resize", () => {
     expect(lastSnapshot(deps).sidebar.projects.map((p) => p.collapsed)).toEqual([false, false]);
   });
 
-  it("creating in a collapsed project expands it as soon as the view moves there", async () => {
+  it.each([
+    ["creating", {}],
+    ["creating in the background", { stealFocus: false }],
+  ])("%s in a collapsed project expands it right away", async (_, extra) => {
     const deps = createDeps();
     const module = await startModule(deps);
     await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([makeWorkspace("a")]) });
     emitUiEvent(deps, { kind: "toggle-project-collapsed", projectId: PROJECT_ID });
 
-    await emit(module, EVENT_WORKSPACE_LOADING, {
-      projectRef: PROJECT_REF,
-      workspaceName: "background",
-      stealFocus: false,
-    } as never);
     expect(stateValue(deps)).toEqual([PROJECT_REF]);
 
     await emit(module, EVENT_WORKSPACE_LOADING, {
       projectRef: PROJECT_REF,
       workspaceName: "fresh",
+      ...extra,
     } as never);
+    await flush();
     expect(stateValue(deps)).toEqual([]);
+    expect(lastSnapshot(deps).sidebar.projects[0]!.collapsed).toBe(false);
   });
 
   describe("a finished creation", () => {
@@ -2162,15 +2163,14 @@ describe("PresentationModule - sidebar resize", () => {
       expect(switches).toEqual([]);
     });
 
-    it("a background one does not land in a collapsed project", async () => {
+    it("a background one does not land in a project collapsed meanwhile", async () => {
       const deps = createDeps();
-      const module = await startModule(deps);
-      await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([makeWorkspace("a")]) });
+      const module = await creating(deps, { stealFocus: false });
       emitUiEvent(deps, { kind: "toggle-project-collapsed", projectId: PROJECT_ID });
       await flush();
       const switches = recordSwitches(deps);
 
-      await emit(module, EVENT_WORKSPACE_CREATED, created("bg", { stealFocus: false }) as never);
+      await emit(module, EVENT_WORKSPACE_CREATED, created("fresh", { stealFocus: false }) as never);
 
       expect(switches).toEqual([]);
     });

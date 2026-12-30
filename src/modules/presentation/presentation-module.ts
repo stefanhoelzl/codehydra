@@ -611,7 +611,8 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
   // Projects (by ref) whose sidebar card is collapsed to its header. A
   // user-toggled runtime preference (the card's header bar), so it lives in
   // state.json, not config. Closing a project drops its ref, so it reopens
-  // expanded. The active workspace's project is never collapsed: arriving in
+  // expanded. Creating a workspace in a project expands it, also in the
+  // background. The active workspace's project is never collapsed: arriving in
   // one expands it, and automatic landings skip them. Read at snapshot-build
   // time and when navigating (the arrows skip collapsed projects), so flipping
   // it re-pushes.
@@ -1597,7 +1598,11 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
    */
   function expandActiveProject(): void {
     const project = model.active()?.project;
-    if (project === undefined || !startup.isDone() || !isCollapsed(project)) return;
+    if (project !== undefined && startup.isDone()) expandProject(project);
+  }
+
+  function expandProject(project: ProjectModel): void {
+    if (!isCollapsed(project)) return;
     setCollapsedProjects(collapsedProjectsState.get().filter((ref) => ref !== project.ref));
   }
 
@@ -1753,7 +1758,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
         // nothing is active. Having left it, for another workspace or the
         // creation panel, the user is not pulled back: the row (plus its "new"
         // tag) is the signal that it finished.
-        // A background one never lands in a collapsed project.
+        // A background one never lands in a project collapsed since it started.
         //
         // A wake lands only if the user asked for it (no stealFocus false) and
         // has not switched anywhere since; it has no placeholder to stay on.
@@ -1802,6 +1807,8 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
           url: undefined,
           phase: "creating",
         });
+        // A new row must be seen, also one created in the background.
+        expandProject(project);
         // Landing in the creating placeholder is the visual confirmation the
         // workspace is being made (activating it also leaves the creation
         // panel, which only shows while nothing is active). A background
@@ -1809,7 +1816,6 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
         // view — visibility and focus are separate concerns.
         if (p.stealFocus !== false) {
           model.activeRef = ref;
-          expandActiveProject();
         }
         scheduleUpdate();
       },
