@@ -23,7 +23,13 @@
     onClose: () => void;
   }
 
-  const { section, onQuery, onClose }: Props = $props();
+  const { section: pushed, onQuery, onClose }: Props = $props();
+
+  // Every state push, whatever it is about, brings a new copy of the section,
+  // and agents at work cause one every few seconds. Compared by content, so that
+  // the charts are only redrawn for another report.
+  const content = $derived(JSON.stringify(pushed));
+  const section = $derived(JSON.parse(content) as StatsSectionConfig);
 
   const RANGES: readonly { id: StatsRange; label: string }[] = [
     { id: "today", label: "Today" },

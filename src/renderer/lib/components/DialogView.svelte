@@ -45,7 +45,7 @@
   const statsLayout = $derived(config.sections.some((section) => section.type === "stats"));
 </script>
 
-<div class="dialog-view" role="dialog" aria-label={heading}>
+<div class="dialog-view" class:stats={statsLayout} role="dialog" aria-label={heading}>
   <div class="backdrop" aria-hidden="true">
     <Logo />
   </div>
@@ -78,6 +78,12 @@
     background: var(--ch-overlay-bg);
     backdrop-filter: var(--ch-overlay-blur, blur(8px));
     z-index: 1000;
+  }
+
+  /* The statistics redraw under the moving pointer, and each redraw would blur
+     the whole window again. */
+  .dialog-view.stats {
+    backdrop-filter: none;
   }
 
   .backdrop {

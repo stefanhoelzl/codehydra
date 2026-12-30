@@ -800,7 +800,10 @@ time, or your own dates. Everything below covers just that:
   three times above.
 - **You and agents** per day, or per week for more than 60 days.
 - **Projects and workspaces**: the times of each. Open a project to see its
-  workspaces, deleted ones included.
+  workspaces, deleted ones included. More than 10 are grouped by the year they
+  were created in; a year with more than 10 by month, and a month with more than
+  10 by day. A workspace older than the statistics counts from the day it was
+  first recorded.
 - **Workspace lifecycle**: how many were created and deleted, how long deleted
   ones typically lived, and how much of the time workspaces were hibernated.
 

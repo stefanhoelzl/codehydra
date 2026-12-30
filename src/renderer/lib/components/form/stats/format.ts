@@ -31,26 +31,35 @@ export function dateOf(day: string): Date {
   return new Date(`${day}T00:00:00Z`);
 }
 
-function format(day: string, options: Intl.DateTimeFormatOptions): string {
-  return dateOf(day).toLocaleDateString("en-GB", { ...options, timeZone: "UTC" });
-}
+// Made once: `toLocaleDateString` makes a formatter per call, and a report
+// writes hundreds of days.
+const formatter = (options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat =>
+  new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" });
+const DAY_MONTH = formatter({ day: "numeric", month: "short" });
+const DAY_MONTH_YEAR = formatter({ day: "numeric", month: "short", year: "numeric" });
+const WEEKDAY = formatter({ weekday: "short" });
+const MONTH = formatter({ month: "short" });
+const LONG_MONTH = formatter({ month: "long" });
 
 /** `27 Dec`, with the year when asked for. */
 export function formatDay(day: string, withYear = false): string {
-  return format(day, {
-    day: "numeric",
-    month: "short",
-    ...(withYear && { year: "numeric" }),
-  });
+  return (withYear ? DAY_MONTH_YEAR : DAY_MONTH).format(dateOf(day));
 }
 
 /** `Sun 27 Dec`, with the year when asked for. */
 export function formatWeekday(day: string, withYear = false): string {
-  return `${format(day, { weekday: "short" })} ${formatDay(day, withYear)}`;
+  return `${WEEKDAY.format(dateOf(day))} ${formatDay(day, withYear)}`;
 }
 
 export function formatMonth(day: string): string {
-  return format(day, { month: "short" });
+  return MONTH.format(dateOf(day));
+}
+
+/** A year, month or day (`2026`, `2026-12`, `2026-12-27`) inside the one above it. */
+export function formatPeriod(period: string): string {
+  if (period.length === 4) return period;
+  if (period.length === 7) return LONG_MONTH.format(dateOf(`${period}-01`));
+  return formatWeekday(period);
 }
 
 /** Days since Monday, 0-6. */

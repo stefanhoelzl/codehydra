@@ -47,11 +47,23 @@ export interface StatsWorkspaceRow extends StatsTotals {
   readonly deleted: boolean;
 }
 
-export interface StatsProjectRow extends StatsTotals {
+/** Workspaces, either as they are or, when there are many, by when they were created. */
+export interface StatsWorkspaceSet {
+  /** Latest first; empty when the workspaces are not grouped. */
+  readonly groups: readonly StatsWorkspaceGroup[];
+  /** Most active first; empty when they are in `groups`. */
+  readonly workspaces: readonly StatsWorkspaceRow[];
+}
+
+/** The workspaces created in one year, month or day. */
+export interface StatsWorkspaceGroup extends StatsTotals, StatsWorkspaceSet {
+  /** `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. */
+  readonly period: string;
+}
+
+export interface StatsProjectRow extends StatsTotals, StatsWorkspaceSet {
   readonly ref: string;
   readonly name: string;
-  /** Most active first. */
-  readonly workspaces: readonly StatsWorkspaceRow[];
 }
 
 /** Workspaces created and deleted in one week. */

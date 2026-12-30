@@ -7,7 +7,7 @@
   scrolls sideways, starting at the latest day.
 -->
 <script lang="ts">
-  import type { StatsSeries, StatsTotals } from "@shared/stats-types";
+  import type { StatsBucket, StatsSeries, StatsTotals } from "@shared/stats-types";
   import {
     dateOf,
     formatBucket,
@@ -97,11 +97,11 @@
     });
     // A month is named where it starts. The first one shown is, too, unless the
     // next one's name would run into it.
+    const startsMonth = (bucket: StatsBucket): boolean => dateOf(bucket.from).getUTCDate() === 1;
+    const ahead = buckets.slice(1, 11).some(startsMonth);
     let lastX = Number.NEGATIVE_INFINITY;
     buckets.forEach((bucket, index) => {
-      const startsMonth = dateOf(bucket.from).getUTCDate() === 1;
-      const ahead = buckets.slice(1, 11).some((next) => dateOf(next.from).getUTCDate() === 1);
-      if (!startsMonth && !(index === 0 && !ahead)) return;
+      if (!startsMonth(bucket) && !(index === 0 && !ahead)) return;
       const x = DAY_LEFT + Math.floor((offset + index) / 7) * step;
       if (x - lastX <= 30) return;
       labels.push({ x, y: 10, text: formatMonth(bucket.from) });
