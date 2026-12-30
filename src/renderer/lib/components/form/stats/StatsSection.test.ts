@@ -5,7 +5,12 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/svelte";
-import type { StatsBucket, StatsReport } from "@shared/stats-types";
+import type {
+  StatsBucket,
+  StatsReport,
+  StatsWorkspaceGroup,
+  StatsWorkspaceSet,
+} from "@shared/stats-types";
 import type { StatsSectionConfig } from "../types";
 import StatsSection from "./StatsSection.svelte";
 import { formatLifetime, formatTotal, hourTicks, levelOf } from "./format";
@@ -37,6 +42,7 @@ function report(overrides: Partial<StatsReport> = {}): StatsReport {
         active: 2 * HOUR,
         agent: 3 * HOUR,
         busy: HOUR,
+        groups: [],
         workspaces: [
           {
             instance: "1",
@@ -54,6 +60,7 @@ function report(overrides: Partial<StatsReport> = {}): StatsReport {
         active: 0,
         agent: HOUR,
         busy: HOUR,
+        groups: [],
         workspaces: [],
       },
     ],
@@ -85,10 +92,10 @@ function setup(overrides: Partial<StatsSectionConfig> = {}) {
   };
   const onQuery = vi.fn();
   const onClose = vi.fn();
-  const { container } = render(StatsSection, { props: { section, onQuery, onClose } });
+  const { container, rerender } = render(StatsSection, { props: { section, onQuery, onClose } });
   const tips = (): string[] =>
     [...container.querySelectorAll(".square[data-tip]")].map((el) => el.getAttribute("data-tip")!);
-  return { container, onQuery, onClose, tips, section };
+  return { container, onQuery, onClose, tips, section, rerender };
 }
 
 describe("StatsSection", () => {
@@ -147,6 +154,59 @@ describe("StatsSection", () => {
     expect(screen.getByText("deleted")).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "app" }));
     expect(screen.queryByText("title-sync")).toBeNull();
+  });
+
+  it("unfolds a project with many workspaces by when they were created", async () => {
+    const times = { active: HOUR, agent: HOUR, busy: HOUR };
+    const row = (name: string) => ({ instance: name, name, deleted: false, ...times });
+    const group = (period: string, content: Partial<StatsWorkspaceSet>): StatsWorkspaceGroup => ({
+      period,
+      ...times,
+      groups: [],
+      workspaces: [],
+      ...content,
+    });
+    const years = [
+      group("2026", {
+        groups: [
+          group("2026-12", {
+            groups: [
+              group("2026-12-30", { workspaces: [row("today")] }),
+              group("2026-12-29", { workspaces: [row("yesterday")] }),
+            ],
+          }),
+        ],
+      }),
+      group("2025", { workspaces: [row("old")] }),
+    ];
+    const project = { ref: "p", name: "big", ...times, groups: years, workspaces: [] };
+    setup({ report: report({ projects: [project] }) });
+    const rows = (): (string | undefined)[] =>
+      [...document.querySelectorAll("tbody tr")].map((tr) =>
+        tr.querySelector("td")?.textContent?.trim()
+      );
+    expect(rows()).toEqual(["big", "2026", "2025"]);
+
+    // The only month of its year is open right away.
+    await fireEvent.click(screen.getByRole("button", { name: "2026" }));
+    expect(rows()).toEqual(["big", "2026", "December", "Wed 30 Dec", "Tue 29 Dec", "2025"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Tue 29 Dec" }));
+    expect(rows()).toContain("yesterday");
+    expect(rows()).not.toContain("today");
+  });
+
+  it("does not draw the same report again when the state is pushed", async () => {
+    const { rerender, section, tips } = setup();
+    const laidOut = vi.spyOn(Date.prototype, "getUTCDay");
+    try {
+      await rerender({ section: structuredClone(section) });
+      expect(laidOut).not.toHaveBeenCalled();
+      await rerender({ section: { ...section, report: report({ days: 400 }) } });
+      expect(laidOut).toHaveBeenCalled();
+      expect(tips()[0]).toBe("No activity\nTue 1 Dec 2026");
+    } finally {
+      laidOut.mockRestore();
+    }
   });
 
   it("says so when nothing was recorded", () => {

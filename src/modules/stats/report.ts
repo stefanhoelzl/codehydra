@@ -12,20 +12,25 @@ import type {
   StatsSeries,
   StatsTotals,
   StatsUnit,
+  StatsWorkspaceSet,
 } from "../../shared/stats-types";
-import { addDays, countDays, startOf, type DayRange } from "./days";
-import type { StatsEvent, StatsEventType, StatsWorkspace } from "./store";
+import { addDays, countDays, dayOf, startOf, type DayRange } from "./days";
+import type { StatsEventType, StatsPeriodEvent, StatsWorkspace } from "./store";
 
 /** Up to this many days, activity is shown per hour. */
 const HOURLY_DAYS = 7;
 /** Up to this many days, the bars are per day. */
 const DAILY_DAYS = 60;
+/** Up to this many workspaces are listed as they are. */
+const LISTED_WORKSPACES = 10;
+/** How much of a `YYYY-MM-DD` day names its year, its month and itself. */
+const PERIOD_LENGTHS = [4, 7, 10] as const;
 
 export interface StatsSource {
   /** The workspaces to report on; events of others are ignored. */
   readonly workspaces: readonly StatsWorkspace[];
-  /** What held when the range starts, then the range's events, oldest first. */
-  readonly events: readonly StatsEvent[];
+  /** What held when the range starts and the range's events, oldest first within each workspace. */
+  readonly events: readonly StatsPeriodEvent[];
 }
 
 interface Interval {
@@ -48,16 +53,16 @@ interface Period extends Interval {
  * lasts until `to`; one in which the number of agents changes is split there.
  */
 function periodsOf(
-  events: readonly StatsEvent[],
+  events: readonly StatsPeriodEvent[],
   start: StatsEventType,
   ends: readonly StatsEventType[],
   from: number,
   to: number
 ): readonly Period[] {
-  const open = new Map<string, StatsEvent>();
+  const open = new Map<string, StatsPeriodEvent>();
   const periods: Period[] = [];
-  const weightOf = (event: StatsEvent): number => event.agents ?? 1;
-  const add = (began: StatsEvent, ended: number): void => {
+  const weightOf = (event: StatsPeriodEvent): number => event.agents ?? 1;
+  const add = (began: StatsPeriodEvent, ended: number): void => {
     const period = {
       instance: began.instance,
       start: Math.max(began.time, from),
@@ -183,7 +188,8 @@ function seriesOf(activity: Activity, range: DayRange, unit: StatsUnit): StatsSe
 
 function projectsOf(
   workspaces: readonly StatsWorkspace[],
-  activity: Activity
+  activity: Activity,
+  grouped: boolean
 ): readonly StatsProjectRow[] {
   const active = groupByInstance(activity.active);
   const agent = groupByInstance(activity.agent);
@@ -202,19 +208,47 @@ function projectsOf(
     agent: group.flatMap((workspace) => agent.get(workspace.instance) ?? []),
   });
 
+  const rowsOf = (group: readonly StatsWorkspace[]): StatsWorkspaceSet => ({
+    groups: [],
+    workspaces: group
+      .map((workspace) => ({
+        instance: workspace.instance,
+        name: workspace.name,
+        deleted: workspace.deletedAt !== null,
+        ...totalsOf(of([workspace])),
+      }))
+      .sort(mostActive),
+  });
+
+  /** Too many to list are split by the year they were created in, then by month, then by day. */
+  const setOf = (group: readonly StatsWorkspace[], level = 0): StatsWorkspaceSet => {
+    const length = PERIOD_LENGTHS[level];
+    if (!grouped || length === undefined || group.length <= LISTED_WORKSPACES) return rowsOf(group);
+    const byPeriod = new Map<string, StatsWorkspace[]>();
+    for (const workspace of group) {
+      const period = dayOf(workspace.firstSeenAt).slice(0, length);
+      const members = byPeriod.get(period);
+      if (members === undefined) byPeriod.set(period, [workspace]);
+      else members.push(workspace);
+    }
+    return {
+      groups: [...byPeriod]
+        .sort(([a], [b]) => (a < b ? 1 : -1))
+        .map(([period, members]) => ({
+          period,
+          ...totalsOf(of(members)),
+          ...setOf(members, level + 1),
+        })),
+      workspaces: [],
+    };
+  };
+
   return [...byProject]
     .map(([ref, group]) => ({
       ref,
       name: group[0]!.projectName,
       ...totalsOf(of(group)),
-      workspaces: group
-        .map((workspace) => ({
-          instance: workspace.instance,
-          name: workspace.name,
-          deleted: workspace.deletedAt !== null,
-          ...totalsOf(of([workspace])),
-        }))
-        .sort(mostActive),
+      ...setOf(group),
     }))
     .sort(mostActive);
 }
@@ -291,12 +325,19 @@ export function barUnit(days: number): StatsUnit {
   return days <= DAILY_DAYS ? "day" : "week";
 }
 
+export interface ReportOptions {
+  /** The unit of `activity`, instead of the one that suits the range. */
+  readonly activity?: StatsUnit;
+  /** Group a project's workspaces by when they were created when there are many. */
+  readonly groupWorkspaces?: boolean;
+}
+
 /** What `source` says about the range, seen at `now`. */
 export function buildReport(
   source: StatsSource,
   range: DayRange,
   now: number,
-  units: { readonly activity?: StatsUnit } = {}
+  options: ReportOptions = {}
 ): StatsReport {
   const from = startOf(range.from);
   const end = Math.max(from, Math.min(now, startOf(addDays(range.to, 1))));
@@ -313,9 +354,9 @@ export function buildReport(
     to: range.to,
     days,
     totals: totalsOf(activity),
-    activity: seriesOf(activity, range, units.activity ?? activityUnit(days)),
+    activity: seriesOf(activity, range, options.activity ?? activityUnit(days)),
     bars: seriesOf(activity, range, barUnit(days)),
-    projects: projectsOf(source.workspaces, activity),
+    projects: projectsOf(source.workspaces, activity, options.groupWorkspaces ?? false),
     lifecycle: lifecycleOf({ workspaces: source.workspaces, events }, range, from, end),
   };
 }

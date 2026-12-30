@@ -47,7 +47,6 @@ import {
   type StatsRange,
   type StatsReport,
   type StatsTotals,
-  type StatsUnit,
 } from "../../shared/stats-types";
 import type { Unsubscribe } from "../../shared/types";
 import { parseProjectRef } from "../../utils/ref";
@@ -65,7 +64,7 @@ import {
   type DayRange,
 } from "./days";
 import { StatsRecorder } from "./recorder";
-import { activityUnit, barUnit, buildReport } from "./report";
+import { activityUnit, barUnit, buildReport, type ReportOptions } from "./report";
 import { StatsStore, type StatsWorkspace } from "./store";
 
 const SECTION_ID = "stats";
@@ -179,19 +178,11 @@ export function createStatsModule(deps: StatsModuleDeps): StatsModule {
     store: StatsStore,
     range: DayRange,
     workspaces: readonly StatsWorkspace[],
-    activity?: StatsUnit
+    options: ReportOptions
   ): StatsReport {
     const from = startOf(range.from);
-    const events = [
-      ...store.stateBefore(from),
-      ...store.eventsBetween(from, startOf(addDays(range.to, 1))),
-    ];
-    return buildReport(
-      { workspaces, events },
-      range,
-      Date.now(),
-      activity === undefined ? {} : { activity }
-    );
+    const events = store.historyOf(from, startOf(addDays(range.to, 1)));
+    return buildReport({ workspaces, events }, range, Date.now(), options);
   }
 
   /** The days a `ch stats` call asks for. */
@@ -260,7 +251,7 @@ export function createStatsModule(deps: StatsModuleDeps): StatsModule {
       const range = rangeOf(store, filter, DEFAULT_RANGE);
       const days = countDays(range.from, range.to);
       const unit = by ?? (activityUnit(days) === "hour" ? "hour" : barUnit(days));
-      const result = report(store, range, workspacesOf(store, filter), unit);
+      const result = report(store, range, workspacesOf(store, filter), { activity: unit });
       const { created, deleted, typicalLifetime, hibernated } = result.lifecycle;
       return {
         from: result.from,
@@ -349,7 +340,8 @@ export function createStatsModule(deps: StatsModuleDeps): StatsModule {
           report: report(
             store,
             range,
-            workspaces.filter((ws) => project === "" || ws.projectRef === project)
+            workspaces.filter((ws) => project === "" || ws.projectRef === project),
+            { groupWorkspaces: true }
           ),
         },
       ],

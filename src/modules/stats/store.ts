@@ -36,6 +36,17 @@ export interface StatsEvent {
   readonly agents: number | null;
 }
 
+/** What the figures need of an event. */
+export type StatsPeriodEvent = Omit<StatsEvent, "estimated">;
+
+/** With its place among events of the same time. */
+interface NumberedEvent extends StatsPeriodEvent {
+  readonly id: number;
+}
+
+const chronological = (a: NumberedEvent, b: NumberedEvent): number =>
+  a.time - b.time || a.id - b.id;
+
 export interface StatsWorkspace {
   readonly instance: string;
   readonly ref: WorkspaceRef;
@@ -64,6 +75,7 @@ const STATE_GROUPS: readonly (readonly StatsEventType[])[] = [
   ["agent.busy", "agent.idle"],
   ["workspace.hibernated", "workspace.woken", "workspace.deleted"],
 ];
+const STATE_TYPES = STATE_GROUPS.flat();
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS projects (
@@ -87,7 +99,8 @@ const SCHEMA = `
     agents INTEGER
   );
   CREATE INDEX IF NOT EXISTS events_time ON events (time);
-  CREATE INDEX IF NOT EXISTS events_type ON events (type, instance);
+  DROP INDEX IF EXISTS events_type;
+  CREATE INDEX IF NOT EXISTS events_history ON events (instance, type, time, id, agents);
   CREATE TABLE IF NOT EXISTS alive (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     time INTEGER NOT NULL
@@ -223,21 +236,79 @@ export class StatsStore {
       .map(toEvent);
   }
 
-  /** What held just before `time`: each workspace's latest event of every kind of state. */
-  stateBefore(time: number): readonly StatsEvent[] {
-    return STATE_GROUPS.flatMap((types) =>
-      this.db
-        .all(
-          `SELECT * FROM events WHERE id IN (
-             SELECT MAX(id) FROM events
-             WHERE type IN (${types.map(() => "?").join(", ")}) AND time < ?
-             GROUP BY instance
-           )`,
-          ...types,
-          time
-        )
-        .map(toEvent)
+  /**
+   * What the figures of [from, to) are made from: what held when it starts, then
+   * its events. Oldest first within each workspace, but one workspace after the
+   * other: read from the index alone, a row per workspace and type, this takes a
+   * fraction of the time a row per event does.
+   */
+  historyOf(from: number, to: number): readonly StatsPeriodEvent[] {
+    const byInstance = new Map<string, NumberedEvent[]>();
+    const add = (event: NumberedEvent): void => {
+      const events = byInstance.get(event.instance);
+      if (events === undefined) byInstance.set(event.instance, [event]);
+      else events.push(event);
+    };
+    for (const event of this.stateBefore(from)) add(event);
+    const rows = this.db.all(
+      `WITH types (type) AS (VALUES ${STATE_TYPES.map(() => "(?)").join(", ")})
+       SELECT instance, type, (
+         SELECT group_concat(time || ',' || id || ',' || ifnull(agents, 0)) FROM events
+         WHERE instance = workspaces.instance AND type = types.type AND time >= ? AND time < ?
+       ) AS history
+       FROM workspaces CROSS JOIN types`,
+      ...STATE_TYPES,
+      from,
+      to
     );
+    for (const row of rows) {
+      if (row.history === null) continue;
+      const instance = String(row.instance);
+      const type = row.type as StatsEventType;
+      const values = JSON.parse(`[${row.history}]`) as readonly number[];
+      for (let i = 0; i < values.length; i += 3) {
+        add({
+          time: values[i]!,
+          id: values[i + 1]!,
+          type,
+          instance,
+          agents: values[i + 2]! || null,
+        });
+      }
+    }
+    return [...byInstance.values()].flatMap((events) => events.sort(chronological));
+  }
+
+  /** What held just before `time`: each workspace's latest event of every kind of state. */
+  private stateBefore(time: number): readonly NumberedEvent[] {
+    // One index lookup per workspace and type, however many events there are.
+    const rows = this.db.all(
+      `WITH types (type) AS (VALUES ${STATE_TYPES.map(() => "(?)").join(", ")})
+       SELECT events.id, events.time, events.type, events.instance, events.agents
+       FROM workspaces CROSS JOIN types
+       CROSS JOIN events ON events.id = (
+         SELECT id FROM events
+         WHERE instance = workspaces.instance AND type = types.type AND time < ?
+         ORDER BY time DESC, id DESC LIMIT 1
+       )`,
+      ...STATE_TYPES,
+      time
+    );
+    const latest = new Map<string, NumberedEvent>();
+    for (const row of rows) {
+      const event: NumberedEvent = {
+        id: Number(row.id),
+        time: Number(row.time),
+        type: row.type as StatsEventType,
+        instance: String(row.instance),
+        agents: row.agents as number | null,
+      };
+      const group = STATE_GROUPS.findIndex((types) => types.includes(event.type));
+      const key = `${group} ${event.instance}`;
+      const other = latest.get(key);
+      if (other === undefined || chronological(other, event) < 0) latest.set(key, event);
+    }
+    return [...latest.values()];
   }
 
   /** When the first event happened, or null when there is none. */

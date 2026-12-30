@@ -249,6 +249,51 @@ describe("buildReport", () => {
     ]);
   });
 
+  it("groups more than 10 workspaces by when they were created, as deep as needed", () => {
+    const start = at("2026-12-27", 9);
+    const created = (date: string, count: number): StatsWorkspace[] =>
+      Array.from({ length: count }, (_, i) =>
+        workspace("app", `${date}/${i}`, { firstSeenAt: at(date, 12) })
+      );
+    // They all work at the same time, for an hour.
+    const projectOf = (workspaces: readonly StatsWorkspace[], groupWorkspaces = true) => {
+      const events = [
+        ...workspaces.map((ws) => event(start, "agent.busy", ws.instance)),
+        ...workspaces.map((ws) => event(start + HOUR, "agent.idle", ws.instance)),
+      ];
+      return buildReport({ workspaces, events }, day, NOW, { groupWorkspaces }).projects[0]!;
+    };
+
+    const ten = projectOf(created("2026-12-01", 10));
+    expect(ten.groups).toEqual([]);
+    expect(ten.workspaces).toHaveLength(10);
+
+    const many = [
+      ...created("2025-03-01", 10),
+      ...created("2026-11-05", 1),
+      ...created("2026-12-01", 11),
+      ...created("2026-12-02", 1),
+    ];
+    const { groups, workspaces } = projectOf(many);
+    expect(workspaces).toEqual([]);
+    expect(groups.map((group) => group.period)).toEqual(["2026", "2025"]);
+    // Side by side, so busy is not the sum.
+    expect(groups[0]).toMatchObject({ agent: 13 * HOUR, busy: HOUR, workspaces: [] });
+    expect(groups[1]!.groups).toEqual([]);
+    expect(groups[1]!.workspaces).toHaveLength(10);
+    const [december, november] = groups[0]!.groups;
+    expect(november).toMatchObject({ period: "2026-11", groups: [] });
+    expect(november!.workspaces).toHaveLength(1);
+    expect(december!.groups.map((group) => [group.period, group.workspaces.length])).toEqual([
+      ["2026-12-02", 1],
+      // A day is not split any further.
+      ["2026-12-01", 11],
+    ]);
+
+    // `ch stats summary` lists them all.
+    expect(projectOf(many, false)).toMatchObject({ groups: [], workspaces: { length: 23 } });
+  });
+
   it("ignores events of workspaces that are filtered out", () => {
     const report = buildReport(
       {
