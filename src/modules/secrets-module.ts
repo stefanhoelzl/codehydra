@@ -26,7 +26,12 @@
  * poll, a deletion's hooks. Callers that run several scripts for one occasion
  * pass a `share` object (the open's intent) and get one resolution between
  * them, dropped with that object. While a manager runs for a workspace's open
- * or deletion, the loading or deletion panel offers to cancel it.
+ * or deletion, the loading or deletion panel offers to cancel it; the runs of
+ * background opens share one sidebar card (RunningHook.group).
+ *
+ * Of several resolutions at once the first runs alone and the others wait: it
+ * may have to unlock the manager, and one prompt (or one failure) is enough.
+ * When it works, the others run in parallel; when it fails, they do not run.
  *
  * Without an `origin` remote there is no repository to resolve for: neither
  * the variables nor any secrets, and no error. Any failure of the manager —
@@ -236,6 +241,13 @@ class SecretsFailure extends Error {
   }
 }
 
+/** A manager's command line, ready to start. */
+interface ManagerLaunch {
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+}
+
 /** The breaker: the manager failed for this command line and is not run again. */
 interface Tripped {
   readonly line: string;
@@ -294,6 +306,10 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
   const shared = new WeakMap<object, Promise<SecretsResult>>();
   /** Set by a failure, cleared by a retry that works; a new command line ignores it. */
   let tripped: Tripped | undefined;
+  /** Resolutions running the manager or waiting for their turn. */
+  let inTurn = 0;
+  /** The first of them while it runs alone: settles when it is done, never rejects. */
+  let firstRun: Promise<void> | undefined;
   /** Open workspaces without their secrets, each marked in the sidebar. */
   const missing = new Map<WorkspaceRef, Missing>();
   /** Workspaces whose retry is running. */
@@ -333,21 +349,18 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
     return platform === "win32" ? name.toUpperCase() : name;
   }
 
-  /**
-   * Wait for the manager, at most `timeoutMs`, or until `signal` aborts; a
-   * manager still running then is killed.
-   */
-  async function waitForManager(
-    proc: ReturnType<ProcessRunner["run"]>,
-    timeoutMs: number,
+  /** Wait for `work`, at most `timeoutMs` (absent: no limit), or until `signal` aborts. */
+  async function waitFor<T>(
+    work: Promise<T>,
+    timeoutMs: number | undefined,
     signal: AbortSignal
-  ): Promise<ProcessResult | "timed out" | "canceled"> {
+  ): Promise<T | "timed out" | "canceled"> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
     const outcome = await Promise.race([
-      proc.wait(),
+      work,
       new Promise<"timed out">((resolve) => {
-        timer = setTimeout(() => resolve("timed out"), timeoutMs);
+        if (timeoutMs !== undefined) timer = setTimeout(() => resolve("timed out"), timeoutMs);
       }),
       new Promise<"canceled">((resolve) => {
         onAbort = (): void => resolve("canceled");
@@ -357,17 +370,11 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
     ]);
     clearTimeout(timer);
     if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
-    if (typeof outcome === "string") await proc.kill(KILL_TIMEOUT_MS, KILL_TIMEOUT_MS);
     return outcome;
   }
 
-  /** Run the manager; the variables it injected. Throws SecretsFailure. */
-  async function runManager(
-    line: string,
-    target: SecretsTarget,
-    variables: Record<string, string>,
-    timeoutMs: number
-  ): Promise<Record<string, string>> {
+  /** The process a command line stands for. Throws SecretsFailure. */
+  function managerLaunch(line: string, variables: Record<string, string>): ManagerLaunch {
     const env: NodeJS.ProcessEnv = {
       ...prependPath(baseEnv(), deps.binDir.toNative(), platform),
       ...variables,
@@ -385,15 +392,17 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
     if (executable === undefined) {
       throw new SecretsFailure("the command line is empty", "empty command line");
     }
+    return { executable, args: rest, env };
+  }
 
-    const proc = deps.processRunner.run(
-      executable,
-      [...rest, deps.selfExecutable, "-e", PRINT_ENV_SCRIPT],
-      // The command line is the user's and its output is the secrets: never
-      // logged. Empty input closes stdin, so a prompt fails instead of waiting.
-      { cwd: target.cwd, env, input: "", redactBy: `secrets manager (${executable})` }
-    );
-
+  /**
+   * Offer to cancel the manager for a workspace's open or deletion, from when
+   * it is due (it may wait its turn first) until `done`.
+   */
+  function offerCancel(
+    target: SecretsTarget,
+    executable: string
+  ): { readonly signal: AbortSignal; readonly done: () => void } {
     const controller = new AbortController();
     const workspace = target.workspace;
     const untrack =
@@ -402,16 +411,35 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
             workspaceRef: workspace.ref,
             workspaceName: workspace.name,
             entry: `password manager (${executable})`,
+            group: `Loading secrets (${executable})`,
             phase: workspace.phase,
             cancel: () => controller.abort(),
           })
         : undefined;
-    let result: Awaited<ReturnType<typeof waitForManager>>;
-    try {
-      result = await waitForManager(proc, timeoutMs, controller.signal);
-    } finally {
-      untrack?.();
-    }
+    return { signal: controller.signal, done: () => untrack?.() };
+  }
+
+  /** Run the manager; the variables it injected. Throws SecretsFailure. */
+  async function runManager(
+    { executable, args, env }: ManagerLaunch,
+    target: SecretsTarget,
+    timeoutMs: number,
+    signal: AbortSignal
+  ): Promise<Record<string, string>> {
+    const proc = deps.processRunner.run(
+      executable,
+      [...args, deps.selfExecutable, "-e", PRINT_ENV_SCRIPT],
+      // The command line is the user's and its output is the secrets: never
+      // logged. Empty input closes stdin, so a prompt fails instead of waiting.
+      { cwd: target.cwd, env, input: "", redactBy: `secrets manager (${executable})` }
+    );
+
+    const result: ProcessResult | "timed out" | "canceled" = await waitFor(
+      proc.wait(),
+      timeoutMs,
+      signal
+    );
+    if (typeof result === "string") await proc.kill(KILL_TIMEOUT_MS, KILL_TIMEOUT_MS);
 
     if (result === "timed out") {
       throw new SecretsFailure(
@@ -505,13 +533,52 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
       }
     }
     if (tripped?.line === line) return { env: variables, missing: tripped.reason };
+    return runInTurn(line, target, variables, options?.timeoutMs);
+  }
 
+  /**
+   * Run the manager for a resolution: alone when no other is under way, else
+   * once the one running alone is done, and only if that one did not fail.
+   * `timeoutMs` (default: the manager's own limit, from its start) includes
+   * the wait.
+   */
+  async function runInTurn(
+    line: string,
+    target: SecretsTarget,
+    variables: Record<string, string>,
+    timeoutMs: number | undefined
+  ): Promise<SecretsResult> {
+    const startedAt = Date.now();
+    let cancelOffer: ReturnType<typeof offerCancel> | undefined;
+    let endFirstRun: (() => void) | undefined;
+    if (inTurn === 0) {
+      firstRun = new Promise((resolve) => {
+        endFirstRun = resolve;
+      });
+    }
+    const waitsFor = endFirstRun === undefined ? firstRun : undefined;
+    inTurn++;
     try {
+      const launch = managerLaunch(line, variables);
+      cancelOffer = offerCancel(target, launch.executable);
+      const { signal } = cancelOffer;
+      if (waitsFor !== undefined) {
+        const waited = await waitFor(waitsFor, timeoutMs, signal);
+        if (waited === "canceled") throw new SecretsFailure("canceled", "canceled");
+        if (tripped?.line === line) return { env: variables, missing: tripped.reason };
+        if (waited === "timed out") {
+          // The manager did not fail for this one, it never ran: no breaker.
+          logger.debug("Secrets not loaded: no time left after waiting", { for: target.label });
+          return { env: variables, missing: "another run of the password manager took too long" };
+        }
+      }
       const secrets = await runManager(
-        line,
+        launch,
         target,
-        variables,
-        options?.timeoutMs ?? defaultTimeoutMs
+        timeoutMs === undefined
+          ? defaultTimeoutMs
+          : Math.max(1, timeoutMs - (Date.now() - startedAt)),
+        signal
       );
       remember(line);
       logger.debug("Secrets loaded", { for: target.label, count: Object.keys(secrets).length });
@@ -520,6 +587,14 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
       if (!(error instanceof SecretsFailure)) throw error;
       failed(line, target, error);
       return { env: variables, missing: error.message };
+    } finally {
+      cancelOffer?.done();
+      inTurn--;
+      if (endFirstRun !== undefined) {
+        // After `failed`, so those waiting see the breaker.
+        firstRun = undefined;
+        endFirstRun();
+      }
     }
   }
 
@@ -581,7 +656,13 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
       }
       let secretsEnv: Record<string, string>;
       try {
-        secretsEnv = await runManager(line, target, variables, defaultTimeoutMs);
+        const launch = managerLaunch(line, variables);
+        const { signal, done } = offerCancel(target, launch.executable);
+        try {
+          secretsEnv = await runManager(launch, target, defaultTimeoutMs, signal);
+        } finally {
+          done();
+        }
       } catch (error) {
         if (!(error instanceof SecretsFailure)) throw error;
         logger.warn("Secrets could not be loaded", { for: target.label, status: error.status });

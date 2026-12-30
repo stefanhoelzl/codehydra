@@ -14,7 +14,7 @@
  *   presenter, so a shared bug cannot hide in both.
  */
 
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { createMockDispatcher } from "../../intents/lib/dispatcher.test-utils";
 import { createMockConfig } from "../../boundaries/platform/config.test-utils";
 import {
@@ -4988,6 +4988,42 @@ describe("PresentationModule - running repository hooks", () => {
     expect(cancelA).toHaveBeenCalledTimes(1);
   });
 
+  /** A password manager run: hooks of one group. */
+  function secretsRun(workspaceName: string, cancel: () => void = vi.fn()) {
+    return {
+      ...openHook(workspaceName, cancel),
+      entry: "password manager (op)",
+      group: "Loading secrets (op)",
+    };
+  }
+
+  it("gives a group of hooks one row and one Cancel on the startup screen", async () => {
+    const deps = createDeps();
+    const module = createPresentationModule(deps);
+    connect(deps);
+    await module.hooks![APP_START_OPERATION_ID]!.start!.handler({
+      intent: { type: "app:start", payload: {} },
+    } as never);
+
+    const cancels = ["a", "b", "c", "d"].map((name) => {
+      const cancel = vi.fn();
+      module.trackRunningHook(secretsRun(name, cancel));
+      return cancel;
+    });
+    await flush();
+
+    expect(currentSystemDialog(deps).config.sections[0]).toMatchObject({
+      items: [
+        { id: "status" },
+        { label: "Loading secrets (op): a, b and 2 more", status: "running" },
+      ],
+    });
+    expect(cancelButtons(deps)).toEqual([["cancel-group:Loading secrets (op)", "Cancel"]]);
+
+    click(deps, "cancel-group:Loading secrets (op)");
+    for (const cancel of cancels) expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   it("offers Cancel on the loading panel of the workspace being created", async () => {
     const deps = createDeps();
     const module = await startModule(deps);
@@ -5072,6 +5108,83 @@ describe("PresentationModule - running repository hooks", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    describe("of a group", () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      async function started() {
+        const deps = createDeps();
+        const module = createPresentationModule(deps);
+        connect(deps);
+        await emit(module, EVENT_APP_STARTED, {});
+        return { deps, module };
+      }
+
+      it("shares one notification, which outlives a gap between hooks", async () => {
+        const { deps, module } = await started();
+        const untrackA = module.trackRunningHook(secretsRun("a"));
+        await vi.advanceTimersByTimeAsync(1500);
+        const untrackB = module.trackRunningHook(secretsRun("b"));
+        await vi.advanceTimersByTimeAsync(0);
+
+        const [card, ...others] = notificationCards(deps);
+        expect(others).toEqual([]);
+        expect(card?.config).toEqual({
+          type: "spinner",
+          title: "Loading secrets (op)",
+          message: "a, b",
+          actions: [{ id: "cancel", label: "Cancel", variant: "secondary" }],
+        });
+
+        untrackA();
+        untrackB();
+        await vi.advanceTimersByTimeAsync(1900);
+        const untrackC = module.trackRunningHook(secretsRun("c"));
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(notificationCards(deps)).toMatchObject([{ id: card!.id, config: { message: "c" } }]);
+
+        untrackC();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(notificationCards(deps)).toEqual([]);
+      });
+
+      it("cancels every hook of the group, and does not come back for them", async () => {
+        const { deps, module } = await started();
+        const cancels = [vi.fn(), vi.fn()];
+        module.trackRunningHook(secretsRun("a", cancels[0]));
+        module.trackRunningHook(secretsRun("b", cancels[1]));
+        await vi.advanceTimersByTimeAsync(1500);
+
+        emitUiEvent(deps, {
+          kind: "notification-event",
+          notificationId: notificationCards(deps)[0]!.id,
+          actionId: "cancel",
+        });
+        await vi.advanceTimersByTimeAsync(3000);
+
+        for (const cancel of cancels) expect(cancel).toHaveBeenCalledTimes(1);
+        expect(notificationCards(deps)).toEqual([]);
+      });
+
+      it("shows no notification while its only hook is on the loading panel", async () => {
+        const { deps, module } = await started();
+        const feat = makeWorkspace("feat", { metadata: { hibernated: "true" } });
+        await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([feat]) });
+        module.trackRunningHook(secretsRun("feat"));
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(notificationCards(deps)).toHaveLength(1);
+
+        await emit(module, EVENT_WORKSPACE_SWITCHED, switchedPayload(feat));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(notificationCards(deps)).toEqual([]);
+        expect(cancelButtons(deps)).toEqual([["cancel-hook:0", "Cancel"]]);
+      });
     });
 
     it("trades its notification for the loading panel when its workspace becomes active", async () => {

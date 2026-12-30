@@ -237,7 +237,7 @@ export function createPollModule(deps: PollModuleDeps): PollModule {
 
   async function runJob(job: PollJob): Promise<PollRun> {
     // The secrets are fetched within the job's time, so `poll.timeout` covers
-    // the manager too, and only this job waits on it.
+    // the manager too, and any wait for another run of it.
     const timeoutMs = job.timeoutMs ?? timeout.get() * 1000;
     const started = now();
     let env = job.env;

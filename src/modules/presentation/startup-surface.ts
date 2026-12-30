@@ -50,7 +50,7 @@ import type {
 import type { WorkspaceRef } from "../../intents/contract";
 import { getErrorMessage } from "../../shared/error-utils";
 import type { DialogHandle, DialogManager } from "./sessions";
-import type { RunningHook, RunningHooks } from "./running-hooks";
+import { workspaceNames, type RunningHook, type RunningHooks } from "./running-hooks";
 import type { PresentationModel, RowEntry } from "./view-model";
 import {
   isIntent,
@@ -86,6 +86,8 @@ const SETUP_ROW_IDS = ["vscode", "agent", "setup"] as const;
 
 /** Action-id prefix of a running hook's Cancel button on the loading surface. */
 const CANCEL_HOOK_ACTION = "cancel-hook:";
+/** Action-id prefix of the Cancel for all hooks of a group (RunningHook.group). */
+const CANCEL_GROUP_ACTION = "cancel-group:";
 /** Action ids of the failed-open panel's buttons. */
 const RETRY_OPEN_ACTION = "retry-open";
 const DELETE_FAILED_ACTION = "delete-failed-open";
@@ -102,13 +104,39 @@ function spinnerConfig(label: string): DialogConfig {
 /**
  * The loading surface: the spinner, plus a row and a Cancel for each running
  * hook it covers. `named` adds the workspace to each row, for the startup
- * screen, which stands for every workspace at once.
+ * screen, which stands for every workspace at once; there the hooks of a group
+ * share a row and a Cancel.
  */
 function loadingConfig(hooks: Array<[number, RunningHook]>, named: boolean): DialogConfig {
   const base = spinnerConfig("Loading workspace...");
   if (hooks.length === 0) return base;
-  const label = (hook: RunningHook): string =>
-    named ? `${hook.entry} (${hook.workspaceName})` : hook.entry;
+  const rows: Array<{ id: string; label: string; action: string; cancel: string; title: string }> =
+    [];
+  const groups = new Set<string>();
+  for (const [id, hook] of hooks) {
+    const { group } = hook;
+    if (named && group !== undefined) {
+      if (groups.has(group)) continue;
+      groups.add(group);
+      const members = hooks.map(([, other]) => other).filter((other) => other.group === group);
+      rows.push({
+        id: `group-${group}`,
+        label: `${group}: ${workspaceNames(members)}`,
+        action: `${CANCEL_GROUP_ACTION}${group}`,
+        cancel: `Cancel "${group}"`,
+        title: "Stop it for all these workspaces. They open without what it would have set up.",
+      });
+      continue;
+    }
+    const label = named ? `${hook.entry} (${hook.workspaceName})` : hook.entry;
+    rows.push({
+      id: `hook-${id}`,
+      label: `Running ${label}`,
+      action: `${CANCEL_HOOK_ACTION}${id}`,
+      cancel: `Cancel ${label}`,
+      title: "Stop the plugin hook. The workspace opens without what it would have set up.",
+    });
+  }
   return {
     sections: [
       {
@@ -116,21 +144,17 @@ function loadingConfig(hooks: Array<[number, RunningHook]>, named: boolean): Dia
         style: "spinner",
         items: [
           { id: "status", label: "Loading workspace...", status: "running" },
-          ...hooks.map(([id, hook]) => ({
-            id: `hook-${id}`,
-            label: `Running ${label(hook)}`,
-            status: "running" as const,
-          })),
+          ...rows.map(({ id, label }) => ({ id, label, status: "running" as const })),
         ],
       },
       {
         type: "group",
-        items: hooks.map(([id, hook]) => ({
+        items: rows.map(({ action, cancel, title }) => ({
           type: "button" as const,
-          id: `${CANCEL_HOOK_ACTION}${id}`,
-          label: hooks.length === 1 ? "Cancel" : `Cancel ${label(hook)}`,
+          id: action,
+          label: rows.length === 1 ? "Cancel" : cancel,
           variant: "secondary" as const,
-          title: "Stop the plugin hook. The workspace opens without what it would have set up.",
+          title,
         })),
       },
     ],
@@ -229,7 +253,7 @@ function agentConfig(options: AgentSelectionHookContext["availableAgents"]): Dia
 export interface StartupSurfaceDeps {
   readonly dialogs: Pick<DialogManager, "open">;
   readonly model: PresentationModel;
-  readonly runningHooks: Pick<RunningHooks, "openHooks" | "cancel">;
+  readonly runningHooks: Pick<RunningHooks, "openHooks" | "cancel" | "cancelGroup">;
   readonly dispatcher: Pick<IDispatcher, "dispatch">;
   readonly logger: Logger;
   readonly scheduleUpdate: () => void;
@@ -368,6 +392,10 @@ export function createStartupSurface(deps: StartupSurfaceDeps): StartupSurface {
   function handleSystemAction(event: DialogActionEvent): void {
     if (event.actionId.startsWith(CANCEL_HOOK_ACTION)) {
       deps.runningHooks.cancel(Number(event.actionId.slice(CANCEL_HOOK_ACTION.length)));
+      return;
+    }
+    if (event.actionId.startsWith(CANCEL_GROUP_ACTION)) {
+      deps.runningHooks.cancelGroup(event.actionId.slice(CANCEL_GROUP_ACTION.length));
       return;
     }
     switch (event.actionId) {
