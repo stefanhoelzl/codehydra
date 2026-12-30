@@ -94,7 +94,7 @@ Default `60` · `poll-module.ts`. Seconds between the **end** of one poll (`poll
 
 #### `poll.timeout`
 
-Default `30` · `poll-module.ts`. Seconds a poll script (automation, wakeup script) may run before it is killed; a job may set its own. Minimum 1.
+Default `30` · `poll-module.ts`. Seconds a poll script (automation, wakeup script) may run before it is killed, a temporary failure like exit 75; a job may set its own. Minimum 1.
 
 #### `secrets.command`
 

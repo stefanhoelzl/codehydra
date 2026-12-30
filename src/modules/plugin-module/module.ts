@@ -1672,7 +1672,7 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
 
   /** When each automation with a schedule last ran since the app started, by id. */
   const lastRuns = new Map<string, number>();
-  /** What `lastRuns` held before this tick made a job due, to undo for a skipped run. */
+  /** What `lastRuns` held before this tick made a job due, to undo for a run that does not count. */
   const runBefore = new Map<string, number | undefined>();
 
   /**
@@ -1709,10 +1709,12 @@ export function createPluginModule(deps: PluginModuleDeps): PluginModule {
   /** Act on what an automation printed; what went wrong is the poll module's to announce. */
   async function automationResult(
     job: PollJob,
-    run: Pick<PollRun, "status" | "stdout" | "failure">
+    run: Pick<PollRun, "status" | "stdout" | "failure" | "temporary">
   ): Promise<readonly string[]> {
-    if (run.status === "skipped") {
-      // Its secrets are missing, so it did not run: still due.
+    if (run.status === "skipped" || run.temporary) {
+      // Its secrets are missing, so it did not run, or it failed temporarily
+      // (exit 75, a timeout): still due, so the next poll runs it, not its
+      // next interval.
       if (runBefore.has(job.id)) {
         const before = runBefore.get(job.id);
         if (before === undefined) lastRuns.delete(job.id);

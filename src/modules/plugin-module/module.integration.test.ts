@@ -2304,6 +2304,57 @@ describe("schedule", () => {
     expect(setup.cards.notifications.every((card) => !card.closed)).toBe(true);
   });
 
+  it("tries again at the next poll after exit 75, and waits its interval once it ran", async () => {
+    const outcomes: Record<string, { exitCode?: number; stdout?: string }> = {
+      list: { exitCode: 75 },
+    };
+    const setup = createTestSetup({ local: { "n.yaml": scheduled("hourly") }, outcomes });
+    await setup.tick();
+    expect(setup.module.api.errors()).toHaveLength(1);
+
+    // The network is back a minute later.
+    outcomes["list"] = { stdout: "[]" };
+    setup.now += 60_000;
+    await setup.tick();
+    expect(setup.ran).toEqual(["list", "list"]);
+    expect(setup.module.api.errors()).toEqual([]);
+
+    // An hour on it fails once more: a new failure, not an hour-old one.
+    outcomes["list"] = { exitCode: 75 };
+    setup.now += HOUR - 1000;
+    await setup.tick();
+    expect(setup.ran).toHaveLength(2);
+    setup.now += 1000;
+    await setup.tick();
+    expect(setup.ran).toHaveLength(3);
+    expect(setup.notifications.filter((n) => n.title === "Plugin failed")).toEqual([]);
+  });
+
+  it("tries again at the next poll after a timeout", async () => {
+    // setImmediate stays real: the mocks settle on it.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const outcomes: Record<string, { hangs?: boolean; stdout?: string }> = {
+        list: { hangs: true },
+      };
+      const setup = createTestSetup({ local: { "n.yaml": scheduled("hourly") }, outcomes });
+      const hanging = setup.tick();
+      await vi.waitFor(() => expect(setup.ran).toEqual(["list"]));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await hanging;
+      expect(setup.module.api.errors()).toHaveLength(1);
+      expect(setup.notifications.filter((n) => n.title === "Plugin failed")).toEqual([]);
+
+      outcomes["list"] = { stdout: "[]" };
+      setup.now += 60_000;
+      await setup.tick();
+      expect(setup.ran).toEqual(["list", "list"]);
+      expect(setup.module.api.errors()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lists when it runs next: now until it has run, then a wait after", async () => {
     const setup = createTestSetup({ local: { "n.yaml": scheduled("hourly") }, outcomes: OK });
     const nextRun = async (): Promise<string | undefined> =>

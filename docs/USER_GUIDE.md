@@ -527,10 +527,11 @@ ch ws hibernate --wakeup 'gh pr checks 12 >/dev/null && echo "{\"action\":\"wake
 - **Any wake clears it** — the script's own, yours, an automation's. It is
   one-shot, so a condition that is still true cannot wake the workspace again
   the moment you hibernate it.
-- **Failures** — an exit other than 0 (or 75, a temporary failure) or output
-  that is not one of the above never wakes the workspace; it raises **Wakeup
-  script failed**, once per distinct message, with an **Open log** button, and
-  the script runs again next poll. The notification closes by itself once a
+- **Failures** — an exit other than 0 or output that is not one of the above
+  never wakes the workspace; it raises **Wakeup script failed**, once per
+  distinct message, with an **Open log** button, and the script runs again next
+  poll. Exit 75 or a timeout is a temporary failure: it raises the notification
+  only once it has persisted for 10 minutes. The notification closes by itself once a
   run succeeds or the workspace is woken. `ch ws wakeup show` lists the failure with its run log, kept under
   `<data directory>/logs/wakeup/`.
 - A hibernated workspace with a wakeup script is **automated**: the sidebar
@@ -1686,9 +1687,9 @@ wait ends). The same poll runs
 [wakeup scripts](#wakeup-scripts). Every automation runs each poll, all at
 once, and each one's items are acted on as soon as its script ends. The script
 gets `{}` on stdin and is killed after `poll.timeout` seconds (default 30). A
-failed or timed-out script, or output that is not a JSON array, skips that
-automation for the poll and raises **Plugin failed**. Exit 75 (`EX_TEMPFAIL`)
-marks a temporary failure: the poll is skipped, and **Plugin failed** is raised
+failed script, or output that is not a JSON array, skips that automation for the
+poll and raises **Plugin failed**. A timeout, or exit 75 (`EX_TEMPFAIL`), is a
+temporary failure, such as no network yet: the script runs again at the next poll, whatever its [schedule](#schedules), and **Plugin failed** is raised
 only once it has persisted for 10 minutes. A failure is forgotten once the
 automation runs cleanly again, or is removed.
 
@@ -1725,6 +1726,9 @@ automations:
   first poll after it wakes, and one due while CodeHydra was closed at the first
   poll after it starts. The cost is that a restart runs a `daily` (or
   `yearly`) automation early.
+- **A temporary failure does not count as a run:** after a timeout or
+  exit 75 the automation runs again at the next poll, and its wait starts once
+  a run ends any other way.
 - **One run, however long it waited:** after a week asleep, a `daily`
   automation runs once, not seven times.
 - **Disabling it does not reset the wait:** enabled again, it runs when its
