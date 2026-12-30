@@ -298,7 +298,7 @@ describe("a prompt-suggestion fork while a background sub-agent runs (TUI)", () 
 describe("a session's title (TUI)", () => {
   // Claude names an interactive session during its first turn — `claude -p`
   // never does — and writes the name into the transcript, where the bridge
-  // reads it once the turn ends. The one assertion here not on status: what
+  // reads it once the turn ends, or shortly after. The one assertion here not on status: what
   // drifts is the transcript's line format, and only the title shows it.
   let run: ScenarioRun;
   beforeAll(async () => {

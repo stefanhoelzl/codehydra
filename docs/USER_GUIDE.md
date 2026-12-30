@@ -2151,8 +2151,9 @@ it brings the agent's back.
 The agent's title follows the session: a `/rename` shows from the end of the
 agent's turn, and a new session (Claude Code's `/clear` or `/resume`, a
 restart) keeps showing the previous title until it has its own. Claude Code's
-title is read from the session's transcript at the end of each turn. CodeHydra
-never sends a title to the agent.
+title is read from the session's transcript at the end of each turn; while the
+session has none yet, CodeHydra keeps looking for up to 30 seconds after the
+turn. CodeHydra never sends a title to the agent.
 
 To show only titles you set, turn `agent.use-title` off (settings dialog, group
 **agent**). The `agent-title` is still kept up to date, so turning it back on

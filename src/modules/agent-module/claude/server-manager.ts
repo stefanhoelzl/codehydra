@@ -333,7 +333,20 @@ export interface TranscriptTracking {
   aiTitle: string | undefined;
   /** The read in flight, if any: reads of one transcript run one at a time. */
   reading: Promise<void>;
+  /** How many more times to look for a title not written yet; a turn's end refills it. */
+  recheckAttemptsLeft: number;
+  /** The next such look, if one is due. */
+  recheckTimer?: ReturnType<typeof setTimeout>;
 }
+
+/**
+ * Claude generates a session's title beside its first turn, so a short turn can
+ * end before the title is in the transcript, and no hook tells when it is.
+ * While a session has none, its transcript is read again this often after a
+ * turn's end, this many times (30s in all).
+ */
+const TITLE_RECHECK_INTERVAL_MS = 500;
+const TITLE_RECHECK_ATTEMPTS = 60;
 
 /**
  * How far back from its end a transcript is first read. A resumed session's
@@ -523,6 +536,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
 
     // Remove workspace
     clearTimeout(state.startupTimer);
+    clearTimeout(state.transcript?.recheckTimer);
     this.workspaces.delete(workspaceRef);
     this.inboxWaiters.notify();
 
@@ -1080,9 +1094,12 @@ export class ClaudeCodeServerManager implements AgentServerManager {
 
     // A session's titles are in its transcript: read where a session starts
     // (a resumed one has its title already) and where each turn ends (a new
-    // one gets it during its first turn). Stop is the main agent's alone.
+    // one gets it during its first turn, or shortly after a short one). Stop is
+    // the main agent's alone.
     if ((hookName === "SessionStart" || hookName === "Stop") && payload.transcript_path) {
-      this.readTranscriptTitle(workspaceRef, state, payload.transcript_path);
+      const transcript = this.trackTranscript(state, payload.transcript_path);
+      if (hookName === "Stop") transcript.recheckAttemptsLeft = TITLE_RECHECK_ATTEMPTS;
+      this.queueTranscriptRead(workspaceRef, transcript);
     }
 
     // Track the session's inbox: announced by SessionStart (every start,
@@ -1193,29 +1210,47 @@ export class ClaudeCodeServerManager implements AgentServerManager {
   }
 
   /**
-   * Queue a read of the session's transcript for its titles. A transcript
-   * other than the one tracked (a new session: `/clear`, `/resume`, a restart)
-   * starts over from its tail; the title already reported stands until the
-   * new session has one.
+   * The tracking of the session's transcript. A transcript other than the one
+   * tracked (a new session: `/clear`, `/resume`, a restart) starts over from
+   * its tail; the title already reported stands until the new session has one.
    */
-  private readTranscriptTitle(
-    workspaceRef: WorkspaceRef,
-    state: WorkspaceState,
-    transcriptPath: string
-  ): void {
+  private trackTranscript(state: WorkspaceState, transcriptPath: string): TranscriptTracking {
     if (state.transcript?.path !== transcriptPath) {
+      clearTimeout(state.transcript?.recheckTimer);
       state.transcript = {
         path: transcriptPath,
         offset: undefined,
         customTitle: undefined,
         aiTitle: undefined,
         reading: Promise.resolve(),
+        recheckAttemptsLeft: 0,
       };
     }
-    const transcript = state.transcript;
-    transcript.reading = transcript.reading.then(() =>
-      this.readTranscriptChunks(workspaceRef, transcript)
-    );
+    return state.transcript;
+  }
+
+  /** Queue a read of a transcript for its titles, and look again later if it has none yet. */
+  private queueTranscriptRead(workspaceRef: WorkspaceRef, transcript: TranscriptTracking): void {
+    transcript.reading = transcript.reading.then(async () => {
+      await this.readTranscriptChunks(workspaceRef, transcript);
+      this.scheduleTitleRecheck(workspaceRef, transcript);
+    });
+  }
+
+  /**
+   * Read the transcript again shortly, while its session has no title and
+   * attempts are left (see {@link TITLE_RECHECK_INTERVAL_MS}).
+   */
+  private scheduleTitleRecheck(workspaceRef: WorkspaceRef, transcript: TranscriptTracking): void {
+    clearTimeout(transcript.recheckTimer);
+    // The workspace may be gone, or on another session, by now.
+    if (this.workspaces.get(workspaceRef)?.transcript !== transcript) return;
+    if (sessionTitle(transcript.customTitle, transcript.aiTitle) !== undefined) return;
+    if (transcript.recheckAttemptsLeft === 0) return;
+    transcript.recheckTimer = setTimeout(() => {
+      transcript.recheckAttemptsLeft--;
+      this.queueTranscriptRead(workspaceRef, transcript);
+    }, TITLE_RECHECK_INTERVAL_MS);
   }
 
   /**

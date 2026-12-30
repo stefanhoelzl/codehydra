@@ -464,6 +464,90 @@ describe("ClaudeCodeServerManager integration", () => {
 
       await vi.waitFor(() => expect(titles).toEqual(["Session title query"]));
     });
+
+    describe("not written yet when the turn ends", () => {
+      /** Longer than the bridge keeps looking for a title. */
+      const PAST_RECHECKS_MS = 60_000;
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      /** End a turn whose transcript has no title, and wait until it was read. */
+      async function endUntitledTurn(port: number): Promise<{ reads: () => number }> {
+        await append(TRANSCRIPT, message("a short turn"));
+        const stat = vi.spyOn(mockFileSystem, "stat");
+        await hook(port, "Stop");
+        await vi.waitFor(() => expect(stat).toHaveBeenCalled());
+        return { reads: () => stat.mock.calls.length };
+      }
+
+      it("is reported once Claude writes it, without another hook", async () => {
+        const { port, titles } = await startTitles();
+        await endUntitledTurn(port);
+        await append(TRANSCRIPT, aiTitle("Late title"));
+
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(titles).toEqual(["Late title"]);
+      });
+
+      it("is not looked for any more once it is found", async () => {
+        const { port, titles } = await startTitles();
+        const { reads } = await endUntitledTurn(port);
+        await append(TRANSCRIPT, aiTitle("Late title"));
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(titles).toEqual(["Late title"]);
+        const found = reads();
+
+        await vi.advanceTimersByTimeAsync(PAST_RECHECKS_MS);
+
+        expect(reads()).toBe(found);
+      });
+
+      it("is given up on after a while, until the next turn ends", async () => {
+        const { port, titles } = await startTitles();
+        const { reads } = await endUntitledTurn(port);
+        await vi.advanceTimersByTimeAsync(PAST_RECHECKS_MS);
+        const givenUp = reads();
+        expect(givenUp).toBeGreaterThan(1);
+        await append(TRANSCRIPT, aiTitle("Late title"));
+        await vi.advanceTimersByTimeAsync(PAST_RECHECKS_MS);
+        expect(reads()).toBe(givenUp);
+        expect(titles).toEqual([]);
+
+        await hook(port, "Stop");
+
+        await vi.waitFor(() => expect(titles).toEqual(["Late title"]));
+      });
+
+      it("is not looked for once a new session has started", async () => {
+        const { port, titles } = await startTitles();
+        await endUntitledTurn(port);
+        await append(OTHER_TRANSCRIPT, message("something else"));
+        await hook(port, "SessionStart", OTHER_TRANSCRIPT);
+        await append(TRANSCRIPT, aiTitle("Late title"));
+
+        await vi.advanceTimersByTimeAsync(PAST_RECHECKS_MS);
+
+        expect(titles).toEqual([]);
+      });
+
+      it("is not looked for once the workspace is closed", async () => {
+        const { port } = await startTitles();
+        const { reads } = await endUntitledTurn(port);
+        await serverManager.stopServer(FEATURE_A);
+        const closed = reads();
+
+        await vi.advanceTimersByTimeAsync(PAST_RECHECKS_MS);
+
+        expect(reads()).toBe(closed);
+      });
+    });
   });
 
   describe("callback wiring", () => {
