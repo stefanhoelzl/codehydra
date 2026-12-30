@@ -678,6 +678,7 @@ const secretsModule = createSecretsModule({
   logger: loggingService.createLogger("secrets"),
   // Run as Node (ELECTRON_RUN_AS_NODE) to print the environment it was given.
   selfExecutable: process.execPath,
+  binDir: pathProvider.dataPath("bin"),
 });
 
 // Owns the transient per-workspace facts contributed to workspace:resolve:

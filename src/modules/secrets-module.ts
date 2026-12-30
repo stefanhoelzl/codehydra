@@ -16,6 +16,11 @@
  * conceal them here. The manager gets no stdin: a prompt fails at once
  * instead of waiting for an answer nobody gives.
  *
+ * The manager can call `ch`: like a script, it runs with CodeHydra's bin
+ * directory first on PATH. A PATH it changed is not taken, though: launchers
+ * such as `uvx` put their own folder on it, and it would replace the
+ * workspace's PATH.
+ *
  * Nothing is cached: every caller resolves afresh — a workspace open (also a
  * wake and the reopen at startup), every automation run, every wakeup-script
  * poll, a deletion's hooks. Callers that run several scripts for one occasion
@@ -53,6 +58,8 @@ import { storeCustom } from "../boundaries/platform/store-definition";
 import type { Logger } from "../boundaries/platform/logging";
 import type { ProcessRunner, ProcessResult } from "../boundaries/platform/process";
 import type { IGitClient } from "../boundaries/platform/git-client";
+import { NO_AUTOSTART_ENV_VAR } from "../cli/discovery";
+import { prependPath } from "../utils/env-path";
 import { Path } from "../utils/path/path";
 import { CommandLineError, splitCommandLine } from "../utils/command-line";
 import { gitServerProject } from "../utils/url-utils";
@@ -80,6 +87,8 @@ const PRINT_ENV_SCRIPT =
 const RUN_AS_NODE_ENV_VAR = "ELECTRON_RUN_AS_NODE";
 /** CodeHydra's own variables: never taken from a manager. */
 const RESERVED_ENV_PREFIX = "_CH_";
+/** The search path: a launcher's change to it is not a secret. */
+const PATH_ENV_VAR = "PATH";
 /** Most of a manager's error output a card shows. */
 const MAX_REASON_LENGTH = 600;
 /** How long a killed manager gets to go (graceful, then forced). */
@@ -146,6 +155,8 @@ export interface SecretsModuleDeps {
   readonly logger: Logger;
   /** CodeHydra's own executable, run as Node to print the environment. */
   readonly selfExecutable: string;
+  /** Directory holding the `ch` CLI, prepended to the manager's PATH. */
+  readonly binDir: Path;
   /** The environment the manager starts from. Default: `process.env`. */
   readonly baseEnv?: () => NodeJS.ProcessEnv;
   /** Default: `process.platform`. */
@@ -357,7 +368,13 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
     variables: Record<string, string>,
     timeoutMs: number
   ): Promise<Record<string, string>> {
-    const env: NodeJS.ProcessEnv = { ...baseEnv(), ...variables, [RUN_AS_NODE_ENV_VAR]: "1" };
+    const env: NodeJS.ProcessEnv = {
+      ...prependPath(baseEnv(), deps.binDir.toNative(), platform),
+      ...variables,
+      [RUN_AS_NODE_ENV_VAR]: "1",
+      // A `ch` still running while CodeHydra quits must not start it again.
+      [NO_AUTOSTART_ENV_VAR]: "1",
+    };
     let args: string[];
     try {
       args = splitCommandLine(line, { ...env });
@@ -432,6 +449,7 @@ export function createSecretsModule(deps: SecretsModuleDeps): SecretsModule {
     for (const [name, value] of Object.entries(printed)) {
       if (name.startsWith(RESERVED_ENV_PREFIX)) continue;
       if (nameKey(name) === nameKey(RUN_AS_NODE_ENV_VAR)) continue;
+      if (nameKey(name) === PATH_ENV_VAR) continue;
       if (before.get(nameKey(name)) === value) continue;
       injected[name] = value;
     }

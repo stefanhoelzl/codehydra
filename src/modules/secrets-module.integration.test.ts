@@ -40,9 +40,11 @@ import {
 import { INTENT_WAKE_WORKSPACE } from "../intents/wake-workspace";
 import type { HookContext } from "../intents/lib/operation";
 import { createSecretsModule, SECRETS_HISTORY_SIZE, type SecretsModule } from "./secrets-module";
+import { Path } from "../utils/path/path";
 import { workspaceRefIn } from "../shared/test-fixtures";
 
 const SELF = "/opt/codehydra/codehydra";
+const BIN_DIR = new Path("/data/bin");
 const PROJECT = "/projects/app";
 const WORKTREE = "/workspaces/feature-x";
 const ORIGIN = "git@github.com:Org/App.git";
@@ -153,6 +155,7 @@ function createHarness(options: {
     },
     logger,
     selfExecutable: SELF,
+    binDir: BIN_DIR,
     baseEnv: () => options.baseEnv ?? { PATH: "/usr/bin", HOME: "/home/me" },
     platform: options.platform ?? "linux",
     ...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }),
@@ -248,6 +251,7 @@ describe("SecretsModule", () => {
       dispatcher: harness.cards.dispatcher,
       logger: harness.logger,
       selfExecutable: SELF,
+      binDir: BIN_DIR,
       baseEnv: () => ({}),
       platform: "linux",
     });
@@ -281,6 +285,45 @@ describe("SecretsModule", () => {
     expect(env).not.toHaveProperty("PATH");
     expect(env).toMatchObject({ API_TOKEN: "s3cret" });
   });
+
+  it.each<[NodeJS.Platform, string, string]>([
+    ["linux", "PATH", ":/usr/bin"],
+    ["win32", "Path", ";C:\\bin"],
+  ])("lets the manager call ch, without passing PATH on (%s)", async (platform, name, rest) => {
+    const harness = createHarness({
+      command: ONE_PASSWORD,
+      platform,
+      baseEnv: { [name]: rest.slice(1) },
+    });
+
+    const { env } = await harness.secrets.secrets.resolve(TARGET);
+
+    const given = harness.runner.$.spawned(0).$.env!;
+    expect(given[name]).toBe(`${BIN_DIR.toNative()}${rest}`);
+    expect(given["_CH_NO_AUTOSTART"]).toBe("1");
+    expect(env).toEqual({ ...VARIABLES, API_TOKEN: "s3cret" });
+  });
+
+  it.each<[NodeJS.Platform, string, string, string]>([
+    ["linux", "PATH", "/usr/bin", "/cache/uv/bin:/usr/bin"],
+    ["win32", "Path", "C:\\bin", "C:\\uv\\Scripts;C:\\bin"],
+  ])(
+    "keeps a launcher's PATH change out of the workspace environment (%s)",
+    async (platform, name, before, after) => {
+      // `uvx` puts the tool's folder on PATH. Passed on, it would replace the
+      // workspace's PATH, and with it the folder the agent is started from.
+      const harness = createHarness({
+        command: HEYLOGIN,
+        platform,
+        baseEnv: { [name]: before },
+        manager: { injects: { [name]: after, API_TOKEN: "s3cret" } },
+      });
+
+      expect(await openWorkspace(harness)).toEqual({
+        result: { env: { ...VARIABLES, API_TOKEN: "s3cret" } },
+      });
+    }
+  );
 
   it("runs nothing without a password manager, but names the repository", async () => {
     const harness = createHarness({ command: null });
