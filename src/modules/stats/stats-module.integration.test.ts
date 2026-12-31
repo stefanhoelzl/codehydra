@@ -250,6 +250,26 @@ describe("StatsModule", () => {
       });
     });
 
+    it("counts the time only shells ran apart from agent time", async () => {
+      await app.created(ONE);
+      await app.status(ONE, "busy", 1);
+      wait(10 * MINUTE);
+      await app.status(ONE, "busy", 0);
+      wait(20 * MINUTE);
+      await app.status(ONE, "idle");
+      expect(app.stats.api.events({ range: "today" }).map(({ agents }) => agents)).toEqual([
+        null,
+        1,
+        0,
+        null,
+      ]);
+      expect(app.stats.api.summary({ range: "today" })).toMatchObject({
+        agentMinutes: 10,
+        agentBusyMinutes: 30,
+        shellOnlyMinutes: 20,
+      });
+    });
+
     it("records busy and mixed as working, once per change", async () => {
       await app.created(ONE);
       await app.status(ONE, "idle");

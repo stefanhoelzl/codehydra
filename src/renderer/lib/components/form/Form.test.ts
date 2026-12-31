@@ -1119,7 +1119,7 @@ describe("Form component", () => {
     });
 
     it("the statistics close on Escape and ask for another range with a change event", async () => {
-      const empty = { active: 0, agent: 0, busy: 0 };
+      const empty = { active: 0, agent: 0, busy: 0, shell: 0 };
       const query = { range: "30d", from: "2026-12-01", to: "2026-12-30", project: "" } as const;
       renderForm(
         {

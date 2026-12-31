@@ -40,8 +40,8 @@ export interface InternalAgentCounts {
  * while nothing has stamped it (a workspace that has reported no status yet).
  *
  * `workingAgents`, while busy, is how many agents work in the workspace: the main
- * agent during its turn, and each of its sub-agents (at least 1). Absent when
- * who reported the status does not know. `counts` is about workspaces, not this.
+ * agent during its turn, and each of its sub-agents. 0 when only background tasks
+ * (a shell, a monitor) keep it busy. Absent when who reported the status does not know. `counts` is about workspaces, not this.
  */
 export type AggregatedAgentStatus =
   | {

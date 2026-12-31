@@ -56,6 +56,15 @@ describe("StatsStore.historyOf", () => {
     expect(history(11, 20)).toEqual([{ instance: one, time: 10, type: "agent.busy", agents: 2 }]);
   });
 
+  it("tells no agent working from an event without a number", () => {
+    const { store, add, history } = setup();
+    const one = add("one");
+    store.record("agent.busy", one, 10, false, 0);
+    store.record("agent.busy", one, 20);
+    expect(history(5, 30).map((event) => event.agents)).toEqual([0, null]);
+    expect(history(15, 20).map((event) => event.agents)).toEqual([0]);
+  });
+
   it("reads through an index, also in a database of an earlier version", () => {
     const { db } = setup();
     db.exec("DROP INDEX events_history; CREATE INDEX events_type ON events (type, instance)");

@@ -55,8 +55,8 @@ export type AgentActivity = "none" | "idle" | "busy";
 
 /**
  * Told a workspace's status and, while it is busy, how many agents work: the main
- * agent during its turn, and each running sub-agent. At least 1, also when the
- * workspace is only kept busy by a background shell.
+ * agent during its turn, and each running sub-agent. 0 when only background tasks
+ * (a shell, a monitor) keep the workspace busy.
  */
 export type StatusCallback = (status: AgentActivity, workingAgents?: number) => void;
 

@@ -27,12 +27,18 @@ function report(overrides: Partial<StatsReport> = {}): StatsReport {
     active: index * 10 * MINUTE,
     agent: index * HOUR,
     busy: 0,
+    shell: index * MINUTE,
   }));
   return {
     from: day(0),
     to: day(13),
     days: 14,
-    totals: { active: 14 * HOUR, agent: 91 * HOUR, busy: 5 * HOUR + 5 * MINUTE },
+    totals: {
+      active: 14 * HOUR,
+      agent: 91 * HOUR,
+      busy: 5 * HOUR + 5 * MINUTE,
+      shell: 2 * HOUR,
+    },
     activity: { unit: "day", buckets },
     bars: { unit: "day", buckets },
     projects: [
@@ -42,6 +48,7 @@ function report(overrides: Partial<StatsReport> = {}): StatsReport {
         active: 2 * HOUR,
         agent: 3 * HOUR,
         busy: HOUR,
+        shell: 0,
         groups: [],
         workspaces: [
           {
@@ -51,6 +58,7 @@ function report(overrides: Partial<StatsReport> = {}): StatsReport {
             active: HOUR,
             agent: 22 * MINUTE,
             busy: MINUTE,
+            shell: 3 * MINUTE,
           },
         ],
       },
@@ -60,6 +68,7 @@ function report(overrides: Partial<StatsReport> = {}): StatsReport {
         active: 0,
         agent: HOUR,
         busy: HOUR,
+        shell: 0,
         groups: [],
         workspaces: [],
       },
@@ -106,7 +115,7 @@ describe("StatsSection", () => {
   it("shows the totals and the lifecycle", () => {
     const { container } = setup();
     const values = [...container.querySelectorAll(".tile .value")].map((el) => el.textContent);
-    expect(values).toEqual(["14h", "91h", "5h 05m", "7", "3", "4 days", "31%"]);
+    expect(values).toEqual(["14h", "91h", "5h 05m", "2h 00m", "7", "3", "4 days", "31%"]);
     expect(screen.getByText("1h 00m per day")).toBeInTheDocument();
   });
 
@@ -118,7 +127,49 @@ describe("StatsSection", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Agent time" }));
     expect(tips()[13]).toBe("13h 00m\nMon 14 Dec");
+    await fireEvent.click(screen.getByRole("button", { name: "Shell only" }));
+    expect(tips()[13]).toBe("13m\nMon 14 Dec");
     expect(onQuery).not.toHaveBeenCalled();
+  });
+
+  // Squares per day as the backend sends them; nothing is laid out here, so the
+  // width is the default one. More than a year of days does not fit.
+  it.each([
+    { days: 1, perDay: 48, fits: true, tip: "Thu 1 Jan, 00:30 to 01:00" },
+    { days: 30, perDay: 12, fits: true, tip: "Thu 1 Jan, 02:00 to 04:00" },
+    { days: 90, perDay: 4, fits: true, tip: "Thu 1 Jan, 06:00 to 12:00" },
+    { days: 365, perDay: 1, fits: true, tip: "Fri 2 Jan" },
+    { days: 525, perDay: 1, fits: false, tip: "Fri 2 Jan" },
+  ])("fills the width with small squares for $days days", ({ days, perDay, fits, tip }) => {
+    const buckets = Array.from({ length: days * perDay }, (_, index) => {
+      const time = Date.UTC(2026, 0, 1 + Math.floor(index / perDay));
+      const from = new Date(time).toISOString().slice(0, 10);
+      const hour = ((index % perDay) * 24) / perDay;
+      const times = { active: 0, agent: 0, busy: 0, shell: 0 };
+      return { from, to: from, ...(perDay > 1 && { hour }), ...times };
+    });
+    const unit = perDay > 1 ? "hour" : "day";
+    const { container, tips } = setup({ report: report({ activity: { unit, buckets } }) });
+    const squares = [...container.querySelectorAll(".scroller .square")].map((el) => ({
+      x: Number(el.getAttribute("x")),
+      y: Number(el.getAttribute("y")),
+      width: Number(el.getAttribute("width")),
+    }));
+    const end = Math.max(...squares.map(({ x, width }) => x + width));
+    expect(container.querySelector(".scroller svg")!.getAttribute("width")).toBe(String(end));
+    if (fits) expect(end).toBe(840);
+    else expect(end).toBeGreaterThan(840);
+    expect(Math.max(...squares.map(({ width }) => width))).toBeLessThanOrEqual(22);
+    expect(new Set(squares.map(({ x, y }) => `${x} ${y}`)).size).toBe(squares.length);
+    expect(tips()[1]).toBe(`No activity\n${tip}`);
+  });
+
+  it("draws a bar per time and day", () => {
+    const { container } = setup();
+    const bars = container.querySelectorAll("svg[aria-label^='Your time'] path");
+    expect(bars).toHaveLength(14 * 4);
+    const keys = [...container.querySelectorAll(".key")].map((el) => el.textContent);
+    expect(keys.slice(0, 4)).toEqual(["You", "Agents", "Busy", "Shell"]);
   });
 
   it("draws a square per hour for a short range", () => {
@@ -129,6 +180,7 @@ describe("StatsSection", () => {
       active: hour === 9 ? 30 * MINUTE : 0,
       agent: 0,
       busy: 0,
+      shell: 0,
     }));
     const { tips } = setup({
       report: report({ days: 1, activity: { unit: "hour", buckets } }),
@@ -150,6 +202,7 @@ describe("StatsSection", () => {
       "1h 00m",
       "22m",
       "1m",
+      "3m",
     ]);
     expect(screen.getByText("deleted")).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "app" }));
@@ -157,7 +210,7 @@ describe("StatsSection", () => {
   });
 
   it("unfolds a project with many workspaces by when they were created", async () => {
-    const times = { active: HOUR, agent: HOUR, busy: HOUR };
+    const times = { active: HOUR, agent: HOUR, busy: HOUR, shell: 0 };
     const row = (name: string) => ({ instance: name, name, deleted: false, ...times });
     const group = (period: string, content: Partial<StatsWorkspaceSet>): StatsWorkspaceGroup => ({
       period,
@@ -270,7 +323,9 @@ describe("StatsSection", () => {
   it("shows a mark's exact values under the pointer", async () => {
     const { container } = setup();
     await fireEvent.mouseMove(container.querySelector(".hit")!);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Tue 1 DecYou 0mAgents 0m");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "Tue 1 DecYou 0mAgents 0mBusy 0mShell 0m"
+    );
     await fireEvent.mouseLeave(container.querySelector(".body")!);
     expect(screen.queryByRole("tooltip")).toBeNull();
   });

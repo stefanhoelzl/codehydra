@@ -182,7 +182,12 @@
       <StatsTile
         label="Agent busy"
         value={formatTotal(report.totals.busy)}
-        note="at least one working"
+        note="at least one workspace"
+      />
+      <StatsTile
+        label="Shell only"
+        value={formatTotal(report.totals.shell)}
+        note="no agent working"
       />
     </section>
     <StatsActivity series={report.activity} {withYear} />
@@ -286,7 +291,7 @@
 
   .totals {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 0 24px;
   }
 

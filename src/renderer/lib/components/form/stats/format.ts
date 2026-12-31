@@ -67,15 +67,20 @@ export function weekdayOf(day: string): number {
   return (dateOf(day).getUTCDay() + 6) % 7;
 }
 
-const hour = (value: number): string => `${String(value).padStart(2, "0")}:00`;
+/** `09:00`, `09:30` for 9.5. */
+export function formatHour(value: number): string {
+  const pad = (part: number): string => String(part).padStart(2, "0");
+  return `${pad(Math.floor(value))}:${pad((value % 1) * 60)}`;
+}
 
-/** What a bucket covers, in words. */
+/** What a bucket covers, in words. `hours` is how long one with an `hour` is. */
 export function formatBucket(
   bucket: Pick<StatsBucket, "from" | "to" | "hour">,
-  withYear = false
+  withYear = false,
+  hours = 1
 ): string {
   if (bucket.hour !== undefined) {
-    return `${formatWeekday(bucket.from, withYear)}, ${hour(bucket.hour)} to ${hour(bucket.hour + 1)}`;
+    return `${formatWeekday(bucket.from, withYear)}, ${formatHour(bucket.hour)} to ${formatHour(bucket.hour + hours)}`;
   }
   if (bucket.from === bucket.to) return formatWeekday(bucket.from, withYear);
   return `${formatDay(bucket.from, withYear)} to ${formatDay(bucket.to, withYear)}`;

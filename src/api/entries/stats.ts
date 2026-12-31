@@ -42,8 +42,9 @@ export function statsEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
     instructions:
       "activeMinutes is time the user was active: a workspace selected, CodeHydra's window " +
       "focused, and a key press, click or mouse move within the last 2 minutes. agentMinutes is " +
-      "time agents worked, summed over every agent (sub-agents included); agentBusyMinutes is time at least one agent " +
-      "worked. Covers every project and workspace, deleted ones included, unless filtered. " +
+      "time agents worked, summed over every agent (sub-agents included); agentBusyMinutes is time at least one workspace " +
+      "was busy; shellOnlyMinutes is time workspaces were busy with background shells or " +
+      "monitors alone, no agent working, summed over workspaces (not part of agentMinutes). Covers every project and workspace, deleted ones included, unless filtered. " +
       "Approximate, and recorded on this machine only.",
     input: z.object({
       range: range.optional().describe("Time range: today, 7d, 30d, 90d, 1y or all (default 30d)"),
@@ -67,7 +68,7 @@ export function statsEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
       "Types: user.active, user.inactive, agent.busy, agent.idle, workspace.created, " +
       "workspace.deleted, workspace.hibernated, workspace.woken. instance tells apart workspaces " +
       "that had the same name. agents, on agent.busy, is how many agents work from then on, " +
-      "sub-agents included; another agent.busy follows when only that changes. estimated marks a time that is a guess, made after a sleep or a " +
+      "sub-agents included, 0 while only background shells or monitors keep the workspace busy; another agent.busy follows when only that changes. estimated marks a time that is a guess, made after a sleep or a " +
       "crash. Can be long: narrow it with range, project or workspace.",
     input: z.object({
       range: range

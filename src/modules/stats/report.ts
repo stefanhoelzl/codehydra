@@ -14,11 +14,15 @@ import type {
   StatsUnit,
   StatsWorkspaceSet,
 } from "../../shared/stats-types";
-import { addDays, countDays, dayOf, startOf, type DayRange } from "./days";
+import { addDays, countDays, countWeeks, dayOf, startOf, type DayRange } from "./days";
 import type { StatsEventType, StatsPeriodEvent, StatsWorkspace } from "./store";
 
-/** Up to this many days, activity is shown per hour. */
+/** Up to this many days, a series is per hour by default. */
 const HOURLY_DAYS = 7;
+/** How many hours a square of the activity may cover. */
+const BLOCK_HOURS = [0.5, 1, 2, 3, 4, 6, 8, 12, 24] as const;
+/** At most this many squares side by side: a row is a weekday, week after week. */
+const BLOCK_COLUMNS = 64;
 /** Up to this many days, the bars are per day. */
 const DAILY_DAYS = 60;
 /** Up to this many workspaces are listed as they are. */
@@ -36,7 +40,7 @@ export interface StatsSource {
 interface Interval {
   readonly start: number;
   readonly end: number;
-  /** How many agents worked: the time counts this often. 1 for anything else. */
+  /** How many agents worked: the time counts this often. 0 for background tasks alone, 1 for anything else. */
   readonly weight: number;
 }
 
@@ -105,10 +109,15 @@ interface Activity {
   readonly agent: readonly Period[];
 }
 
+/** The periods in which no agent worked, each counting once. */
+const shellOf = (agent: readonly Period[]): readonly Period[] =>
+  agent.filter(({ weight }) => weight === 0).map((period) => ({ ...period, weight: 1 }));
+
 const totalsOf = ({ active, agent }: Activity): StatsTotals => ({
   active: lengthOf(active),
   agent: lengthOf(agent),
   busy: lengthOf(union(agent)),
+  shell: lengthOf(shellOf(agent)),
 });
 
 function groupByInstance(periods: readonly Period[]): ReadonlyMap<string, readonly Period[]> {
@@ -127,8 +136,8 @@ function groupByInstance(periods: readonly Period[]): ReadonlyMap<string, readon
 
 type Slot = Omit<StatsBucket, keyof StatsTotals>;
 
-/** The buckets of a range. Weeks count back from its last day; the first may be short. */
-function slotsOf(range: DayRange, unit: StatsUnit): readonly Slot[] {
+/** The buckets of a range; per hour, each covers `hours`. Weeks count back from its last day; the first may be short. */
+function slotsOf(range: DayRange, unit: StatsUnit, hours = 1): readonly Slot[] {
   const slots: Slot[] = [];
   if (unit === "week") {
     for (let to = range.to; to >= range.from; to = addDays(to, -7)) {
@@ -139,7 +148,7 @@ function slotsOf(range: DayRange, unit: StatsUnit): readonly Slot[] {
   }
   for (let day = range.from; day <= range.to; day = addDays(day, 1)) {
     if (unit === "day") slots.push({ from: day, to: day });
-    else for (let hour = 0; hour < 24; hour++) slots.push({ from: day, to: day, hour });
+    else for (let hour = 0; hour < 24; hour += hours) slots.push({ from: day, to: day, hour });
   }
   return slots;
 }
@@ -162,8 +171,13 @@ function spread(intervals: readonly Interval[], bounds: readonly number[]): read
   return sums;
 }
 
-function seriesOf(activity: Activity, range: DayRange, unit: StatsUnit): StatsSeries {
-  const slots = slotsOf(range, unit);
+function seriesOf(
+  activity: Activity,
+  range: DayRange,
+  unit: StatsUnit,
+  hours?: number
+): StatsSeries {
+  const slots = slotsOf(range, unit, hours);
   const bounds = [
     ...slots.map((slot) => startOf(slot.from, slot.hour)),
     startOf(addDays(range.to, 1)),
@@ -171,6 +185,7 @@ function seriesOf(activity: Activity, range: DayRange, unit: StatsUnit): StatsSe
   const active = spread(activity.active, bounds);
   const agent = spread(activity.agent, bounds);
   const busy = spread(union(activity.agent), bounds);
+  const shell = spread(shellOf(activity.agent), bounds);
   return {
     unit,
     buckets: slots.map((slot, i) => ({
@@ -178,6 +193,7 @@ function seriesOf(activity: Activity, range: DayRange, unit: StatsUnit): StatsSe
       active: active[i]!,
       agent: agent[i]!,
       busy: busy[i]!,
+      shell: shell[i]!,
     })),
   };
 }
@@ -315,7 +331,17 @@ function lifecycleOf(
 // Report
 // =============================================================================
 
-/** The unit activity is shown in: hours for up to a week, else days. */
+/**
+ * How many hours a square of the activity covers: as few as fit side by side, so
+ * that small squares fill the dialog whatever the range.
+ */
+export function blockHours(range: DayRange): number {
+  // Up to a week is a row per day, whichever weekday it starts with.
+  const weeks = countDays(range.from, range.to) <= 7 ? 1 : countWeeks(range);
+  return BLOCK_HOURS.find((hours) => (weeks * 24) / hours <= BLOCK_COLUMNS) ?? 24;
+}
+
+/** The unit a series is in by default: hours for up to a week, else days. */
 export function activityUnit(days: number): StatsUnit {
   return days <= HOURLY_DAYS ? "hour" : "day";
 }
@@ -326,7 +352,7 @@ export function barUnit(days: number): StatsUnit {
 }
 
 export interface ReportOptions {
-  /** The unit of `activity`, instead of the one that suits the range. */
+  /** The unit of `activity`, instead of blocks that suit the range. */
   readonly activity?: StatsUnit;
   /** Group a project's workspaces by when they were created when there are many. */
   readonly groupWorkspaces?: boolean;
@@ -348,13 +374,17 @@ export function buildReport(
     agent: periodsOf(events, "agent.busy", ["agent.idle"], from, end),
   };
   const days = countDays(range.from, range.to);
+  const block = blockHours(range);
 
   return {
     from: range.from,
     to: range.to,
     days,
     totals: totalsOf(activity),
-    activity: seriesOf(activity, range, options.activity ?? activityUnit(days)),
+    activity:
+      options.activity !== undefined
+        ? seriesOf(activity, range, options.activity)
+        : seriesOf(activity, range, block === 24 ? "day" : "hour", block),
     bars: seriesOf(activity, range, barUnit(days)),
     projects: projectsOf(source.workspaces, activity, options.groupWorkspaces ?? false),
     lifecycle: lifecycleOf({ workspaces: source.workspaces, events }, range, from, end),

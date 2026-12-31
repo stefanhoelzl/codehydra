@@ -1120,9 +1120,8 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     }
     // Before deriveStatus: ownership is learned from sub-agent hooks it ignores.
     state.backgroundOwners = trackBackgroundOwners(state.backgroundOwners, hookName, payload);
-    const agentsBefore = countWorkingAgents(state.workingAgents);
+    const agentsBefore = countWorkingAgents(state.workingAgents, state.flags);
     state.workingAgents = trackWorkingAgents(state.workingAgents, hookName, payload);
-    const agentsChanged = countWorkingAgents(state.workingAgents) !== agentsBefore;
     const result = deriveStatus(
       {
         flags: state.flags,
@@ -1151,6 +1150,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     }
 
     state.flags = result.flags;
+    const agentsChanged = countWorkingAgents(state.workingAgents, state.flags) !== agentsBefore;
     // A closed terminal ends any wait for a `claude` that was still starting.
     if (hookName === "WrapperEnd") this.inboxWaiters.notify();
     if (result.startupTimer === "arm") {
@@ -1204,8 +1204,9 @@ export class ClaudeCodeServerManager implements AgentServerManager {
   /** Tell the subscribers the status, and while busy how many agents work. */
   private notifyStatus(state: WorkspaceState): void {
     for (const callback of state.statusCallbacks) {
-      if (state.status === "busy") callback("busy", countWorkingAgents(state.workingAgents));
-      else callback(state.status);
+      if (state.status === "busy") {
+        callback("busy", countWorkingAgents(state.workingAgents, state.flags));
+      } else callback(state.status);
     }
   }
 

@@ -12,11 +12,18 @@ const DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const pad = (value: number): string => String(value).padStart(2, "0");
 
-/** The day `offset` days after the given one, at `hour` o'clock. */
+/** The day `offset` days after the given one, at `hour` o'clock (9.5: half past nine). */
 function dateAt(day: string, offset = 0, hour = 0): Date {
   const match = DAY_PATTERN.exec(day);
   if (match === null) throw new Error(`Not a day: "${day}"`);
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + offset, hour);
+  const minutes = (hour % 1) * 60;
+  return new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]) + offset,
+    Math.floor(hour),
+    minutes
+  );
 }
 
 export function dayOf(time: number | Date): string {
@@ -36,6 +43,12 @@ export function addDays(day: string, count: number): string {
 /** When an hour of a day starts, in epoch milliseconds. */
 export function startOf(day: string, hour = 0): number {
   return dateAt(day, 0, hour).getTime();
+}
+
+/** How many weeks, Monday to Sunday, the range touches. */
+export function countWeeks({ from, to }: DayRange): number {
+  const sinceMonday = (dateAt(from).getDay() + 6) % 7;
+  return Math.ceil((sinceMonday + countDays(from, to)) / 7);
 }
 
 /** Days from `from` to `to`, both counted. */

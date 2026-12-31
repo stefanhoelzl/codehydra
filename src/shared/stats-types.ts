@@ -13,14 +13,16 @@
 export const STATS_RANGES = ["today", "7d", "30d", "90d", "1y", "all", "custom"] as const;
 export type StatsRange = (typeof STATS_RANGES)[number];
 
-/** The three things measured. */
+/** The things measured. */
 export interface StatsTotals {
   /** Time the user was active. */
   readonly active: number;
   /** Time agents worked, summed over every agent, sub-agents included. */
   readonly agent: number;
-  /** Time at least one agent worked. */
+  /** Time at least one workspace was busy. */
   readonly busy: number;
+  /** Time only shells kept workspaces busy, no agent working; summed over workspaces. */
+  readonly shell: number;
 }
 
 export type StatsUnit = "hour" | "day" | "week";
@@ -31,7 +33,10 @@ export interface StatsBucket extends StatsTotals {
   readonly from: string;
   /** Last day it covers (the same day, except for a week). */
   readonly to: string;
-  /** Hour of the day (0-23), for an hourly bucket. */
+  /**
+   * Hour of the day it starts at (0-23.5), for a bucket shorter than a day. It
+   * lasts until the next one; a day's buckets are all as long.
+   */
   readonly hour?: number;
 }
 
@@ -90,7 +95,7 @@ export interface StatsReport {
   readonly to: string;
   readonly days: number;
   readonly totals: StatsTotals;
-  /** One bucket per hour for up to a week, else per day. */
+  /** Buckets of half an hour up to a day, longer for a longer range. */
   readonly activity: StatsSeries;
   /** One bucket per day, or per week for more than 60 days. */
   readonly bars: StatsSeries;

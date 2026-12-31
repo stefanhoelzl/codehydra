@@ -63,7 +63,7 @@ const aggregatedAgentStatusSchema = z.discriminatedUnion("status", [
     .object({
       status: z.literal("busy"),
       ...aggregatedFields,
-      workingAgents: z.number().int().positive().optional(),
+      workingAgents: z.number().int().nonnegative().optional(),
     })
     .readonly(),
   z.object({ status: z.literal("mixed"), ...aggregatedFields }).readonly(),

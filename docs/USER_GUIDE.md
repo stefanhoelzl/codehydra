@@ -792,13 +792,22 @@ keyboard shortcut.
   time in which the workspace is [busy](#agent-status) counts, so not a `[bg]`
   sub-agent working on beside an idle one.
 - **Agent busy** is the time at least one workspace was busy: the same hour is 1 hour.
+- **Shell only** is the part of the busy time in which no agent worked: its
+  turn was over and only background shells or monitors, such as a wait for CI,
+  kept the workspace busy. It is not agent time, but agent busy includes it. It
+  adds up over workspaces: two waiting for the same hour are 2 hours. Claude
+  only, and not what runs through `ch bg`, which keeps no workspace busy.
+  Versions without this figure recorded such waits as one agent working, and
+  those stay agent time.
 
 Pick a project and a time range at the top: today, 7, 30 or 90 days, 1 year, all
 time, or your own dates. Everything below covers just that:
 
-- **Activity**: a square per day, or per hour for up to 7 days, for one of the
-  three times above.
-- **You and agents** per day, or per week for more than 60 days.
+- **Activity**: small squares, shaded by how much of one of the four
+  times above falls into each. A row is a day, or a weekday with the weeks side by
+  side for more than 7 days. The longer the range, the more time a square covers,
+  from half an hour to a day; hover one to see which.
+- **Time per day**, or per week for more than 60 days: the four times side by side.
 - **Projects and workspaces**: the times of each. Open a project to see its
   workspaces, deleted ones included. More than 10 are grouped by the year they
   were created in; a year with more than 10 by month, and a month with more than
@@ -831,7 +840,7 @@ ch stats events --from 2026-12-01 --to 2026-12-07   # the recorded events
 
 `ch stats summary` gives the numbers of the dialog, in minutes; `--by hour|day|week`
 sets what one row of the series covers. `ch stats events` lists what was recorded,
-by default today; `agents` is how many agents worked from then on, and `estimated` marks an end that sleep or a crash left unknown.
+by default today; `agents` is how many agents worked from then on (0: only background shells or monitors), and `estimated` marks an end that sleep or a crash left unknown.
 Both take `--range today|7d|30d|90d|1y|all`, or `--from` and `--to` (dates, both
 included), and `--project` and `--workspace`, which may name closed projects and
 deleted workspaces.

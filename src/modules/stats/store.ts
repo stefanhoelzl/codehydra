@@ -32,7 +32,7 @@ export interface StatsEvent {
   readonly instance: string;
   /** The time is a guess: CodeHydra was not running (or asleep) when it happened. */
   readonly estimated: boolean;
-  /** Of `agent.busy`: how many agents work from here on. Null for every other type. */
+  /** Of `agent.busy`: how many agents work from here on, 0 for background tasks alone. Null for every other type. */
   readonly agents: number | null;
 }
 
@@ -253,7 +253,7 @@ export class StatsStore {
     const rows = this.db.all(
       `WITH types (type) AS (VALUES ${STATE_TYPES.map(() => "(?)").join(", ")})
        SELECT instance, type, (
-         SELECT group_concat(time || ',' || id || ',' || ifnull(agents, 0)) FROM events
+         SELECT group_concat(time || ',' || id || ',' || ifnull(agents, -1)) FROM events
          WHERE instance = workspaces.instance AND type = types.type AND time >= ? AND time < ?
        ) AS history
        FROM workspaces CROSS JOIN types`,
@@ -267,12 +267,13 @@ export class StatsStore {
       const type = row.type as StatsEventType;
       const values = JSON.parse(`[${row.history}]`) as readonly number[];
       for (let i = 0; i < values.length; i += 3) {
+        const agents = values[i + 2]!;
         add({
           time: values[i]!,
           id: values[i + 1]!,
           type,
           instance,
-          agents: values[i + 2]! || null,
+          agents: agents < 0 ? null : agents,
         });
       }
     }

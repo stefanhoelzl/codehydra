@@ -15,7 +15,7 @@ import {
   presetRange,
   startOf,
 } from "./days";
-import { barUnit, buildReport } from "./report";
+import { barUnit, blockHours, buildReport } from "./report";
 import type { StatsEvent, StatsEventType, StatsWorkspace } from "./store";
 
 const HOUR = 3_600_000;
@@ -118,16 +118,22 @@ describe("buildReport", () => {
       NOW
     );
 
-    expect(report.totals).toEqual({ active: 20 * MINUTE, agent: 2.5 * HOUR, busy: 2 * HOUR });
+    expect(report.totals).toEqual({
+      active: 20 * MINUTE,
+      agent: 2.5 * HOUR,
+      busy: 2 * HOUR,
+      shell: 0,
+    });
     expect(report.activity.unit).toBe("hour");
-    expect(report.activity.buckets).toHaveLength(24);
-    expect(report.activity.buckets[9]).toEqual({
+    expect(report.activity.buckets).toHaveLength(48);
+    expect(report.activity.buckets[18]).toEqual({
       from: "2026-12-27",
       to: "2026-12-27",
       hour: 9,
       active: 20 * MINUTE,
-      agent: 1.5 * HOUR,
-      busy: HOUR,
+      agent: 0.5 * HOUR,
+      busy: 0.5 * HOUR,
+      shell: 0,
     });
     expect(report.bars.unit).toBe("day");
     expect(report.bars.buckets).toHaveLength(1);
@@ -146,13 +152,43 @@ describe("buildReport", () => {
       { from: "2026-12-26", to: "2026-12-26" },
       NOW
     );
-    expect(report.totals).toEqual({ active: 0, agent: 23 * HOUR, busy: 2 * HOUR });
+    expect(report.totals).toEqual({ active: 0, agent: 23 * HOUR, busy: 2 * HOUR, shell: 0 });
     expect(report.projects[0]).toMatchObject({ agent: 23 * HOUR, busy: 2 * HOUR });
-    expect(report.activity.buckets.slice(0, 3).map(({ agent, busy }) => [agent, busy])).toEqual([
-      [3 * HOUR, HOUR],
-      [20 * HOUR, HOUR],
+    expect(report.activity.buckets.slice(0, 5).map(({ agent, busy }) => [agent, busy])).toEqual([
+      [1.5 * HOUR, HOUR / 2],
+      [1.5 * HOUR, HOUR / 2],
+      [10 * HOUR, HOUR / 2],
+      [10 * HOUR, HOUR / 2],
       [0, 0],
     ]);
+  });
+
+  it("counts shells alone as busy, not as agent time, and per workspace", () => {
+    const report = buildReport(
+      {
+        workspaces: [one, two],
+        events: [
+          event(at("2026-12-27", 9), "agent.busy", one.instance, 1),
+          event(at("2026-12-27", 10), "agent.busy", one.instance, 0),
+          event(at("2026-12-27", 12), "agent.busy", one.instance, 2),
+          event(at("2026-12-27", 13), "agent.idle", one.instance),
+          event(at("2026-12-27", 11), "agent.busy", two.instance, 0),
+          event(at("2026-12-27", 12), "agent.idle", two.instance),
+        ],
+      },
+      day,
+      NOW
+    );
+    const totals = { active: 0, agent: 3 * HOUR, busy: 4 * HOUR, shell: 3 * HOUR };
+    expect(report.totals).toEqual(totals);
+    expect(report.projects[0]).toMatchObject(totals);
+    expect(report.projects[0]!.workspaces.map((ws) => ws.shell)).toEqual([2 * HOUR, HOUR]);
+    expect(
+      report.activity.buckets
+        .filter((_, i) => i % 2 === 0)
+        .slice(9, 13)
+        .map((bucket) => bucket.shell)
+    ).toEqual([0, HOUR / 2, HOUR, 0]);
   });
 
   it("splits a period at midnight and cuts it to the range", () => {
@@ -204,15 +240,30 @@ describe("buildReport", () => {
     }
   });
 
+  it("covers more time per square the longer the range, to keep them small", () => {
+    const to = "2026-12-27"; // A Sunday.
+    const hours = (days: number) => blockHours({ from: addDays(to, 1 - days), to });
+    expect([1, 7, 8, 14, 30, 90, 180, 365, 1000].map(hours)).toEqual([
+      0.5, 0.5, 1, 1, 2, 6, 12, 24, 24,
+    ]);
+    // Seven days are seven rows, also when they touch two weeks.
+    expect(blockHours({ from: "2026-12-24", to: "2026-12-30" })).toBe(0.5);
+
+    const range = { from: addDays(to, -29), to };
+    const report = buildReport({ workspaces: [], events: [] }, range, NOW);
+    expect(report.activity.buckets).toHaveLength(30 * 12);
+    expect(report.activity.buckets[1]).toMatchObject({ from: range.from, hour: 2 });
+  });
+
   it("switches units with the length of the range", () => {
     const units = (from: string) => {
       const report = buildReport({ workspaces: [], events: [] }, { from, to: "2026-12-27" }, NOW);
       return [report.days, report.activity.unit, report.bars.unit];
     };
     expect(units("2026-12-21")).toEqual([7, "hour", "day"]);
-    expect(units("2026-12-20")).toEqual([8, "day", "day"]);
-    expect(units("2026-10-29")).toEqual([60, "day", "day"]);
-    expect(units("2026-10-28")).toEqual([61, "day", "week"]);
+    expect(units("2026-10-29")).toEqual([60, "hour", "day"]);
+    expect(units("2026-10-28")).toEqual([61, "hour", "week"]);
+    expect(units("2025-12-28")).toEqual([365, "day", "week"]);
     expect(barUnit(61)).toBe("week");
   });
 
