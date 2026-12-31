@@ -278,11 +278,16 @@ export function trackWorkingAgents(
 }
 
 /**
- * How many agents work in a busy workspace. At least 1: what else keeps it busy
- * (a background shell, a compaction) counts as the main agent's work.
+ * How many agents work in a busy workspace. 0 when only background tasks (a shell,
+ * a monitor) keep it busy after the main agent's turn. Anything else that does
+ * (starting up, a compaction) counts as the main agent's work.
  */
-export function countWorkingAgents({ main, subagents }: WorkingAgents): number {
-  return Math.max(1, (main ? 1 : 0) + subagents.size);
+export function countWorkingAgents(
+  { main, subagents }: WorkingAgents,
+  flags: Pick<HookFlags, "busyForBackgroundTasks" | "ignoreNextSessionStart">
+): number {
+  const waiting = flags.busyForBackgroundTasks && !flags.ignoreNextSessionStart;
+  return Math.max(waiting ? 0 : 1, (main ? 1 : 0) + subagents.size);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

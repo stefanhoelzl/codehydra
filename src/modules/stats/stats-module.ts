@@ -239,10 +239,11 @@ export function createStatsModule(deps: StatsModuleDeps): StatsModule {
   }
 
   const minutes = (time: number): number => Math.round(time / 60_000);
-  const inMinutes = ({ active, agent, busy }: StatsTotals) => ({
+  const inMinutes = ({ active, agent, busy, shell }: StatsTotals) => ({
     activeMinutes: minutes(active),
     agentMinutes: minutes(agent),
     agentBusyMinutes: minutes(busy),
+    shellOnlyMinutes: minutes(shell),
   });
 
   const api: Stats = {

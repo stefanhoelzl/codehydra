@@ -337,8 +337,10 @@ export interface StatsMinutes {
   readonly activeMinutes: number;
   /** Time agents worked, summed over every agent, sub-agents included. */
   readonly agentMinutes: number;
-  /** Time at least one agent worked. */
+  /** Time at least one workspace was busy. */
   readonly agentBusyMinutes: number;
+  /** Time only shells kept workspaces busy, no agent working; summed over workspaces. */
+  readonly shellOnlyMinutes: number;
 }
 
 /** What the statistics dialog shows, as data. */
@@ -375,7 +377,7 @@ export interface StatsEventRow {
   readonly instance: string;
   /** The time is a guess, made after a sleep or a crash. */
   readonly estimated: boolean;
-  /** Of agent.busy: how many agents work from here on. Null for every other type. */
+  /** Of agent.busy: how many agents work from here on, 0 for background tasks alone. Null for every other type. */
   readonly agents: number | null;
 }
 

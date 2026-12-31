@@ -1917,6 +1917,22 @@ describe("ClaudeCodeServerManager integration", () => {
       ]);
     });
 
+    it("reports no agent working while only a background shell keeps it busy", async () => {
+      const { port } = await start();
+      const reports: (readonly [AgentActivity, number | undefined])[] = [];
+      serverManager.onStatusChange(refOf(WS), (status, agents) => reports.push([status, agents]));
+      const shell = { id: "sh-1", type: "shell", status: "running", command: "pnpm test" };
+
+      await sendHook(port, "Stop", stopWith([shell]));
+      await sendHook(port, "UserPromptSubmit", { workspaceRef: refOf(WS) });
+      await sendHook(port, "Stop", stopWith([]));
+      expect(reports).toEqual([
+        ["busy", 0],
+        ["busy", 1],
+        ["idle", undefined],
+      ]);
+    });
+
     it("SubagentStart/SubagentStop do not drive status", async () => {
       const { port, statusChanges } = await start();
       // The sub-agent lifecycle hooks no longer move status; busy-ness is derived
@@ -2334,6 +2350,8 @@ describe("ClaudeCodeServerManager integration", () => {
       const port = await manager.startServer(refOf(WORKSPACE));
       const statusChanges: AgentActivity[] = [];
       manager.onStatusChange(refOf(WORKSPACE), (status) => {
+        // A busy repeated only says that another number of agents works.
+        if (status === "busy" && statusChanges.at(-1) === "busy") return;
         statusChanges.push(status);
       });
       await sendHook(port, "SessionStart", { workspaceRef: refOf(WORKSPACE) });

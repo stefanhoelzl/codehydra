@@ -26,6 +26,7 @@
   <td>{formatDuration(totals.active)}</td>
   <td>{formatDuration(totals.agent)}</td>
   <td>{formatDuration(totals.busy)}</td>
+  <td>{formatDuration(totals.shell)}</td>
 {/snippet}
 
 {#snippet foldable(
@@ -84,6 +85,7 @@
           <th>Your time</th>
           <th>Agent time</th>
           <th>Agent busy</th>
+          <th>Shell only</th>
         </tr>
       </thead>
       <tbody>

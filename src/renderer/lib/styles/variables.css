@@ -94,9 +94,11 @@
   --ch-status-glow-idle: 0 0 6px rgba(74, 222, 128, 0.4);
   --ch-status-glow-busy: 0 0 6px rgba(248, 113, 113, 0.4);
 
-  /* Statistics: the user, the agents, and counts that are neither's */
+  /* Statistics: a color per figure, and one for counts that are neither */
   --ch-stats-user: #6c8cff;
   --ch-stats-agent: #d95926;
+  --ch-stats-busy: #199e70;
+  --ch-stats-shell: #c98500;
   --ch-stats-neutral: #8c8c9a;
 
   /* Border radius */
@@ -194,6 +196,8 @@
   /* Statistics (light) */
   --ch-stats-user: #4b6de8;
   --ch-stats-agent: #eb6834;
+  --ch-stats-busy: #1baf7a;
+  --ch-stats-shell: #eda100;
   --ch-stats-neutral: #8a8a98;
 
   /* Accent muted (light) */

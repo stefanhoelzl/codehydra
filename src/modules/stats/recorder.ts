@@ -6,8 +6,8 @@
  * - `user.active` / `user.inactive` — a workspace is selected, the window has
  *   focus, and the last key press, click or mouse move is at most
  *   {@link INPUT_TIMEOUT_MS} ago. The time goes to the selected workspace.
- * - `agent.busy` / `agent.idle` — per workspace, with how many agents work. When
- *   only their number changes, another `agent.busy` says so.
+ * - `agent.busy` / `agent.idle` — per workspace, with how many agents work: 0
+ *   while only background tasks keep it busy. When only their number changes, another `agent.busy` says so.
  *
  * Every period that starts also ends. A clean quit ends the open ones at once.
  * After a sleep or a crash nobody saw the end, so they end at the last moment

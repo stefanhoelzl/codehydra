@@ -1,11 +1,11 @@
 <!--
   StatsBars.svelte
 
-  The user's time beside the agents' time, a pair of bars per day (per week for
-  a long range).
+  The four times side by side, a group of bars per day (per week for a long
+  range).
 -->
 <script lang="ts">
-  import type { StatsSeries } from "@shared/stats-types";
+  import type { StatsSeries, StatsTotals } from "@shared/stats-types";
   import { barPath, formatBucket, formatDay, formatDuration, hourTicks } from "./format";
 
   interface Props {
@@ -22,12 +22,22 @@
   const HEIGHT = 170;
   const HOUR = 3_600_000;
 
+  const METRICS: readonly { id: keyof StatsTotals; label: string }[] = [
+    { id: "active", label: "You" },
+    { id: "agent", label: "Agents" },
+    { id: "busy", label: "Busy" },
+    { id: "shell", label: "Shell" },
+  ];
+
   const buckets = $derived(series.buckets);
   const ticks = $derived(
-    hourTicks(Math.max(0, ...buckets.map((bucket) => Math.max(bucket.active, bucket.agent))))
+    hourTicks(Math.max(0, ...buckets.flatMap((bucket) => METRICS.map(({ id }) => bucket[id]))))
   );
   const slot = $derived((WIDTH - LEFT) / Math.max(1, buckets.length));
-  const bar = $derived(Math.min(24, (slot - 2) * 0.36));
+  /** Between two bars of a group. */
+  const gap = $derived(slot < 40 ? 1 : 2);
+  const bar = $derived(Math.min(16, (slot * 0.84 - gap * (METRICS.length - 1)) / METRICS.length));
+  const group = $derived(METRICS.length * bar + (METRICS.length - 1) * gap);
   const labelEvery = $derived(Math.ceil(buckets.length / 8));
 
   const heightOf = (time: number): number => (time / HOUR / ticks.at(-1)!) * PLOT;
@@ -35,15 +45,16 @@
 
 <section>
   <header>
-    <h2>You and agents per {series.unit}</h2>
-    <span class="key"><i class="user"></i>You</span>
-    <span class="key"><i class="agent"></i>Agents</span>
+    <h2>Time per {series.unit}</h2>
+    {#each METRICS as { id, label } (id)}
+      <span class="key {id}"><i></i>{label}</span>
+    {/each}
   </header>
   <svg
     class="wide"
     viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
     role="img"
-    aria-label={`Your time and agent time per ${series.unit}`}
+    aria-label={`Your time, agent time, busy time and shell-only time per ${series.unit}`}
   >
     {#each ticks as tick (tick)}
       {@const y = TOP + PLOT - heightOf(tick * HOUR)}
@@ -52,15 +63,27 @@
     {/each}
     {#each buckets as bucket, index (bucket.from)}
       {@const center = LEFT + slot * (index + 0.5)}
-      <path class="user" d={barPath(center - bar - 1, TOP + PLOT, bar, heightOf(bucket.active))} />
-      <path class="agent" d={barPath(center + 1, TOP + PLOT, bar, heightOf(bucket.agent))} />
+      {#each METRICS as { id }, position (id)}
+        <path
+          class={id}
+          d={barPath(
+            center - group / 2 + position * (bar + gap),
+            TOP + PLOT,
+            bar,
+            heightOf(bucket[id])
+          )}
+        />
+      {/each}
       <rect
         class="hit"
         x={LEFT + slot * index}
         y={TOP}
         width={slot}
         height={PLOT}
-        data-tip={`${formatBucket(bucket, withYear)}\nYou ${formatDuration(bucket.active)}\nAgents ${formatDuration(bucket.agent)}`}
+        data-tip={[
+          formatBucket(bucket, withYear),
+          ...METRICS.map(({ id, label }) => `${label} ${formatDuration(bucket[id])}`),
+        ].join("\n")}
       />
       {#if index % labelEvery === 0}
         <text x={center} y={HEIGHT - 10} text-anchor="middle">{formatDay(bucket.from)}</text>
@@ -80,23 +103,28 @@
   .key i {
     width: 10px;
     height: 10px;
+    background: var(--metric);
     border-radius: 3px;
   }
 
-  i.user {
-    background: var(--ch-stats-user);
+  path {
+    fill: var(--metric);
   }
 
-  i.agent {
-    background: var(--ch-stats-agent);
+  .active {
+    --metric: var(--ch-stats-user);
   }
 
-  path.user {
-    fill: var(--ch-stats-user);
+  .agent {
+    --metric: var(--ch-stats-agent);
   }
 
-  path.agent {
-    fill: var(--ch-stats-agent);
+  .busy {
+    --metric: var(--ch-stats-busy);
+  }
+
+  .shell {
+    --metric: var(--ch-stats-shell);
   }
 
   line {

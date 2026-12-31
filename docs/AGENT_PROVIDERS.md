@@ -235,7 +235,7 @@ interface AgentProvider {
 - `disconnect()` preserves state for reconnection; `dispose()` is final cleanup
 - Status changes should be emitted as soon as they occur
 - While busy, `onStatusChange` also reports how many agents work (main agent and
-  sub-agents, at least 1), again whenever that changes; the statistics' agent time
+  sub-agents; Claude: 0 while only background shells or monitors keep it busy), again whenever that changes; the statistics' agent time
   is weighed by it. Claude counts `SubagentStart`/`SubagentStop` and corrects itself
   from `background_tasks` at the main `Stop` (`trackWorkingAgents`); OpenCode counts
   the root and its busy child sessions

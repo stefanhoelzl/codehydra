@@ -49,7 +49,7 @@ describe("trackWorkingAgents", () => {
     let agents = INITIAL_WORKING_AGENTS;
     return hooks.map(([hookName, payload = {}]) => {
       agents = trackWorkingAgents(agents, hookName, payload);
-      return countWorkingAgents(agents);
+      return countWorkingAgents(agents, INITIAL_HOOK_FLAGS);
     });
   };
   const running = (...ids: string[]): ClaudeCodeBridgePayload => ({
@@ -72,6 +72,16 @@ describe("trackWorkingAgents", () => {
         ["Stop", running()]
       )
     ).toEqual([1, 2, 3, 3, 2, 2, 1, 2, 1, 1]);
+  });
+
+  it("counts nobody while only background tasks keep the workspace busy", () => {
+    const waiting = { ...INITIAL_HOOK_FLAGS, busyForBackgroundTasks: true };
+    const subagents = new Map([["a", undefined]]);
+    expect(countWorkingAgents(INITIAL_WORKING_AGENTS, waiting)).toBe(0);
+    expect(countWorkingAgents({ main: false, subagents }, waiting)).toBe(1);
+    // A compaction is the main agent's work.
+    const compacting = { ...waiting, ignoreNextSessionStart: true };
+    expect(countWorkingAgents(INITIAL_WORKING_AGENTS, compacting)).toBe(1);
   });
 
   it("puts itself right at the main agent's Stop", () => {

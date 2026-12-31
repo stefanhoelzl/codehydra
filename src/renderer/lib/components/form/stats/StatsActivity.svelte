@@ -1,17 +1,20 @@
 <!--
   StatsActivity.svelte
 
-  The statistics' activity squares: one square per hour with a row per day for
-  up to a week, else one per day with a column per week (Monday on top), shaded
-  by how much of the chosen metric falls into it. Wider than the dialog, it
-  scrolls sideways, starting at the latest day.
+  The statistics' activity squares, shaded by how much of the chosen metric falls
+  into each. Up to a week, a row is a day; for longer, a weekday (Monday on top),
+  one week after the other. The backend picks how much time a square covers, so
+  that small squares fill the width; past that they scroll sideways, starting at
+  the latest day.
 -->
 <script lang="ts">
   import type { StatsBucket, StatsSeries, StatsTotals } from "@shared/stats-types";
   import {
     dateOf,
     formatBucket,
+    formatDay,
     formatDuration,
+    formatHour,
     formatMonth,
     formatWeekday,
     levelOf,
@@ -33,22 +36,33 @@
     { id: "active", label: "Your time" },
     { id: "agent", label: "Agent time" },
     { id: "busy", label: "Agent busy" },
+    { id: "shell", label: "Shell only" },
   ];
 
   const GAP = 3;
+  /** Added between two weeks, when a day has several squares. */
+  const WEEK_GAP = 3;
   const TOP = 18;
-  const HOUR_SIZE = 22;
-  const HOUR_LEFT = 76;
-  const DAY_LEFT = 34;
-  /** The width squares are sized to fit into. */
-  const FIT_WIDTH = 840;
+  const MIN_SIZE = 8;
+  const MAX_SIZE = 22;
+  /** Room for the row labels: a date, or a weekday. */
+  const DATE_LEFT = 76;
+  const WEEKDAY_LEFT = 34;
+  /** Weeks at least this wide are labelled one by one, narrower ones by month. */
+  const LABELLED_WEEK = 48;
+  /** The width to fill before it is measured. */
+  const DEFAULT_WIDTH = 840;
   const LEVELS = [0, 1, 2, 3, 4] as const;
 
   let metric = $state<Metric>("active");
+  let measured = $state(0);
 
   const buckets = $derived(series.buckets);
-  const hourly = $derived(series.unit === "hour");
   const max = $derived(Math.max(0, ...buckets.map((bucket) => bucket[metric])));
+  /** Squares per day. */
+  const perDay = $derived(
+    Math.max(1, buckets.filter((bucket) => bucket.from === buckets[0]?.from).length)
+  );
 
   interface Label {
     readonly x: number;
@@ -57,64 +71,66 @@
   }
 
   const layout = $derived.by(() => {
-    const labels: Label[] = [];
-    if (hourly) {
-      const step = HOUR_SIZE + GAP;
-      for (let hour = 0; hour < 24; hour += 3) {
-        labels.push({
-          x: HOUR_LEFT + hour * step,
-          y: 10,
-          text: `${String(hour).padStart(2, "0")}:00`,
-        });
-      }
-      const rows = buckets.length / 24;
-      for (let row = 0; row < rows; row++) {
-        labels.push({
-          x: 0,
-          y: TOP + row * step + 15,
-          text: formatWeekday(buckets[row * 24]!.from),
-        });
-      }
-      return {
-        size: HOUR_SIZE,
-        width: HOUR_LEFT + 24 * step,
-        height: TOP + rows * step,
-        at: (index: number) => ({
-          x: HOUR_LEFT + (index % 24) * step,
-          y: TOP + Math.floor(index / 24) * step,
-        }),
-        labels,
-      };
-    }
+    const days = buckets.filter((_, index) => index % perDay === 0);
+    const oneWeek = days.length <= 7;
+    const offset = oneWeek || days[0] === undefined ? 0 : weekdayOf(days[0].from);
+    const weeks = oneWeek ? 1 : Math.ceil((offset + days.length) / 7);
+    const columns = weeks * perDay;
+    const left = oneWeek ? DATE_LEFT : WEEKDAY_LEFT;
+    const weekGap = perDay > 1 ? WEEK_GAP : 0;
+    const room = (measured || DEFAULT_WIDTH) - left + GAP - (weeks - 1) * weekGap;
+    const step = Math.max(MIN_SIZE + GAP, room / Math.max(1, columns));
+    // On whole pixels, so that every gap looks the same.
+    const xOf = (column: number): number =>
+      left + Math.round(column * step) + Math.floor(column / perDay) * weekGap;
+    const endOf = (column: number): number =>
+      left + Math.round((column + 1) * step) - GAP + Math.floor(column / perDay) * weekGap;
+    const size = Math.min(MAX_SIZE, Math.floor(step) - GAP);
+    const yOf = (row: number): number => TOP + row * (size + GAP);
+    const rows = oneWeek ? days.length : 7;
 
-    const first = buckets[0]?.from;
-    const offset = first === undefined ? 0 : weekdayOf(first);
-    const columns = Math.ceil((offset + buckets.length) / 7);
-    const size = Math.max(9, Math.min(14, Math.floor((FIT_WIDTH - DAY_LEFT) / columns) - GAP));
-    const step = size + GAP;
-    ["Mon", "", "Wed", "", "Fri"].forEach((text, row) => {
-      if (text !== "") labels.push({ x: 0, y: TOP + row * step + size - 2, text });
-    });
-    // A month is named where it starts. The first one shown is, too, unless the
-    // next one's name would run into it.
-    const startsMonth = (bucket: StatsBucket): boolean => dateOf(bucket.from).getUTCDate() === 1;
-    const ahead = buckets.slice(1, 11).some(startsMonth);
-    let lastX = Number.NEGATIVE_INFINITY;
-    buckets.forEach((bucket, index) => {
-      if (!startsMonth(bucket) && !(index === 0 && !ahead)) return;
-      const x = DAY_LEFT + Math.floor((offset + index) / 7) * step;
-      if (x - lastX <= 30) return;
-      labels.push({ x, y: 10, text: formatMonth(bucket.from) });
-      lastX = x;
-    });
+    const labels: Label[] = [];
+    const nameRow = (row: number, text: string): void => {
+      labels.push({ x: 0, y: yOf(row) + size / 2 + 4, text });
+    };
+    if (oneWeek) {
+      days.forEach((day, row) => nameRow(row, formatWeekday(day.from)));
+      for (let part = 0; part < perDay; part += perDay / 8) {
+        labels.push({ x: xOf(part), y: 10, text: formatHour((part * 24) / perDay) });
+      }
+    } else {
+      ["Mon", "Wed", "Fri"].forEach((text, index) => nameRow(index * 2, text));
+      const weekOf = (day: number): number => Math.floor((offset + day) / 7);
+      if (perDay * step >= LABELLED_WEEK) {
+        days.forEach((day, index) => {
+          if (index > 0 && (offset + index) % 7 !== 0) return;
+          labels.push({ x: xOf(weekOf(index) * perDay), y: 10, text: formatDay(day.from) });
+        });
+      } else {
+        // A month is named where it starts. The first one shown is, too, unless
+        // the next one's name would run into it.
+        const startsMonth = (day: StatsBucket): boolean => dateOf(day.from).getUTCDate() === 1;
+        const ahead = days.slice(1, 11).some(startsMonth);
+        let lastX = Number.NEGATIVE_INFINITY;
+        days.forEach((day, index) => {
+          if (!startsMonth(day) && !(index === 0 && !ahead)) return;
+          const x = xOf(weekOf(index) * perDay);
+          if (x - lastX <= 30) return;
+          labels.push({ x, y: 10, text: formatMonth(day.from) });
+          lastX = x;
+        });
+      }
+    }
     return {
       size,
-      width: DAY_LEFT + columns * step,
-      height: TOP + 7 * step,
-      at: (index: number) => ({
-        x: DAY_LEFT + Math.floor((offset + index) / 7) * step,
-        y: TOP + ((offset + index) % 7) * step,
-      }),
+      width: endOf(columns - 1),
+      height: yOf(rows),
+      at: (index: number) => {
+        const day = offset + Math.floor(index / perDay);
+        const column = (oneWeek ? 0 : Math.floor(day / 7) * perDay) + (index % perDay);
+        const x = xOf(column);
+        return { x, y: yOf(oneWeek ? day : day % 7), width: endOf(column) - x };
+      },
       labels,
     };
   });
@@ -128,7 +144,7 @@
   });
 </script>
 
-<section class:agents={metric !== "active"}>
+<section class={metric}>
   <header>
     <h2>Activity</h2>
     <Segments
@@ -138,28 +154,23 @@
       onPick={(id) => (metric = id)}
     />
   </header>
-  <div class="scroller" bind:this={scroller}>
-    <svg
-      width={layout.width}
-      height={layout.height}
-      role="img"
-      aria-label={`Activity per ${series.unit}`}
-    >
+  <div class="scroller" bind:this={scroller} bind:clientWidth={measured}>
+    <svg width={layout.width} height={layout.height} role="img" aria-label="Activity">
       {#each layout.labels as label (`${label.x}:${label.y}`)}
         <text x={label.x} y={label.y}>{label.text}</text>
       {/each}
       {#each buckets as bucket, index (`${bucket.from}:${bucket.hour ?? ""}`)}
-        {@const { x, y } = layout.at(index)}
+        {@const { x, y, width } = layout.at(index)}
         {@const value = bucket[metric]}
         {@const level = levelOf(value, max)}
         <rect
           class="square l{level}"
           {x}
           {y}
-          width={layout.size}
+          {width}
           height={layout.size}
           rx="3"
-          data-tip={`${level === 0 ? "No activity" : formatDuration(value)}\n${formatBucket(bucket, withYear)}`}
+          data-tip={`${level === 0 ? "No activity" : formatDuration(value)}\n${formatBucket(bucket, withYear, 24 / perDay)}`}
         />
       {/each}
     </svg>
@@ -176,12 +187,20 @@
 </section>
 
 <style>
-  section {
+  .active {
     --metric: var(--ch-stats-user);
   }
 
-  section.agents {
+  .agent {
     --metric: var(--ch-stats-agent);
+  }
+
+  .busy {
+    --metric: var(--ch-stats-busy);
+  }
+
+  .shell {
+    --metric: var(--ch-stats-shell);
   }
 
   .scroller {

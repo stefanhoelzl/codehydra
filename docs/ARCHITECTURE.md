@@ -178,7 +178,7 @@ Projects can be created by cloning from a git URL. A "remote" (managed) project 
 
 - **An event log.** `user.active`/`user.inactive`, `agent.busy`/`agent.idle` and `workspace.created/deleted/hibernated/woken`, each with an instance id: a workspace reusing a name is a new instance. Every number is derived from it at read time (`report.ts`), split at local midnight.
 - **User activity** (`recorder.ts`) = a selected workspace, a focused window, and `ViewBoundary.onBeforeInputEvent` / `onMouseInput` within 2 minutes. Both fire for nested iframes; the wheel in one does not. Input an agent dispatches over the CDP endpoint is announced by BrowserCdpModule (`onAgentInput`) and ignored.
-- **Agent time** weighs each busy period by how many agents worked: `workingAgents` on the busy status of `agent:status-updated`, counted by the providers (Claude: `trackWorkingAgents` in `hook-status.ts`; OpenCode: busy child sessions). A changed number is another `agent.busy`.
+- **Agent time** weighs each busy period by how many agents worked: `workingAgents` on the busy status of `agent:status-updated`, counted by the providers (Claude: `trackWorkingAgents` in `hook-status.ts`; OpenCode: busy child sessions). A changed number is another `agent.busy`. While only background shells or monitors keep a workspace busy the number is 0: no agent time, but **shell only** time, summed over workspaces (Claude only; recorded as 1 agent before this existed).
 - **Estimated ends.** An alive timestamp is saved every minute. A period left open by a crash, or spanning a sleep, ends at the last one, with `estimated` set.
 - **Readers**: the statistics dialog (a `stats` form section, queried by change events) and the `stats.*` registry entries.
 
