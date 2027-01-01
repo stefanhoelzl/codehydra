@@ -55,6 +55,7 @@ export const CLI_MAP: Readonly<Record<OperationName, CliMapping | null>> = {
   },
   "workspace.wakeup.clear": { path: ["ws", "wakeup", "clear"] },
   "workspace.wakeup.show": { path: ["ws", "wakeup", "show"] },
+  "workspace.wait-until": { path: ["wait-until"], text: true },
   "workspace.processes": { path: ["ws", "processes"] },
   // A project type's positional option (git's `base`) follows `name`: the
   // entry's `trailingPositionals`, so this map names no type's field.

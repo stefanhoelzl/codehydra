@@ -65,11 +65,14 @@ import {
   type WakeWorkspaceIntent,
 } from "../intents/wake-workspace";
 import {
+  EVENT_WORKSPACE_HIBERNATED,
   HIBERNATED_AT_METADATA_KEY,
   HIBERNATED_METADATA_KEY,
   readHibernatedAt,
 } from "../intents/hibernate-workspace";
 import { EVENT_WORKSPACE_DELETED } from "../intents/delete-workspace";
+import { EVENT_PROJECT_CLOSED } from "../intents/close-project";
+import { APP_SHUTDOWN_OPERATION_ID } from "../intents/app-shutdown";
 import {
   INTENT_SEND_AGENT_MESSAGE,
   type SendAgentMessageIntent,
@@ -78,12 +81,16 @@ import { workspaceRefSchema, type WorkspaceRef } from "../intents/contract";
 import { tagKey } from "../shared/api/types";
 import { getErrorMessage } from "../shared/error-utils";
 import { Path } from "../utils/path/path";
+import { parseWorkspaceRef } from "../utils/ref";
 import { formatDuration } from "../utils/duration";
 import {
   DEFAULT_WAKEUP_TIMEOUT_SECONDS,
+  type WaitOutcome,
   type Wakeup,
   type WakeupStatus,
   type Wakeups,
+  type WatchState,
+  type WorkspaceWatch,
 } from "../api/entries/deps";
 import { TEMPORARY_FAILURE_GRACE_MS, type PollError } from "./poll-module";
 import { SHELL_NAMES } from "./scripts/shells";
@@ -191,6 +198,24 @@ function parseOutput(stdout: string): z.infer<typeof outputSchema> {
   return parsed.data;
 }
 
+/** A workspace's name, for messages: the name its ref carries. */
+function nameOf(workspaceRef: WorkspaceRef): string {
+  return parseWorkspaceRef(workspaceRef)?.name ?? workspaceRef;
+}
+
+const STATE_WORDS: Readonly<Record<WatchState, string>> = {
+  deleted: "is deleted",
+  hibernated: "hibernates",
+  woken: "wakes",
+};
+
+/** What is known about the workspaces right now, beside the list: what an event just said. */
+interface Overrides {
+  readonly gone?: WorkspaceRef;
+  readonly hibernated?: WorkspaceRef;
+  readonly woken?: WorkspaceRef;
+}
+
 /** The end of a script's output, for a message. */
 function tail(output: string): string {
   const trimmed = output.trim();
@@ -224,6 +249,8 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
   const temporarySince = new Map<WorkspaceRef, number>();
   /** Workspaces being woken by this module, so two checks never wake one twice. */
   const waking = new Set<WorkspaceRef>();
+  /** Set once the app starts shutting down: projects closing then are no news. */
+  let stopped = false;
 
   function record(
     workspaceRef: WorkspaceRef,
@@ -390,6 +417,152 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
   }
 
   // ---------------------------------------------------------------------------
+  // Waiting for workspaces (`ch wait-until`)
+  // ---------------------------------------------------------------------------
+
+  /** One caller waiting until workspaces are in their states. */
+  interface Waiter {
+    readonly watches: readonly WorkspaceWatch[];
+    readonly all: boolean;
+    /** With `all`: how each watch that has been met was (it stays counted). */
+    readonly met: Map<number, string>;
+    readonly done: (message: string) => void;
+  }
+
+  const waiters = new Set<Waiter>();
+
+  /**
+   * Whether each open workspace is hibernated, as the list says — overridden
+   * by what an event just said, which the list may lag.
+   */
+  async function workspaceStates(overrides: Overrides): Promise<Map<WorkspaceRef, boolean>> {
+    const projects = await deps.dispatcher.dispatch<ListProjectsIntent>({
+      type: INTENT_LIST_PROJECTS,
+      payload: {},
+    });
+    const hibernated = new Map<WorkspaceRef, boolean>();
+    for (const project of projects ?? []) {
+      for (const workspace of project.workspaces) {
+        hibernated.set(workspace.ref, workspace.metadata[HIBERNATED_METADATA_KEY] === "true");
+      }
+    }
+    if (overrides.gone !== undefined) hibernated.delete(overrides.gone);
+    if (overrides.hibernated !== undefined) hibernated.set(overrides.hibernated, true);
+    if (overrides.woken !== undefined) hibernated.set(overrides.woken, false);
+    return hibernated;
+  }
+
+  /**
+   * Whether a watched workspace is in the state it is waited for, said as a
+   * sentence; undefined when it is not. A workspace that is gone is in every
+   * state: it never will be now.
+   */
+  function reached(
+    watch: WorkspaceWatch,
+    hibernated: ReadonlyMap<WorkspaceRef, boolean>
+  ): string | undefined {
+    const name = nameOf(watch.workspace);
+    const state = hibernated.get(watch.workspace);
+    if (state === undefined) {
+      return watch.until === "deleted"
+        ? `${name} was deleted (or its project closed)`
+        : `${name} is gone (deleted, or its project closed)`;
+    }
+    if (watch.until === "hibernated" && state) return `${name} is hibernated`;
+    if (watch.until === "woken" && !state) return `${name} is awake`;
+    return undefined;
+  }
+
+  /** What a waiter still waits for, for a timeout's message. */
+  function pending(waiter: Waiter): string {
+    const open = waiter.watches.filter((_, index) => !waiter.met.has(index));
+    return open
+      .map((watch) => `${nameOf(watch.workspace)} ${STATE_WORDS[watch.until]}`)
+      .join(waiter.all ? " and " : " or ");
+  }
+
+  /** End every wait whose conditions are met. */
+  async function checkWaiters(overrides: Overrides = {}): Promise<void> {
+    if (stopped || waiters.size === 0) return;
+    const hibernated = await workspaceStates(overrides);
+    for (const waiter of waiters) {
+      waiter.watches.forEach((watch, index) => {
+        const reason = reached(watch, hibernated);
+        if (reason !== undefined && !waiter.met.has(index)) waiter.met.set(index, reason);
+        // Without all, only the state right now counts.
+        if (reason === undefined && !waiter.all) waiter.met.delete(index);
+      });
+      if (waiter.all) {
+        if (waiter.met.size < waiter.watches.length) continue;
+        waiter.done(
+          `${[...waiter.met.entries()]
+            .sort(([a], [b]) => a - b)
+            .map(([, r]) => r)
+            .join("; ")}.`
+        );
+      } else {
+        const first = [...waiter.met.entries()].sort(([a], [b]) => a - b)[0];
+        if (first === undefined) continue;
+        waiter.done(`${first[1]}.`);
+      }
+    }
+  }
+
+  /** Check the waits without failing the caller: an event handler or a tick. */
+  async function checkWaitersSafely(overrides?: Overrides): Promise<void> {
+    try {
+      await checkWaiters(overrides);
+    } catch (error) {
+      deps.logger.warn("Checking waits for workspaces failed", { error: getErrorMessage(error) });
+    }
+  }
+
+  async function waitUntil(
+    watches: readonly WorkspaceWatch[],
+    options: {
+      readonly all: boolean;
+      readonly timeoutMs: number | null;
+      readonly signal: AbortSignal;
+    }
+  ): Promise<WaitOutcome> {
+    return new Promise<WaitOutcome>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const end = (outcome: WaitOutcome): void => {
+        if (!waiters.delete(waiter)) return;
+        clearTimeout(timer);
+        options.signal.removeEventListener("abort", onAbort);
+        resolve(outcome);
+      };
+      const waiter: Waiter = {
+        watches,
+        all: options.all,
+        met: new Map(),
+        done: (message) => end({ reached: true, message }),
+      };
+      const onAbort = (): void => end({ reached: false, waitingFor: pending(waiter) });
+      if (options.signal.aborted) {
+        resolve({ reached: false, waitingFor: pending(waiter) });
+        return;
+      }
+      // Registered before the first look, so no event between the two is missed.
+      waiters.add(waiter);
+      options.signal.addEventListener("abort", onAbort);
+      if (options.timeoutMs !== null) {
+        timer = setTimeout(
+          () => end({ reached: false, waitingFor: pending(waiter) }),
+          options.timeoutMs
+        );
+      }
+      checkWaiters().catch((error: unknown) => {
+        if (!waiters.delete(waiter)) return;
+        clearTimeout(timer);
+        options.signal.removeEventListener("abort", onAbort);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // Polling
   // ---------------------------------------------------------------------------
 
@@ -483,11 +656,25 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
 
   const hooks = defineHooks({
     [POLL_TICK_OPERATION_ID]: {
-      collect: { handler: async () => ({ result: { jobs: await collect() } }) },
+      collect: {
+        handler: async () => {
+          // A safety net for the events below (and the list they may run ahead of).
+          await checkWaitersSafely();
+          return { result: { jobs: await collect() } };
+        },
+      },
       result: {
         handler: async (ctx) => {
           if (ctx.job.owner !== WAKEUP_OWNER) return;
           return { result: { errors: await handle(ctx.job, ctx.run) } };
+        },
+      },
+    },
+    [APP_SHUTDOWN_OPERATION_ID]: {
+      // Before "stop", which tears projects down: their closing is no news.
+      drain: {
+        handler: async () => {
+          stopped = true;
         },
       },
     },
@@ -502,18 +689,35 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
           type: INTENT_GET_METADATA,
           payload: { workspaceRef },
         });
-        if (metadata === undefined) return;
-        if (!(WAKEUP_METADATA_KEY in metadata) && !(WAKEUP_TAG_KEY in metadata)) return;
-        await set(workspaceRef, null);
+        if (metadata !== undefined) {
+          if (WAKEUP_METADATA_KEY in metadata || WAKEUP_TAG_KEY in metadata) {
+            await set(workspaceRef, null);
+          }
+        }
+        await checkWaitersSafely({ woken: workspaceRef });
+      },
+    },
+    [EVENT_WORKSPACE_HIBERNATED]: {
+      handler: async (event): Promise<void> => {
+        await checkWaitersSafely({ hibernated: event.payload.workspaceRef });
+      },
+    },
+    [EVENT_PROJECT_CLOSED]: {
+      handler: async (): Promise<void> => {
+        await checkWaitersSafely();
       },
     },
     [EVENT_WORKSPACE_DELETED]: {
       handler: async (event): Promise<void> => {
         lastRuns.delete(event.payload.workspaceRef);
         temporarySince.delete(event.payload.workspaceRef);
+        // A project's teardown is left to project:closed, which quitting stops.
+        if (event.payload.worktreeRemoved) {
+          await checkWaitersSafely({ gone: event.payload.workspaceRef });
+        }
       },
     },
   });
 
-  return { name: "wakeup", hooks, events, api: { set, show } };
+  return { name: "wakeup", hooks, events, api: { set, show, waitUntil } };
 }

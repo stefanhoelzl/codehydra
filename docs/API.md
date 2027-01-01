@@ -832,6 +832,7 @@ $ ch ws ask "Deploy?" --options Deploy --sidebar  # waits for the user's answer
 $ ch ws agent message "main is green again"      # for the agent
 $ ch ws diff old.ts new.ts           # builds the $vscode Uri wrappers for you
 $ ch lock take device "smoke test"   # wait for, then hold, a shared resource
+$ ch wait-until --deleted feature-x  # block until another workspace is gone
 $ ch config set sidebar.width 300    # writes config.json, like the settings dialog
 ```
 

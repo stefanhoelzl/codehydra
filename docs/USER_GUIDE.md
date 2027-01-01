@@ -568,6 +568,39 @@ ch ws hibernate --wakeup '…' --timeout 10d        # …or after 10 days at the
   apart, in its own color, after the project's other hibernated workspaces;
   hover its row to see what wakes it.
 
+### Waiting for workspaces
+
+`ch wait-until` blocks until other workspaces get somewhere, then prints how,
+in one sentence:
+
+```sh
+ch wait-until --deleted feature-x                       # until feature-x is deleted
+ch wait-until --hibernated a --hibernated b --all        # until both are hibernated
+ch wait-until --woken reviewer --deleted feature-x       # whichever comes first
+ch wait-until --deleted feature-x --timeout 2h || echo "still there"
+```
+
+- `--deleted <workspace>` waits until that workspace is deleted, or closed
+  with its project; `--hibernated <workspace>` until it is hibernated;
+  `--woken <workspace>` until it is awake. They repeat, for several
+  workspaces, and mix. A workspace is named as for `--workspace`: its name
+  (your own project first), `<project>::<name>` or its
+  [ref](#workspace-and-project-refs). A name that is not open fails the
+  command (exit 6); a full ref that is no longer open counts as gone.
+- It waits for **states**, not changes: a workspace already in its state
+  counts at once (`--hibernated` on a hibernated one returns straight away).
+  A workspace that is gone — deleted, or its project closed — counts as in
+  every state: it never will be now.
+- It returns as soon as the first one is there, or, with `--all`, once every
+  one has been (one that got there stays counted even if it leaves that state
+  again before the others get there).
+- `--timeout <duration>` (`90s`, `30m`, `12h`, `10d`, `2w`) gives up after that
+  long: exit 1, saying what it was still waiting for. Without it, it waits for
+  as long as it takes — run it as a background call.
+- It reacts the moment a workspace is deleted, hibernates or wakes, or a
+  project is closed. A workspace cannot wait for itself. It is a shell
+  command only (no MCP tool: an MCP call cannot wait that long).
+
 ### Deleting a workspace
 
 Hover a ready row (or one that could not be opened) and click its trash icon
@@ -2396,6 +2429,7 @@ exits 0 when it is running (or starting) and 3 when it is not.
 | `stats summary`, `stats events`                                    | Time spent by you and by agents, see [Statistics](#statistics)                                                                                                                                                                            |
 | `log <level> <message>`                                            | Write to CodeHydra's log                                                                                                                                                                                                                  |
 | `report-issue <description>`                                       | File a bug report                                                                                                                                                                                                                         |
+| `wait-until`                                                       | Wait until workspaces are deleted, hibernated or awake (`--deleted`, `--hibernated`, `--woken`, `--all`, `--timeout`), see [Waiting for workspaces](#waiting-for-workspaces)                                                              |
 | `bg <cmd…>`                                                        | Run a command without keeping the workspace busy                                                                                                                                                                                          |
 | `mcp`, `claude`, `opencode`                                        | The MCP server and agent launchers CodeHydra itself uses; extra arguments go to the agent                                                                                                                                                 |
 
@@ -2423,9 +2457,9 @@ ch guide plugins
   with exit 2 — add `--project` or pass the ref. `--project` without `--workspace` is exit 2 (except on
   `ws create`, `ws switch` and `stats`, whose own `--project` it is). On a command that
   acts on no workspace (`project`, `config`, `guide`, `log`, `lock ls`,
-  `ws create`, …) `--workspace` is exit 2 rather than ignored.
+  `wait-until`, `ws create`, …) `--workspace` is exit 2 rather than ignored.
 - `project`, `config`, `guide`, `log`, `stats`, `report-issue`, `lock ls`,
-  `notification`, `ws switch`, `ws open` and `ws create --project …` work
+  `wait-until`, `notification`, `ws switch`, `ws open` and `ws create --project …` work
   outside a workspace, and so does every workspace command given `--workspace`;
   other workspace commands exit 4 there.
 - `--format auto` (the default) prints human-readable output at a terminal and
