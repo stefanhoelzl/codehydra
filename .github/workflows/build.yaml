@@ -39,6 +39,9 @@ jobs:
   test:
     name: Build & test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Normally about 5 minutes. Without this a hang holds the run for GitHub's
+    # default of 6 hours.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
