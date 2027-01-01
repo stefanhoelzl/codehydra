@@ -1397,6 +1397,56 @@ describe("Sidebar", () => {
     });
   });
 
+  describe("motion", () => {
+    const originalAnimate = Element.prototype.animate;
+    beforeEach(() => {
+      // No layout here: give every element a size, so rows count as on screen.
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, 0, 200, 40)
+      );
+      // Animations that finish after their duration, on the fake clock.
+      Element.prototype.animate = (_keyframes, options): Animation => {
+        const duration = Number(typeof options === "object" ? options.duration : options);
+        const start = Date.now();
+        const timer = setTimeout(() => animation.onfinish?.(), duration);
+        const animation = {
+          onfinish: null as (() => void) | null,
+          get currentTime() {
+            return Math.min(duration, Date.now() - start);
+          },
+          cancel: () => clearTimeout(timer),
+        };
+        return animation as unknown as Animation;
+      };
+    });
+    afterEach(() => {
+      Element.prototype.animate = originalAnimate;
+    });
+
+    it.each([
+      ["while it still flies into the moon", 200],
+      ["after it landed in the moon", 1000],
+    ])("a row that wakes %s is visible again", async (_when, gap) => {
+      const projects = (hibernated: boolean): UiProjectRow[] => [
+        makeUiProjectRow([
+          makeUiWorkspaceRow("nap", { key: "nap", hibernated }),
+          makeUiWorkspaceRow("other", { key: "other" }),
+        ]),
+      ];
+      const { container, rerender } = setup({ projects: projects(false) });
+      await vi.advanceTimersByTimeAsync(1000);
+
+      rerender({ projects: projects(true) });
+      await vi.advanceTimersByTimeAsync(gap);
+      rerender({ projects: projects(false) });
+      await vi.advanceTimersByTimeAsync(2000);
+
+      expect(container.querySelectorAll('.ws[data-key="nap"]').length).toBe(1);
+      expect(rowOpen(container, "nap")).toBe(true);
+      expect(row(container, "nap").closest<HTMLElement>(".rowf")?.style.visibility).toBe("");
+    });
+  });
+
   describe("collapsed rail", () => {
     it("overlay and not hovered: the rail shows awake rows of expanded projects", () => {
       const { container } = setup({
