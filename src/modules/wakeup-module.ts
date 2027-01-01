@@ -92,7 +92,9 @@ import {
   type WatchState,
   type WorkspaceWatch,
 } from "../api/entries/deps";
-import { TEMPORARY_FAILURE_GRACE_MS, type PollError } from "./poll-module";
+import { TEMPORARY_FAILURE_EXIT, TEMPORARY_FAILURE_GRACE_MS, type PollError } from "./poll-module";
+import { describeStatus, type PendingRun, type ScriptRunner } from "./scripts/script-runner";
+import type { SecretsProvider } from "./secrets-module";
 import { SHELL_NAMES } from "./scripts/shells";
 
 /** The metadata key a workspace's wakeup is stored under (protected). */
@@ -129,10 +131,13 @@ const storedWakeupSchema = z
     script: z.string().min(1).optional(),
     shell: z.enum(SHELL_NAMES).optional(),
     env: z.record(z.string(), z.string()).optional(),
+    /** The script runs once, from hibernation until it returns (else: every poll). */
+    blocking: z.literal(true).optional(),
     /** Seconds; null for none; absent for the default. */
     timeoutSeconds: z.number().int().positive().nullable().optional(),
   })
-  .refine((wakeup) => wakeup.script !== undefined || typeof wakeup.timeoutSeconds === "number");
+  .refine((wakeup) => wakeup.script !== undefined || typeof wakeup.timeoutSeconds === "number")
+  .refine((wakeup) => wakeup.blocking === undefined || wakeup.script !== undefined);
 
 type StoredWakeup = z.infer<typeof storedWakeupSchema>;
 
@@ -159,7 +164,9 @@ export function decodeWakeup(value: string | undefined): StoredWakeup | undefine
  */
 export function describeWakeup(wakeup: StoredWakeup): string {
   const parts: string[] = [];
-  if (wakeup.script !== undefined) parts.push(wakeup.script);
+  if (wakeup.script !== undefined) {
+    parts.push(wakeup.blocking === true ? `until it returns: ${wakeup.script}` : wakeup.script);
+  }
   // The default timeout goes without saying; one given is part of what it waits for.
   if (typeof wakeup.timeoutSeconds === "number") {
     const after = formatDuration(wakeup.timeoutSeconds);
@@ -230,6 +237,10 @@ export interface WakeupModuleDeps {
   readonly pollErrors: (owner: string) => readonly PollError[];
   /** Tells the poll module a script is not due this tick (its failure stands). */
   readonly markWaiting: (job: Pick<PollJob, "owner" | "id">) => void;
+  /** Runs blocking scripts (polled ones go through the poll module). */
+  readonly runner: ScriptRunner;
+  /** A repository's secrets, fetched before a blocking script starts. Absent: none. */
+  readonly secrets?: SecretsProvider;
   /** Default: `Date.now`. */
   readonly now?: () => number;
 }
@@ -274,6 +285,8 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
   async function set(workspaceRef: WorkspaceRef, wakeup: Wakeup | null): Promise<void> {
     lastRuns.delete(workspaceRef);
     temporarySince.delete(workspaceRef);
+    retryOnTick.delete(workspaceRef);
+    stopBlocking(workspaceRef);
     if (wakeup === null) {
       await write(workspaceRef, WAKEUP_METADATA_KEY, null);
       await write(workspaceRef, WAKEUP_TAG_KEY, null);
@@ -284,10 +297,13 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
         script: wakeup.script,
         shell: wakeup.shell ?? "bash",
         env: { ...wakeup.env },
+        ...(wakeup.blocking === true && { blocking: true as const }),
       }),
       ...(wakeup.timeoutSeconds !== undefined && { timeoutSeconds: wakeup.timeoutSeconds }),
     };
     await write(workspaceRef, WAKEUP_METADATA_KEY, JSON.stringify(stored));
+    // Set on a workspace asleep already: a blocking script starts now.
+    if (stored.blocking === true) await startBlockingSafely();
   }
 
   async function show(workspaceRef: WorkspaceRef): Promise<WakeupStatus | null> {
@@ -313,7 +329,9 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
         script: wakeup.script,
         shell: wakeup.shell ?? "bash",
         env: wakeup.env ?? {},
+        ...(wakeup.blocking === true && { blocking: true }),
       }),
+      ...(running.has(workspaceRef) && { runningSince: running.get(workspaceRef)!.since }),
       timeoutSeconds: timeoutOf(wakeup),
       ...(deadline !== null && { deadline: new Date(deadline).toISOString() }),
       ...(lastRun !== undefined && { lastRun }),
@@ -563,6 +581,166 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
   }
 
   // ---------------------------------------------------------------------------
+  // Blocking scripts
+  // ---------------------------------------------------------------------------
+
+  /** A blocking script running for its hibernated workspace. */
+  interface RunningScript {
+    readonly controller: AbortController;
+    /** ISO time it started, for `ch ws wakeup show`. */
+    readonly since: string;
+  }
+
+  /** The blocking scripts running, by workspace. */
+  const running = new Map<WorkspaceRef, RunningScript>();
+  /** Workspaces whose blocking script failed temporarily: started again only by a tick. */
+  const retryOnTick = new Set<WorkspaceRef>();
+
+  function stopBlocking(workspaceRef: WorkspaceRef): void {
+    running.get(workspaceRef)?.controller.abort();
+    running.delete(workspaceRef);
+  }
+
+  /**
+   * Start the blocking script of every hibernated workspace that has one not
+   * running. One that failed temporarily waits for a tick (`fromTick`).
+   */
+  async function startBlocking(fromTick: boolean): Promise<void> {
+    if (stopped) return;
+    const projects = await deps.dispatcher.dispatch<ListProjectsIntent>({
+      type: INTENT_LIST_PROJECTS,
+      payload: {},
+    });
+    for (const project of projects ?? []) {
+      for (const workspace of project.workspaces) {
+        if (workspace.metadata[HIBERNATED_METADATA_KEY] !== "true") continue;
+        if (running.has(workspace.ref)) continue;
+        if (retryOnTick.has(workspace.ref) && !fromTick) continue;
+        const wakeup = decodeWakeup(workspace.metadata[WAKEUP_METADATA_KEY]);
+        if (wakeup?.blocking !== true || wakeup.script === undefined) continue;
+        retryOnTick.delete(workspace.ref);
+        void runBlocking(
+          { ref: project.ref, path: project.path },
+          { ref: workspace.ref, name: workspace.name, path: workspace.path },
+          { ...wakeup, script: wakeup.script }
+        );
+      }
+    }
+  }
+
+  /** Start blocking scripts without failing the caller: an event handler or a set. */
+  async function startBlockingSafely(fromTick = false): Promise<void> {
+    try {
+      await startBlocking(fromTick);
+    } catch (error) {
+      deps.logger.warn("Starting blocking wakeup scripts failed", {
+        error: getErrorMessage(error),
+      });
+    }
+  }
+
+  /**
+   * Run one blocking script to its end, and wake its workspace then: with its
+   * output as the message when it exits 0, telling its agent what went wrong
+   * when it fails. Exit 75 is a temporary failure: it runs again next tick,
+   * until its failures have gone on for the grace period.
+   */
+  async function runBlocking(
+    project: { readonly ref: string; readonly path: string },
+    workspace: { readonly ref: WorkspaceRef; readonly name: string; readonly path: string },
+    wakeup: StoredWakeup & { readonly script: string }
+  ): Promise<void> {
+    const controller = new AbortController();
+    running.set(workspace.ref, { controller, since: new Date(now()).toISOString() });
+    const log = deps.logger.scoped({ workspace: workspace.ref });
+    const logDir = new Path(logsRoot, projectDirName(project.path), workspace.name).toString();
+    const ours = (): boolean =>
+      !stopped &&
+      !controller.signal.aborted &&
+      running.get(workspace.ref)?.controller === controller;
+    try {
+      let env: Record<string, string> = { ...wakeup.env };
+      if (deps.secrets !== undefined) {
+        const secrets = await deps.secrets.resolve({
+          projectPath: project.path,
+          cwd: workspace.path,
+          label: `the wakeup script of "${workspace.name}"`,
+        });
+        if (!ours()) return;
+        if (secrets.missing !== undefined) {
+          // Not run: the next tick tries again, as a poll script is skipped.
+          log.debug("Blocking wakeup script not started: its secrets are missing");
+          retryOnTick.add(workspace.ref);
+          return;
+        }
+        env = { ...secrets.env, ...env };
+      }
+      let pendingRun: PendingRun;
+      try {
+        pendingRun = await deps.runner.run({
+          source: "wakeup",
+          entry: workspace.name,
+          shell: wakeup.shell ?? "bash",
+          script: wakeup.script,
+          cwd: new Path(workspace.path),
+          input: { workspace: workspace.ref, project: project.ref, workspacePath: workspace.path },
+          logDir: new Path(logDir),
+          ...(Object.keys(env).length > 0 && { env }),
+          workspaceDir: new Path(workspace.path),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (!ours()) return;
+        const failure = `could not start: ${getErrorMessage(error)}`;
+        record(workspace.ref, "failed", failure);
+        void wake(
+          workspace.ref,
+          `blocking script failed: ${failure}`,
+          failureMessage(failure, { stdout: "", stderr: "" }, logDir)
+        );
+        return;
+      }
+      const { result } = pendingRun;
+      const ok = result.status === "exited" && result.exitCode === 0;
+      if (!ours()) {
+        await pendingRun.finish({ outcome: "failed", reason: "stopped" });
+        return;
+      }
+      if (ok) {
+        await pendingRun.finish({ outcome: "ok" });
+        temporarySince.delete(workspace.ref);
+        const message = result.stdout.trim();
+        void wake(
+          workspace.ref,
+          "its blocking script returned",
+          message === "" ? undefined : message
+        );
+        return;
+      }
+      const failure = describeStatus(result);
+      await pendingRun.finish({ outcome: "failed", reason: failure });
+      record(workspace.ref, "failed", failure);
+      if (result.status === "exited" && result.exitCode === TEMPORARY_FAILURE_EXIT) {
+        const since = temporarySince.get(workspace.ref) ?? now();
+        temporarySince.set(workspace.ref, since);
+        if (now() - since < TEMPORARY_FAILURE_GRACE_MS) {
+          log.debug("Blocking wakeup script failed temporarily, starting it again next tick");
+          retryOnTick.add(workspace.ref);
+          return;
+        }
+      }
+      temporarySince.delete(workspace.ref);
+      void wake(
+        workspace.ref,
+        `blocking script failed: ${failure}`,
+        failureMessage(failure, result, logDir)
+      );
+    } finally {
+      if (running.get(workspace.ref)?.controller === controller) running.delete(workspace.ref);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Polling
   // ---------------------------------------------------------------------------
 
@@ -587,7 +765,8 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
           void wakeOnTimeout(workspace.ref, wakeup, hibernatedAt);
           continue;
         }
-        if (wakeup.script === undefined) continue;
+        // A blocking script is not polled: startBlocking runs it.
+        if (wakeup.script === undefined || wakeup.blocking === true) continue;
         const lastRun = lastRuns.get(workspace.ref);
         const gap = runGap(hibernatedAt, now());
         if (lastRun !== undefined && now() - Date.parse(lastRun.at) < gap) {
@@ -660,7 +839,10 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
         handler: async () => {
           // A safety net for the events below (and the list they may run ahead of).
           await checkWaitersSafely();
-          return { result: { jobs: await collect() } };
+          const jobs = await collect();
+          // After collect, which wakes a timed-out workspace instead.
+          await startBlockingSafely(true);
+          return { result: { jobs } };
         },
       },
       result: {
@@ -677,6 +859,12 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
           stopped = true;
         },
       },
+      // A script is a child of the app: the OS does not take it down with it.
+      stop: {
+        handler: async () => {
+          for (const workspaceRef of [...running.keys()]) stopBlocking(workspaceRef);
+        },
+      },
     },
   });
 
@@ -689,6 +877,8 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
           type: INTENT_GET_METADATA,
           payload: { workspaceRef },
         });
+        stopBlocking(workspaceRef);
+        retryOnTick.delete(workspaceRef);
         if (metadata !== undefined) {
           if (WAKEUP_METADATA_KEY in metadata || WAKEUP_TAG_KEY in metadata) {
             await set(workspaceRef, null);
@@ -700,6 +890,7 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
     [EVENT_WORKSPACE_HIBERNATED]: {
       handler: async (event): Promise<void> => {
         await checkWaitersSafely({ hibernated: event.payload.workspaceRef });
+        await startBlockingSafely();
       },
     },
     [EVENT_PROJECT_CLOSED]: {
@@ -711,6 +902,8 @@ export function createWakeupModule(deps: WakeupModuleDeps): WakeupModule {
       handler: async (event): Promise<void> => {
         lastRuns.delete(event.payload.workspaceRef);
         temporarySince.delete(event.payload.workspaceRef);
+        retryOnTick.delete(event.payload.workspaceRef);
+        stopBlocking(event.payload.workspaceRef);
         // A project's teardown is left to project:closed, which quitting stops.
         if (event.payload.worktreeRemoved) {
           await checkWaitersSafely({ gone: event.payload.workspaceRef });

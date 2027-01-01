@@ -251,14 +251,21 @@ export interface WakeupScript {
 }
 
 /**
- * What wakes a hibernated workspace: its script says so, or its timeout
- * passes — whichever comes first. At least one of the two is set.
+ * What wakes a hibernated workspace: its script says so (or, blocking,
+ * returns), or its timeout passes — whichever comes first. At least one of
+ * the two is set.
  */
 export interface Wakeup {
   /** The script, its shell and variables; absent for a timeout alone. */
   readonly script?: string;
   readonly shell?: ScriptShell;
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * The script runs once, from hibernation until it returns, and its return
+   * wakes the workspace (its output the message); else it runs every poll and
+   * says when to wake.
+   */
+  readonly blocking?: boolean;
   /**
    * How long it may sleep at most, counted from when it hibernated: seconds,
    * or null for no limit. Absent: {@link DEFAULT_WAKEUP_TIMEOUT_SECONDS}.
@@ -275,6 +282,8 @@ export interface WakeupStatus extends Omit<Wakeup, "timeoutSeconds"> {
   readonly timeoutSeconds: number | null;
   /** While hibernated with a timeout: when it wakes at the latest (ISO time). */
   readonly deadline?: string;
+  /** A blocking script that is running: since when (ISO time). */
+  readonly runningSince?: string;
   /** The last run since it was set, if it has run (one that woke it cleared the script). */
   readonly lastRun?: {
     /** ISO time it finished. */

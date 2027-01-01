@@ -265,21 +265,39 @@ function createSetup(options?: { secrets?: SecretsProvider }) {
   dispatcher.registerOperation(statusOp);
 
   /** What each script prints, by script body. Unset: nothing (keep). */
-  const prints: Record<string, { stdout?: string; stderr?: string; exitCode?: number }> = {};
+  /** How a script ends. `hold`: it runs until `release` (or an abort) ends it. */
+  interface Outcome {
+    stdout?: string;
+    stderr?: string;
+    exitCode?: number;
+    hold?: boolean;
+  }
+  const prints: Record<string, Outcome> = {};
   const requests: ScriptRequest[] = [];
+  /** The held runs, by script body: ends one. */
+  const held = new Map<string, (outcome: Outcome, canceled?: boolean) => void>();
   const runner: ScriptRunner = {
     async run(request) {
       requests.push(request);
-      const outcome = prints[request.script] ?? {};
-      return {
+      const pendingOf = (outcome: Outcome, canceled = false) => ({
         result: {
-          status: "exited",
-          exitCode: outcome.exitCode ?? 0,
+          status: canceled ? ("canceled" as const) : ("exited" as const),
+          exitCode: canceled ? null : (outcome.exitCode ?? 0),
           stdout: outcome.stdout ?? "",
           stderr: outcome.stderr ?? "",
         },
         finish: async () => new Path(request.logDir, "run.log"),
-      };
+      });
+      const outcome = prints[request.script] ?? {};
+      if (outcome.hold !== true) return pendingOf(outcome);
+      return new Promise((resolve) => {
+        const end = (ending: Outcome, canceled = false): void => {
+          held.delete(request.script);
+          resolve(pendingOf(ending, canceled));
+        };
+        held.set(request.script, end);
+        request.signal?.addEventListener("abort", () => end({}, true));
+      });
     },
   };
 
@@ -297,6 +315,8 @@ function createSetup(options?: { secrets?: SecretsProvider }) {
     pathProvider: createMockPathProvider(),
     pollErrors: (owner) => poll.errors(owner),
     markWaiting: (job) => poll.markWaiting(job),
+    runner,
+    ...(options?.secrets !== undefined && { secrets: options.secrets }),
   });
   dispatcher.registerOperation(new PollTickOperation());
   dispatcher.registerModule(poll);
@@ -382,6 +402,16 @@ function createSetup(options?: { secrets?: SecretsProvider }) {
         type: EVENT_PROJECT_CLOSED,
         payload: { projectId: "project-1" as ProjectId, projectRef: PROJECT_REF },
       } as never);
+    },
+    /** End a held script as `outcome` says. */
+    release: (script: string, outcome: Outcome): void => {
+      const end = held.get(script);
+      if (end === undefined) throw new Error(`no held run of ${script}`);
+      end(outcome);
+    },
+    /** app:shutdown's "stop". */
+    stop: async (): Promise<void> => {
+      await wakeup.hooks![APP_SHUTDOWN_OPERATION_ID]!["stop"]!.handler({} as HookContext);
     },
     /** The app starts quitting: app:shutdown's "drain". */
     quit: async (): Promise<void> => {
@@ -1056,5 +1086,205 @@ describe("ch wait-until", () => {
     await setup.closeProject();
     await setup.settle();
     expect(wait.outcome).toEqual({});
+  });
+});
+
+describe("wakeup: blocking scripts", () => {
+  it("runs once from hibernation, never polled, and wakes with what it printed", async () => {
+    const setup = createSetup();
+    const ws = setup.add("pr-12");
+    setup.prints["wait"] = { hold: true };
+    await setup.start();
+
+    await setup.call("workspace.hibernate", ws.ref, { wakeupBlocking: "wait" });
+    await setup.settle();
+    expect(JSON.parse(ws.metadata[WAKEUP_METADATA_KEY]!)).toEqual({
+      script: "wait",
+      shell: "bash",
+      env: {},
+      blocking: true,
+    });
+    expect(setup.requests).toHaveLength(1);
+    expect(setup.requests[0]!.timeoutMs).toBeUndefined();
+    await setup.tick();
+    await setup.tick();
+    expect(setup.requests).toHaveLength(1);
+    await expect(setup.call("workspace.wakeup.show", ws.ref)).resolves.toMatchObject({
+      script: "wait",
+      blocking: true,
+      runningSince: expect.any(String),
+    });
+
+    setup.release("wait", { stdout: "feature-x was deleted (or its project closed).\n" });
+    await setup.settle();
+    expect(setup.sent()).toEqual([
+      { name: "pr-12", text: "feature-x was deleted (or its project closed)." },
+    ]);
+    expect(ws.metadata[WAKEUP_METADATA_KEY]).toBeUndefined();
+  });
+
+  it("wakes without a message when it printed nothing", async () => {
+    const setup = createSetup();
+    const ws = setup.add("pr-12");
+    setup.prints["wait"] = { hold: true };
+    await setup.call("workspace.hibernate", ws.ref, { wakeupBlocking: "wait" });
+    await setup.settle();
+
+    setup.release("wait", {});
+    await setup.settle();
+    expect(setup.wakeOp.dispatched.map((intent) => intent.payload)).toEqual([
+      { workspaceRef: ws.ref, stealFocus: false },
+    ]);
+  });
+
+  it("wakes on a failure, telling its agent what went wrong", async () => {
+    const setup = createSetup();
+    const ws = setup.add("pr-12");
+    setup.prints["wait"] = { hold: true };
+    await setup.call("workspace.hibernate", ws.ref, { wakeupBlocking: "wait" });
+    await setup.settle();
+
+    setup.release("wait", { exitCode: 6, stderr: 'No open workspace named "feature-x"' });
+    await setup.settle();
+    const text = setup.sent()[0]?.text ?? "";
+    expect(text).toContain("Your wakeup script failed (exit 6)");
+    expect(text).toContain('No open workspace named "feature-x"');
+  });
+
+  it("starts again next tick after exit 75, until that has gone on for ten minutes", async () => {
+    const setup = createSetup();
+    const ws = setup.add("pr-12");
+    setup.prints["wait"] = { exitCode: 75 };
+    await setup.start();
+    await setup.call("workspace.hibernate", ws.ref, { wakeupBlocking: "wait" });
+    await setup.settle();
+    expect(setup.requests).toHaveLength(1);
+
+    for (let minute = 0; minute < 9; minute++) await setup.tick();
+    expect(setup.requests).toHaveLength(10);
+    expect(setup.sent()).toEqual([]);
+
+    await setup.tick();
+    await setup.tick();
+    expect(setup.sent().map((sent) => sent.text)).toEqual([
+      expect.stringContaining("Your wakeup script failed (exit 75)"),
+    ]);
+  });
+
+  it("is stopped when something else wakes the workspace", async () => {
+    const setup = createSetup();
+    const ws = setup.add("pr-12");
+    setup.prints["wait"] = { hold: true };
+    await setup.call("workspace.hibernate", ws.ref, { wakeupBlocking: "wait" });
+    await setup.settle();
+
+    await setup.call("workspace.wake", ws.ref);
+    await setup.settle();
+    expect(setup.requests[0]!.signal?.aborted).toBe(true);
+    expect(setup.sent()).toEqual([]);
+    expect(setup.wakeOp.dispatched).toHaveLength(1); // the user's own
+    expect(ws.metadata[WAKEUP_METADATA_KEY]).toBeUndefined();
+  });
+
+  it("starts for a workspace asleep already: at app start, and when set", async () => {
+    const setup = createSetup();
+    const restarted = setup.add("restarted", { hibernated: "true" });
+    const later = setup.add("later", { hibernated: "true" });
+    restarted.metadata[WAKEUP_METADATA_KEY] = JSON.stringify({
+      script: "wait-a",
+      shell: "bash",
+      env: {},
+      blocking: true,
+    });
+    setup.prints["wait-a"] = { hold: true };
+    setup.prints["wait-b"] = { hold: true };
+    setup.prints["wait-c"] = { hold: true };
+
+    await setup.start();
+    expect(setup.requests.map((request) => request.script)).toEqual(["wait-a"]);
+
+    await setup.call("workspace.wakeup.set", later.ref, { script: "wait-b", blocking: true });
+    await setup.settle();
+    expect(setup.requests.map((request) => request.script)).toEqual(["wait-a", "wait-b"]);
+
+    // Replaced: the old one is stopped, the new one started.
+    await setup.call("workspace.wakeup.set", later.ref, { script: "wait-c", blocking: true });
+    await setup.settle();
+    expect(setup.requests[1]!.signal?.aborted).toBe(true);
+    expect(setup.requests.map((request) => request.script)).toEqual(["wait-a", "wait-b", "wait-c"]);
+    expect(setup.sent()).toEqual([]);
+  });
+
+  it("is woken by its timeout like any wakeup, which stops the script", async () => {
+    const setup = createSetup();
+    const ws = setup.add("pr-12");
+    setup.prints["wait"] = { hold: true };
+    await setup.start();
+    await setup.call("workspace.hibernate", ws.ref, { wakeupBlocking: "wait", timeout: "2m" });
+    await setup.settle();
+
+    await setup.tick();
+    await setup.tick();
+    await setup.settle();
+    expect(setup.sent()[0]?.text).toMatch(/^Woken because its timeout of 2m passed/);
+    expect(setup.requests[0]!.signal?.aborted).toBe(true);
+  });
+
+  it("is stopped when the app quits, whose teardown it takes for no news", async () => {
+    const setup = createSetup();
+    const ws = setup.add("pr-12");
+    setup.prints["wait"] = { hold: true };
+    await setup.call("workspace.hibernate", ws.ref, { wakeupBlocking: "wait" });
+    await setup.settle();
+
+    await setup.quit();
+    await setup.stop();
+    await setup.settle();
+    expect(setup.requests[0]!.signal?.aborted).toBe(true);
+    expect(setup.sent()).toEqual([]);
+    expect(setup.wakeOp.dispatched).toEqual([]);
+  });
+
+  it("refuses two kinds of script at once, and blocking without a script", async () => {
+    const setup = createSetup();
+    const ws = setup.add("pr-12");
+
+    await expect(
+      setup.call("workspace.hibernate", ws.ref, { wakeup: "a", wakeupBlocking: "b" })
+    ).rejects.toMatchObject({ category: "usage" });
+    await expect(
+      setup.call("workspace.wakeup.set", ws.ref, { blocking: true, timeout: "2h" })
+    ).rejects.toMatchObject({ category: "usage" });
+    expect(setup.hibernateOp.dispatched).toHaveLength(0);
+  });
+
+  it("is described as running until it returns", () => {
+    const describe = (value: object) => describeWakeup(decodeWakeup(JSON.stringify(value))!);
+    expect(describe({ script: "ch wait-until --deleted x", blocking: true })).toBe(
+      "until it returns: ch wait-until --deleted x"
+    );
+  });
+});
+
+describe("wakeup: blocking scripts and secrets", () => {
+  it("starts with the repository's secrets, and not while they are missing", async () => {
+    let missing: string | undefined = "exit 1";
+    const secrets: SecretsProvider = {
+      resolve: async () => ({
+        env: { API_TOKEN: "s3cret" },
+        ...(missing !== undefined && { missing }),
+      }),
+    };
+    const setup = createSetup({ secrets });
+    const ws = setup.add("pr-12");
+    setup.prints["wait"] = { hold: true };
+    await setup.start();
+    await setup.call("workspace.hibernate", ws.ref, { wakeupBlocking: "wait", env: ["A=1"] });
+    await setup.settle();
+    expect(setup.requests).toHaveLength(0);
+
+    missing = undefined;
+    await setup.tick();
+    expect(setup.requests.map((request) => request.env)).toEqual([{ API_TOKEN: "s3cret", A: "1" }]);
   });
 });
