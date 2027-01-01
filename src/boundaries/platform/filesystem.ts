@@ -445,7 +445,14 @@ function mapError(error: unknown, path: string): FileSystemError {
  * Accepts both Path objects and strings, converting to native format internally.
  */
 export class DefaultFileSystemBoundary implements FileSystemBoundary {
-  constructor(private readonly logger: Logger) {}
+  /**
+   * @param io - Stands in for the OS in tests of failures it cannot be made to
+   *   produce on demand: a removal that hangs, a rename Windows refuses.
+   */
+  constructor(
+    private readonly logger: Logger,
+    private readonly io: Pick<typeof nodeFsPromises, "rm" | "rename"> = fs
+  ) {}
 
   async readFile(filePath: PathLike): Promise<string> {
     const nativePath = toNativePath(filePath);
@@ -522,7 +529,7 @@ export class DefaultFileSystemBoundary implements FileSystemBoundary {
       if (recursive) {
         // Use fs.rm for recursive deletion
         // maxRetries/retryDelay handle EBUSY/ENOTEMPTY on Windows (lingering file handles)
-        const rmPromise = fs.rm(nativePath, {
+        const rmPromise = this.io.rm(nativePath, {
           recursive,
           force,
           ...(options?.maxRetries !== undefined && { maxRetries: options.maxRetries }),
@@ -545,7 +552,7 @@ export class DefaultFileSystemBoundary implements FileSystemBoundary {
           await fs.rmdir(nativePath);
         } else {
           // Use rm for files
-          await fs.rm(nativePath, { force });
+          await this.io.rm(nativePath, { force });
         }
       }
     } catch (error) {
@@ -635,7 +642,7 @@ export class DefaultFileSystemBoundary implements FileSystemBoundary {
     this.logger.debug("Rename", { oldPath: nativeOldPath, newPath: nativeNewPath });
     for (let attempt = 0; ; attempt++) {
       try {
-        await fs.rename(nativeOldPath, nativeNewPath);
+        await this.io.rename(nativeOldPath, nativeNewPath);
         return;
       } catch (error) {
         const code = error instanceof Error ? extractErrorCode(error) : undefined;
