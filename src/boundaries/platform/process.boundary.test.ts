@@ -1138,6 +1138,37 @@ describe("ExecaProcessRunner", () => {
       TEST_TIMEOUT
     );
 
+    // A supervisor restarts a child that dies. VSCodium's server does, and on
+    // macOS it saw its children die before its own signal arrived: the
+    // replacement was in no snapshot, and quitting waited 5 s for it. The
+    // signal order is what rules that out; the race itself cannot be timed.
+    it(
+      "kill() signals a parent before its child, so it cannot replace it",
+      async () => {
+        const proc = spawnWithChild(runner, 30_000);
+        runningProcesses.push(proc);
+        trackProcess(proc);
+        let childPid: number | undefined;
+        for (let attempt = 0; attempt < 60 && childPid === undefined; attempt++) {
+          await delay(50);
+          const processes = await nativeAddon().listProcessesAsync(null);
+          childPid = processes.find((entry) => entry.ppid === proc.pid)?.pid;
+        }
+        expect(childPid).toBeDefined();
+        spawnedPids.push(childPid!);
+
+        const spy = vi.spyOn(process, "kill");
+        try {
+          await proc.kill(1000, 1000);
+          const signalled = spy.mock.calls.filter(([, signal]) => signal !== 0).map(([pid]) => pid);
+          expect(signalled.slice(0, 2)).toEqual([proc.pid, childPid]);
+        } finally {
+          spy.mockRestore();
+        }
+      },
+      TEST_TIMEOUT
+    );
+
     // A loaded machine can starve the process scan past its deadline (right
     // after a resume, say). The tree must not silently shrink to its root: an
     // IDE server killed that way left its pty host, and every agent under it,

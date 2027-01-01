@@ -458,8 +458,14 @@ export function descendantsIn(processes: readonly ProcessSnapshotEntry[], pid: n
 }
 
 /**
- * Kill a process and its descendants: signal every descendant (`descendants`,
- * from the process list), then the process itself.
+ * Kill a process and its descendants (`descendants`, from the process list):
+ * the process itself first, then the descendants, parents before children.
+ *
+ * Top down because a supervisor replaces a child that dies. VSCodium's server
+ * restarts its file watcher and pty host; signalled after them, it had time to
+ * do so on macOS, and the replacement — in no snapshot, so never signalled —
+ * held the server's stdio open until it noticed its parent was gone, seconds
+ * later. Quitting waited for that, up to the whole grace period.
  *
  * On Windows every signal is `TerminateProcess` — the forceful kill
  * `taskkill /t /f` did, and the only one that works: WM_CLOSE is ignored by
@@ -486,16 +492,16 @@ async function killProcessTree(
   descendants?: DescendantLookup
 ): Promise<void> {
   const signal = force ? "SIGKILL" : "SIGTERM";
-  // Descendants first: once the parent is gone, they are re-parented and
-  // can no longer be found from it.
+  // Found before anything is signalled: once the parent is gone, they are
+  // re-parented and can no longer be found from it.
   const found = descendants === undefined ? [] : await descendants(pid);
   if (found === null) {
     if (isWindows && (await taskkillTree(pid, logger))) return;
     logger.warn("Could not list the process's descendants; killing it alone", { pid, signal });
   }
   for (const descendant of found ?? []) tree.add(descendant);
-  for (const descendant of tree) signalProcess(descendant, signal, logger);
   signalProcess(pid, signal, logger);
+  for (const descendant of tree) signalProcess(descendant, signal, logger);
 }
 
 /**
