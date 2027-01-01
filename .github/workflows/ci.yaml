@@ -3,6 +3,14 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
+  # The light half, which /ship runs before the PR exists: lint, and build and
+  # test on Linux. Every other job below skips on `light`.
+  workflow_call:
+    inputs:
+      light:
+        description: Only the light checks, for /ship
+        type: boolean
+        default: false
   # Main runs only to seed the caches, never to test. GitHub scopes a cache to
   # the ref that wrote it: a cache written on the default branch is readable by
   # every branch, one written on a PR by that PR alone, and the setup action
@@ -103,7 +111,7 @@ jobs:
   canary:
     name: Test Canary
     needs: scope
-    if: needs.scope.outputs.test
+    if: needs.scope.outputs.test && !inputs.light
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -132,6 +140,7 @@ jobs:
     uses: ./.github/workflows/build.yaml
     with:
       test: ${{ needs.scope.outputs.test == 'true' }}
+      linux-only: ${{ inputs.light == true }}
 
   # Drive the exact artifacts `build` uploaded, on the OS each ships to.
   #
@@ -141,7 +150,7 @@ jobs:
   e2e:
     name: E2E (${{ matrix.name }})
     needs: [scope, build]
-    if: needs.scope.outputs.test
+    if: needs.scope.outputs.test && !inputs.light
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 60
     strategy:
@@ -269,7 +278,7 @@ jobs:
   demo:
     name: Demo smoke
     needs: scope
-    if: needs.scope.outputs.test
+    if: needs.scope.outputs.test && !inputs.light
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -309,7 +318,7 @@ jobs:
   e2e-windows-installer:
     name: E2E (Windows NSIS installer)
     needs: [scope, build]
-    if: needs.scope.outputs.test
+    if: needs.scope.outputs.test && !inputs.light
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -370,7 +379,7 @@ jobs:
   build-packages:
     name: Build Packages
     needs: scope
-    if: needs.scope.outputs.test
+    if: needs.scope.outputs.test && !inputs.light
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6

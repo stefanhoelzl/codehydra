@@ -13,6 +13,12 @@ on:
           stops after the steps that write them.
         type: boolean
         default: true
+      # Not called `light`: /ship calls every workflow that has an input of that
+      # name, and this one is already called by ci.yaml.
+      linux-only:
+        description: Build and test on Linux only, and package nothing.
+        type: boolean
+        default: false
     outputs:
       version:
         description: "The computed version string"
@@ -36,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-26]
+        os: ${{ fromJSON(inputs.linux-only && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-2025", "macos-26"]') }}
 
     steps:
       - uses: actions/checkout@v6
@@ -97,7 +103,7 @@ jobs:
   # Skipped with the tests; the package jobs skip with it.
   prepare:
     needs: test
-    if: inputs.test
+    if: inputs.test && !inputs.linux-only
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}

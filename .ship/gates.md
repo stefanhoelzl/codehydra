@@ -1,22 +1,8 @@
 # Ship gates
 
-Deliberately thin: `.github/workflows/ci.yaml` is the real gate. What lands here is what is cheap
-and certain enough to be worth failing before the push. CI also gates a merge on `pnpm lint`,
-`pnpm check`, `pnpm test`, `pnpm site:check`, `pnpm site:build`, `git diff --exit-code` and
-`pnpm test:canary`, plus the packaged build/e2e jobs.
-
-Widening this is a one-file edit — but note that `pnpm validate` runs `pnpm test` BEFORE
-`pnpm build`, while wrapper.boundary.test.ts and server-manager.boundary.test.ts need `dist/bin` to
-exist. CI runs `pnpm build:wrappers` first for that reason; a gate that just calls `pnpm validate`
-on a clean worktree fails for that reason, not a real one.
-
-## Format
-
-```bash
-pnpm format:check
-```
-
-On failure: run `pnpm format`, commit, and run `/ship` again.
+Only the checks that need judgment. Every command runs in `.github/workflows/ci.yaml`: `/ship` calls
+it with `light: true` (lint, and build and test on Linux) before the PR exists, and the PR's own run
+is the full one that decides the merge.
 
 ## Application log
 
