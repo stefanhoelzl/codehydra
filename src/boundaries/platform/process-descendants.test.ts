@@ -45,9 +45,33 @@ describe("descendantsIn", () => {
     expect(descendantsIn(processes, 10)).toEqual([12]);
   });
 
-  it("keeps a child whose start time, or its parent's, is unknown", () => {
-    expect(descendantsIn([entry(10, 1, null), entry(11, 10, 1000)], 10)).toEqual([11]);
-    expect(descendantsIn([entry(10, 1, 5000), entry(11, 10, null)], 10)).toEqual([11]);
+  it("finds no child whose start time, or its parent's, is unknown", () => {
+    expect(descendantsIn([entry(10, 1, null), entry(11, 10, 1000)], 10)).toEqual([]);
+    expect(descendantsIn([entry(10, 1, 5000), entry(11, 10, null)], 10)).toEqual([]);
+  });
+
+  it("finds nothing for an exited pid whose start is unknown", () => {
+    // csrss.exe and winlogon.exe name a parent that exited during boot.
+    expect(descendantsIn([entry(11, 10, 1000), entry(12, 10, 1000)], 10)).toEqual([]);
+  });
+
+  describe("of a process we spawned", () => {
+    it("finds what it left behind after exiting, not what an earlier pid 10 did", () => {
+      const processes = [entry(11, 10, 1000), entry(12, 10, 5000), entry(13, 12, 9000)];
+      const lifetime = { spawnedAt: 5400, exitedAt: 6000 };
+      expect(descendantsIn(processes, 10, lifetime)).toEqual([12, 13]);
+    });
+
+    it("leaves the children of the process that has its pid now", () => {
+      const processes = [entry(10, 1, 7000), entry(11, 10, 5000), entry(12, 10, 8000)];
+      const lifetime = { spawnedAt: 5000, exitedAt: 6000 };
+      expect(descendantsIn(processes, 10, lifetime)).toEqual([11]);
+    });
+
+    it("falls back to its spawn time when the snapshot does not list it", () => {
+      const processes = [entry(11, 10, 1000), entry(12, 10, 5000)];
+      expect(descendantsIn(processes, 10, { spawnedAt: 5400 })).toEqual([12]);
+    });
   });
 
   it("terminates on a cycle in the parent links", () => {
