@@ -411,23 +411,57 @@ export interface ProcessRunner {
 type ExecaSubprocess = ReturnType<typeof execa>;
 
 /**
+ * When a process we spawned was running (epoch ms). `exitedAt` is set once it
+ * has exited: from then on its pid may belong to a stranger.
+ */
+export interface ProcessLifetime {
+  readonly spawnedAt: number;
+  readonly exitedAt?: number;
+}
+
+/**
  * The descendants of a pid alive right now (from a process snapshot); null
  * when no snapshot could be taken, which is not the same as "none".
  */
-type DescendantLookup = (pid: number) => Promise<readonly number[] | null>;
+type DescendantLookup = (
+  pid: number,
+  lifetime?: ProcessLifetime
+) => Promise<readonly number[] | null>;
+
+/** Snapshot start times are whole seconds; a time compared with them must be too. */
+function wholeSeconds(ms: number): number {
+  return Math.floor(ms / 1000) * 1000;
+}
 
 /**
  * Every descendant of `pid` in `processes`, following parent links level by
  * level. A "child" that started before its parent is not one: its parent pid
  * belonged to a process that exited, and the number was reused since.
  *
+ * Windows never clears a dead parent's pid, so that is common there, and the
+ * processes found this way include csrss.exe and wininit.exe, whose parent
+ * exits during boot: killing them takes the machine down. Only a process known
+ * to have started within its parent's life is therefore a child; without both
+ * start times there is none. A process that has exited is not in the snapshot
+ * (or its pid is someone else's by now), so the start of one we spawned comes
+ * from `lifetime`, which still finds the children it left behind.
+ *
  * Direct children are not enough. A shell command line is `sh` → the script →
  * whatever the script started, and a grandchild left running keeps the
  * inherited stdout/stderr pipes open, so the spawn it belongs to never
  * finishes even though its own process is gone.
  */
-export function descendantsIn(processes: readonly ProcessSnapshotEntry[], pid: number): number[] {
-  const byPid = new Map(processes.map((entry) => [entry.pid, entry]));
+export function descendantsIn(
+  processes: readonly ProcessSnapshotEntry[],
+  pid: number,
+  lifetime?: ProcessLifetime
+): number[] {
+  const exitedAt = lifetime?.exitedAt;
+  const listedStart =
+    exitedAt === undefined ? processes.find((entry) => entry.pid === pid)?.startedAt : undefined;
+  const rootStart = listedStart ?? (lifetime && wholeSeconds(lifetime.spawnedAt));
+  if (rootStart === undefined) return [];
+
   const children = new Map<number, ProcessSnapshotEntry[]>();
   for (const entry of processes) {
     if (entry.ppid <= 0 || entry.ppid === entry.pid) continue;
@@ -437,19 +471,18 @@ export function descendantsIn(processes: readonly ProcessSnapshotEntry[], pid: n
   }
   const seen = new Set([pid]);
   const found: number[] = [];
-  let frontier = [pid];
+  let frontier = [{ pid, startedAt: rootStart }];
   while (frontier.length > 0) {
-    const next: number[] = [];
+    const next: typeof frontier = [];
     for (const parent of frontier) {
-      const parentStart = byPid.get(parent)?.startedAt ?? null;
-      for (const child of children.get(parent) ?? []) {
+      for (const child of children.get(parent.pid) ?? []) {
         if (seen.has(child.pid)) continue;
-        if (parentStart !== null && child.startedAt !== null && child.startedAt < parentStart) {
-          continue;
-        }
+        if (child.startedAt === null || child.startedAt < parent.startedAt) continue;
+        // Started after the root exited: a child of whoever has its pid now.
+        if (parent.pid === pid && exitedAt !== undefined && child.startedAt > exitedAt) continue;
         seen.add(child.pid);
         found.push(child.pid);
-        next.push(child.pid);
+        next.push({ pid: child.pid, startedAt: child.startedAt });
       }
     }
     frontier = next;
@@ -483,24 +516,29 @@ export function descendantsIn(processes: readonly ProcessSnapshotEntry[], pid: n
  * @param descendants - How to find them; omitted, only `pid` is signalled.
  *   When it cannot (no snapshot), Windows falls back to `taskkill /t /f`
  *   (see taskkillTree); elsewhere only `pid` is signalled, with a warning.
+ * @param lifetime - When `pid` ran, if we spawned it. Once it has exited,
+ *   only the descendants it left behind are signalled, never `pid` itself:
+ *   the number may have been reused.
  */
 async function killProcessTree(
   pid: number,
   force: boolean,
   logger: Logger,
   tree: Set<number> = new Set(),
-  descendants?: DescendantLookup
+  descendants?: DescendantLookup,
+  lifetime?: ProcessLifetime
 ): Promise<void> {
   const signal = force ? "SIGKILL" : "SIGTERM";
+  const exited = lifetime?.exitedAt !== undefined;
   // Found before anything is signalled: once the parent is gone, they are
   // re-parented and can no longer be found from it.
-  const found = descendants === undefined ? [] : await descendants(pid);
-  if (found === null) {
+  const found = descendants === undefined ? [] : await descendants(pid, lifetime);
+  if (found === null && !exited) {
     if (isWindows && (await taskkillTree(pid, logger))) return;
     logger.warn("Could not list the process's descendants; killing it alone", { pid, signal });
   }
   for (const descendant of found ?? []) tree.add(descendant);
-  signalProcess(pid, signal, logger);
+  if (!exited) signalProcess(pid, signal, logger);
   for (const descendant of tree) signalProcess(descendant, signal, logger);
 }
 
@@ -624,15 +662,22 @@ class ExecaSpawnedProcess implements SpawnedProcess {
   /** Descendants met while killing, shared by the SIGTERM and SIGKILL passes. */
   private readonly killTree = new Set<number>();
   private readonly descendants: DescendantLookup;
+  private readonly spawnedAt: number;
+  private exitedAt: number | undefined;
 
   constructor(
     subprocess: ExecaSubprocess,
     logger: Logger,
     command: string,
     descendants: DescendantLookup,
+    spawnedAt: number,
     redactBy?: string
   ) {
     this.subprocess = subprocess;
+    this.spawnedAt = spawnedAt;
+    subprocess.nodeChildProcess.once("exit", () => {
+      this.exitedAt = Date.now();
+    });
     this.logger = logger;
     this.descendants = descendants;
     this.redacted = redactBy !== undefined;
@@ -691,7 +736,10 @@ class ExecaSpawnedProcess implements SpawnedProcess {
   }
 
   private async killProcess(pid: number, force: boolean): Promise<void> {
-    return killProcessTree(pid, force, this.logger, this.killTree, this.descendants);
+    return killProcessTree(pid, force, this.logger, this.killTree, this.descendants, {
+      spawnedAt: this.spawnedAt,
+      ...(this.exitedAt !== undefined && { exitedAt: this.exitedAt }),
+    });
   }
 
   /**
@@ -967,14 +1015,15 @@ export class ExecaProcessRunner implements ProcessRunner {
    * then kills the tree with taskkill; elsewhere, with nothing to fall back
    * on, the scan is tried once more first.
    */
-  private readonly descendantsOf: DescendantLookup = async (pid) => {
+  private readonly descendantsOf: DescendantLookup = async (pid, lifetime) => {
     if (this.options.native === undefined) return [];
     const snapshot =
       (await this.listProcesses()) ?? (isWindows ? null : await this.listProcesses());
-    return snapshot === null ? null : descendantsIn(snapshot.processes, pid);
+    return snapshot === null ? null : descendantsIn(snapshot.processes, pid, lifetime);
   };
 
   run(command: string, args: readonly string[], options?: ProcessOptions): SpawnedProcess {
+    const spawnedAt = Date.now();
     const subprocess = execa(command, [...args], {
       cleanup: true,
       encoding: "utf8",
@@ -992,6 +1041,7 @@ export class ExecaProcessRunner implements ProcessRunner {
       this.logger,
       command,
       this.descendantsOf,
+      spawnedAt,
       options?.redactBy
     );
 

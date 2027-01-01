@@ -1169,6 +1169,44 @@ describe("ExecaProcessRunner", () => {
       TEST_TIMEOUT
     );
 
+    // Windows keeps a dead parent's pid on its children and reuses the number.
+    // Killing a handle whose process had exited, under a pid csrss.exe named as
+    // its parent, killed csrss.exe and with it the CI runner. Reuse cannot be
+    // forced, so the scan reports a bystander as such a stale child.
+    it(
+      "kill() after the process exited spares an older process naming its pid as parent",
+      async () => {
+        const bystander = spawnLongRunning(runner, 30_000);
+        runningProcesses.push(bystander);
+        trackProcess(bystander);
+        const exited = { pid: 0 };
+        const native: NativeAddon = {
+          ...nativeAddon(),
+          listProcessesAsync: async () => {
+            const [self] = (await nativeAddon().listProcessesAsync(null)).filter(
+              (entry) => entry.pid === process.pid
+            );
+            return [{ ...self!, pid: bystander.pid!, ppid: exited.pid, startedAt: 1000 }];
+          },
+        };
+        const proc = spawnWithExitCode(new ExecaProcessRunner(SILENT_LOGGER, { native }), 0);
+        exited.pid = proc.pid!;
+        await proc.wait();
+
+        const spy = vi.spyOn(process, "kill");
+        try {
+          await proc.kill(100, 100);
+          const signalled = spy.mock.calls.filter(([, signal]) => signal !== 0);
+          // Not the exited pid either: it may be someone else's by now.
+          expect(signalled).toEqual([]);
+        } finally {
+          spy.mockRestore();
+        }
+        expect(isProcessRunning(bystander.pid!)).toBe(true);
+      },
+      TEST_TIMEOUT
+    );
+
     // A loaded machine can starve the process scan past its deadline (right
     // after a resume, say). The tree must not silently shrink to its root: an
     // IDE server killed that way left its pty host, and every agent under it,
