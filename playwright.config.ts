@@ -7,6 +7,14 @@ process.env._CHDEV_ROOT_DIR = ROOT_DIR;
 
 const WARM_SPECS = "**/!(download-binaries).e2e.ts";
 
+/**
+ * The specs whose outcome depends on the agent: they run in every lane. All
+ * others run in the `claude` lane only, the fastest one: what they test is the
+ * same code whichever agent is behind it, and three runs of it took most of
+ * the suite's time. Add a spec here when it exercises an agent provider.
+ */
+const AGENT_SPECS = "**/{agent-turn,open-project,startup-loading,workspace-lifecycle}.e2e.ts";
+
 export default defineConfig({
   testDir: "./e2e",
   outputDir: "./e2e/.output",
@@ -38,11 +46,11 @@ export default defineConfig({
     // Leaves the root warm.
     { name: "download-binaries", testMatch: "**/download-binaries.e2e.ts" },
 
-    // Same specs, once per lane. `--agent=` flips the agent on the warm root
+    // The agent specs, once per lane; the rest under `claude` only. `--agent=` flips the agent on the warm root
     // without rewriting config.json; the OpenCode lanes additionally pin the
     // 2.x / 1.x binary download-binaries seeded (see launchApp's version pin).
-    { name: "opencode", testMatch: WARM_SPECS, dependencies: ["download-binaries"] },
-    { name: "opencode-legacy", testMatch: WARM_SPECS, dependencies: ["download-binaries"] },
+    { name: "opencode", testMatch: AGENT_SPECS, dependencies: ["download-binaries"] },
+    { name: "opencode-legacy", testMatch: AGENT_SPECS, dependencies: ["download-binaries"] },
     { name: "claude", testMatch: WARM_SPECS, dependencies: ["download-binaries"] },
   ],
 });

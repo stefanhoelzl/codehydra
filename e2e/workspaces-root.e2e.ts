@@ -13,9 +13,9 @@ import { expect, test } from "@playwright/test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import { projectAgent, type Agent } from "./env";
 import {
+  createRepo,
   createWorkspace,
   DATA_ROOT,
   expandSidebar,
@@ -47,7 +47,7 @@ function requestMigration(to: string): void {
 }
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
   // mkdtemp creates it; the migration needs it empty, which it is.
   newRoot = mkdtempSync(join(tmpdir(), "ch-e2e-root-"));
 });

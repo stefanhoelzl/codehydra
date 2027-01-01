@@ -13,10 +13,10 @@
 import { expect, test, type Frame } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import { Path } from "../src/utils/path/path";
 import { chAsync, json } from "./ch.ts";
 import {
+  createRepo,
   appLogEntries,
   createWorkspace,
   expandSidebar,
@@ -34,7 +34,7 @@ let repo: { path: string; cleanup: () => Promise<void> };
 let workspace: string;
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
 });
 
 test.afterAll(async () => {

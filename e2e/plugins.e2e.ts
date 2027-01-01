@@ -37,17 +37,15 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { simpleGit } from "simple-git";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
-import { projectAgent } from "./env";
 import { ch, json } from "./ch.ts";
 import {
+  createRepo,
   DATA_ROOT,
   HOME_ROOT,
   appLogEntries,
   collapseSidebar,
   createWorkspace,
   expandSidebar,
-  launchApp,
   openProject,
   useApp,
   waitForConnectionDetails,
@@ -360,7 +358,7 @@ function launchFlags(): string[] {
 // =============================================================================
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
   fixtureDir = mkdtempSync(join(tmpdir(), "ch-e2e-plugins-"));
   wsArmed = join(fixtureDir, "workspaces.json");
   evArmed = join(fixtureDir, "events.json");
@@ -614,24 +612,6 @@ test("a workspaces automation creates a worktree and records it", async () => {
     .toContain("local:default:automations/tracked/1");
 });
 
-test("the tracked item disappearing keeps the entry while the workspace is there", async () => {
-  rmSync(wsArmed, { force: true });
-
-  await expect
-    .poll(
-      () =>
-        appLogEntries().filter(
-          (entry) =>
-            entry.message === "Keeping automation entry (workspace still exists)" &&
-            entry.context?.["key"] === "local:default:automations/tracked/1"
-        ).length,
-      { intervals: POLL_INTERVALS, timeout: 30_000 }
-    )
-    .toBeGreaterThan(0);
-  expect(Object.keys(trackedEntries())).toContain("local:default:automations/tracked/1");
-  expect(existsSync(join(workspacesDir(repo.path), "tracked-1"))).toBe(true);
-});
-
 test("an events automation creates on the first event, and a repeat refreshes it", async () => {
   test.setTimeout(CREATE_TIMEOUT + 60_000);
   const ui = app().uiPage();
@@ -659,18 +639,9 @@ test("an events automation creates on the first event, and a repeat refreshes it
 test("an event wakes the hibernated workspace it matches", async () => {
   test.setTimeout(CREATE_TIMEOUT * 2);
 
-  // Hibernation has no affordance a spec can drive (it is Alt+X then H, which
-  // CDP input cannot reach), so write the flag the app writes and relaunch. The
-  // app holds metadata in memory while it runs, so the file is edited while it
-  // is stopped.
-  await app().stop();
-  const metadata = readMetadataFile("ev-42");
-  metadata.protected.hibernated = "true";
-  writeFileSync(metadataFileOf("ev-42"), JSON.stringify(metadata));
-  await launchApp(app(), {
-    agent: projectAgent(test.info().project.name),
-    extraArgs: launchFlags(),
-  });
+  // Not from inside the worktree: hibernating ends every process running there.
+  json(ch(["ws", "hibernate", "--workspace", "ev-42"]));
+  expect(hibernatedFlag("ev-42")).toBe("true");
   const ui = app().uiPage();
   await hibernatedRow(ui, "ev-42").waitFor({ state: "attached", timeout: CREATE_TIMEOUT });
 

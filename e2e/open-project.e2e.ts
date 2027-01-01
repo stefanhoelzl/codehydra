@@ -11,8 +11,8 @@
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import {
+  createRepo,
   baseBranchField,
   createWorkspace,
   openProject,
@@ -28,7 +28,7 @@ const app = useApp();
 let repo: { path: string; cleanup: () => Promise<void> };
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
 });
 
 test.afterAll(async () => {

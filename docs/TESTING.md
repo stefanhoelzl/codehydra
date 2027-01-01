@@ -266,9 +266,11 @@ the machine's `opencode.db`: a 1.x server refuses one a 2.x server created ("Dat
 empty and has no session table"), so a shared file breaks the 1.x lane as soon as the 2.x lane
 has run on a fresh machine.
 
-They and the `claude` project then run the remaining specs against that warm root,
-flipping agent with `--agent=` (CLI beats config.json, and a set agent keeps the wizard
-away). `workers: 1`, `retries: 0`.
+They and the `claude` project then run against that warm root, flipping agent with `--agent=`
+(CLI beats config.json, and a set agent keeps the wizard away). `claude` runs every remaining
+spec; the OpenCode projects run only those whose outcome depends on the agent (`AGENT_SPECS` in
+`playwright.config.ts`). A new spec runs under `claude` alone unless it is added there.
+`workers: 1`, `retries: 0`.
 
 **Gotchas the specs encode:**
 
@@ -301,8 +303,8 @@ away). `workers: 1`, `retries: 0`.
   sees the key. Measured, not assumed: with `--log.level=debug`, synthetic Alt/X/H events
   produce zero `Alt keyUp detected` entries and no `ui:set-shortcut-active` intent while
   the listener is registered. Anything reachable _only_ via Alt+X (hibernate, devtools,
-  settings) has to be set up another way — `plugins.e2e.ts` writes the `hibernated`
-  branch config and relaunches, which is the same state startup discovery reads.
+  settings) has to be set up another way — `plugins.e2e.ts` hibernates with
+  `ch ws hibernate`.
 - `extraArgs` accepts a thunk, resolved at launch. A spec whose flags name temp paths needs
   it: `useApp()` is called at module scope, before its own `beforeAll` has created them.
   `env` is the same shape, for the same reason.

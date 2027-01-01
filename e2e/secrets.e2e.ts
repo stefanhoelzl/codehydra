@@ -17,9 +17,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { simpleGit } from "simple-git";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import { ch } from "./ch.ts";
 import {
+  createRepo,
   POLL_INTERVALS,
   appLogEntries,
   createWorkspace,
@@ -83,7 +83,7 @@ function rowOf(ui: Page, name: string): Locator {
 }
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
   fixtureDir = mkdtempSync(join(tmpdir(), "ch-e2e-secrets-"));
   managerPath = join(fixtureDir, "fake-pm.cjs");
   automationSeen = join(fixtureDir, "automation-seen.txt");

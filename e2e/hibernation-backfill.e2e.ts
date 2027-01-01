@@ -10,9 +10,15 @@
 import { expect, test } from "@playwright/test";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import { projectAgent } from "./env";
-import { POLL_INTERVALS, createWorkspace, launchApp, openProject, useApp } from "./fixtures";
+import {
+  createRepo,
+  POLL_INTERVALS,
+  createWorkspace,
+  launchApp,
+  openProject,
+  useApp,
+} from "./fixtures";
 
 const TIMEOUT = 180_000;
 
@@ -21,7 +27,7 @@ const app = useApp();
 let repo: { path: string; cleanup: () => Promise<void> };
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
 });
 
 test.afterAll(async () => {
