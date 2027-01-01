@@ -492,7 +492,9 @@ hibernation. It is usually set by the workspace's own agent before it goes to
 sleep, and it wakes the workspace on whichever comes first:
 
 - its **wakeup script**, which runs every poll and says when to wake — "wake
-  me when CI on PR #12 finishes";
+  me when CI on PR #12 finishes" — or, **blocking**, runs once from
+  hibernation and wakes it when it returns — "wake me when `feature-x` is
+  deleted" ([`ch wait-until`](#waiting-for-workspaces) is made for it);
 - its **timeout**: whatever it waits for, it wakes at the latest this long
   after it hibernated — 14 days unless given another (`--timeout 10d`) or none
   (`--timeout never`), so a wakeup that never comes (a buggy script, a
@@ -502,6 +504,7 @@ sleep, and it wakes the workspace on whichever comes first:
 
 ```sh
 ch ws hibernate --wakeup 'gh pr checks 12 >/dev/null && echo "{\"action\":\"wake\",\"message\":\"CI on #12 passed\"}" || true'
+ch ws hibernate --wakeup-blocking 'ch wait-until --deleted feature-x'
 ch ws hibernate --timeout 2h                      # a nap
 ch ws hibernate --wakeup '…' --timeout 10d        # …or after 10 days at the latest
 ```
@@ -518,12 +521,13 @@ ch ws hibernate --wakeup '…' --timeout 10d        # …or after 10 days at the
   an automation: `workspace.wakeup.set` / `workspace.wakeup.clear` items, or
   the same fields on a `workspace.hibernate` item.
 
-  | Option                                         | Meaning                                                                                                      |
-  | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-  | `--wakeup <script>` (`ws wakeup set <script>`) | The wakeup script (`-` reads it from stdin)                                                                  |
-  | `--shell bash\|powershell\|cmd`                | The script's shell (default `bash`, Git Bash on Windows)                                                     |
-  | `--env KEY=VALUE`                              | A variable of the script's own; repeat for several                                                           |
-  | `--timeout <duration>`                         | Wake at the latest this long after hibernating: `90s`, `30m`, `12h`, `10d`, `2w`, or `never` (default `14d`) |
+  | Option                                                             | Meaning                                                                                                      |
+  | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+  | `--wakeup <script>` (`ws wakeup set <script>`)                     | The wakeup script (`-` reads it from stdin)                                                                  |
+  | `--wakeup-blocking <script>` (`ws wakeup set --blocking <script>`) | A blocking wakeup script, instead of `--wakeup`                                                              |
+  | `--shell bash\|powershell\|cmd`                                    | The script's shell (default `bash`, Git Bash on Windows)                                                     |
+  | `--env KEY=VALUE`                                                  | A variable of the script's own; repeat for several                                                           |
+  | `--timeout <duration>`                                             | Wake at the latest this long after hibernating: `90s`, `30m`, `12h`, `10d`, `2w`, or `never` (default `14d`) |
 
   A wakeup that waits for nothing (`--timeout never` alone) is refused.
 
@@ -544,6 +548,15 @@ ch ws hibernate --wakeup '…' --timeout 10d        # …or after 10 days at the
   expect (`… || rc=$?`).
 - **What the script prints** — nothing, or `{"action":"keep"}`, keeps the
   workspace asleep. `{"action":"wake","message":"…"}` wakes it.
+- **A blocking script** runs once, from the moment the workspace hibernates
+  (or it is set on a hibernated workspace) until it returns, with no
+  `poll.timeout`; it is started again when the app starts, so it should be
+  safe to run again (`ch wait-until` is). It runs like a polled one otherwise
+  (worktree, `ch`, variables, secrets, stdin). Exit 0 wakes the workspace,
+  with what it printed, if anything, as the message to its agent. Exit 75
+  starts it again at the next poll. Woken any other way, or when the app
+  quits, the script is stopped. `ch ws wakeup show` says since when it runs
+  (`runningSince`).
 - **Woken** — by its wakeup, a workspace wakes in place (you stay where you
   are) and its agent gets a [message](#messages-to-a-running-agent) signed
   `CodeHydra · wakeup`: the script's message, if any, or why it woke (that its
@@ -554,13 +567,13 @@ ch ws hibernate --wakeup '…' --timeout 10d        # …or after 10 days at the
 - **Any wake clears it** — the wakeup's own, yours, an automation's. It is
   one-shot, so a condition that is still true cannot wake the workspace again
   the moment you hibernate it.
-- **Failures** — a script that exits other than 0, or prints something that
-  is not one of the above, wakes the workspace: its agent is told what went
+- **Failures** — a script that exits other than 0, or (polled) prints
+  something that is not one of the above, wakes the workspace: its agent is told what went
   wrong (the failure, the end of the script's output and where its run logs
   are), so a broken script never leaves a workspace asleep for good. Exit 75
   or a timeout is a temporary failure: the script runs again at its next
   poll, and only once its failures have gone on for ten minutes does it wake
-  the workspace. A failure also raises **Wakeup script failed**, once per
+  the workspace. A polled script's failure also raises **Wakeup script failed**, once per
   distinct message, with an **Open log** button; it closes by itself once a
   run succeeds or the workspace is woken. `ch ws wakeup show` lists the
   failure with its run log, kept under `<data directory>/logs/wakeup/`.
@@ -600,6 +613,9 @@ ch wait-until --deleted feature-x --timeout 2h || echo "still there"
 - It reacts the moment a workspace is deleted, hibernates or wakes, or a
   project is closed. A workspace cannot wait for itself. It is a shell
   command only (no MCP tool: an MCP call cannot wait that long).
+- As a [blocking wakeup script](#wakeups), it wakes a hibernated workspace
+  when it returns, and its sentence is the message its agent gets:
+  `ch ws hibernate --wakeup-blocking 'ch wait-until --deleted feature-x'`.
 
 ### Deleting a workspace
 
@@ -2406,8 +2422,8 @@ exits 0 when it is running (or starting) and 3 when it is not.
 | `ws processes`                                                     | The [processes](#processes) running in the workspace, as a tree with CPU, memory and ports                                                                                                                                                |
 | `ws create <name> [base]`                                          | New workspace (`--project`, `--tracking`, `--prompt`, `--agent`, `--model`, `--permission-mode`, `--agent-name`)                                                                                                                          |
 | `ws delete`                                                        | Delete the workspace (`--keep-branch`, `--ignore-warnings`, `--no-wait`)                                                                                                                                                                  |
-| `ws hibernate`, `ws wake`                                          | Hibernate (with a [wakeup](#wakeups): `--wakeup <script>`, `--timeout`, …) / wake                                                                                                                                                         |
-| `ws wakeup set [<script>]\|clear\|show`                            | The [wakeup](#wakeups) (`--shell`, `--env KEY=VALUE`, `--timeout`; `-` reads the script from stdin)                                                                                                                                       |
+| `ws hibernate`, `ws wake`                                          | Hibernate (with a [wakeup](#wakeups): `--wakeup <script>`, `--wakeup-blocking <script>`, `--timeout`, …) / wake                                                                                                                           |
+| `ws wakeup set [<script>]\|clear\|show`                            | The [wakeup](#wakeups) (`--blocking`, `--shell`, `--env KEY=VALUE`, `--timeout`; `-` reads the script from stdin)                                                                                                                         |
 | `ws switch <workspace>`                                            | Make a workspace the active one (`switched: false` while the New workspace form has input)                                                                                                                                                |
 | `ws title [title]`                                                 | Sidebar title; with no title, clears it and the row shows the agent's session title or the branch again                                                                                                                                   |
 | `ws tag ls`, `ws tag set <name>`, `ws tag rm <name>`               | Tags (`--color`, `--label`, `--description`; `set` replaces the whole tag)                                                                                                                                                                |

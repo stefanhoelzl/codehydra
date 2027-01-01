@@ -780,6 +780,9 @@ const wakeupModule = createWakeupModule({
   pathProvider,
   pollErrors: (owner) => pollModule.errors(owner),
   markWaiting: (job) => pollModule.markWaiting(job),
+  // Built further down; only reached once a blocking script starts.
+  runner: { run: (request) => scriptRunner.run(request) },
+  secrets: secretsModule.secrets,
 });
 
 // Every project type's workspace create/delete options. Empty until app:start's

@@ -209,7 +209,7 @@ export function workspaceEntries(deps: EntryDeps): readonly AnyOperationEntry[] 
       "Tears down the workspace's view and agent server to free resources while keeping the " +
       "git worktree on disk. The workspace stays listed and can be brought back with wake. " +
       "Returns { started: true } once hibernation has begun; teardown completes in the background. " +
-      "Pass wakeup (a script) and/or timeout to set the workspace's wakeup first, replacing " +
+      "Pass wakeup or wakeupBlocking (a script) and/or timeout to set the workspace's wakeup first, replacing " +
       "the one it had as a whole; without any wakeup field, a wakeup it already has stays. " +
       WAKEUP_INSTRUCTIONS,
     input: z.object({
@@ -220,12 +220,26 @@ export function workspaceEntries(deps: EntryDeps): readonly AnyOperationEntry[] 
         .describe(
           "Wakeup script, run every poll tick while hibernated, that decides when it wakes"
         ),
+      wakeupBlocking: z
+        .string()
+        .optional()
+        .describe(
+          "Blocking wakeup script, run once from hibernation: its return wakes the workspace " +
+            "(instead of wakeup)"
+        ),
       ...wakeupOptionFields,
     }),
     requiresWorkspace: true,
     handler: async (ctx, input) => {
       const workspaceRef = await targetOf(ctx, input);
-      const wakeupInput = { ...input, script: input.wakeup };
+      if (input.wakeup !== undefined && input.wakeupBlocking !== undefined) {
+        throw new ApiError("usage", "wakeup and wakeupBlocking are two kinds of script: pass one");
+      }
+      const wakeupInput = {
+        ...input,
+        script: input.wakeup ?? input.wakeupBlocking,
+        ...(input.wakeupBlocking !== undefined && { blocking: true }),
+      };
       if (hasWakeupFields(wakeupInput)) {
         await deps.wakeups.set(workspaceRef, toWakeup(wakeupInput));
       }

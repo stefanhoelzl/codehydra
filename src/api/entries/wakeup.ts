@@ -48,7 +48,11 @@ export const WAKEUP_INSTRUCTIONS =
   '{"action":"wake","message":"…"} to wake the workspace in place and send the message to its ' +
   "agent. A script that fails (a non-zero exit, output that is not that JSON) wakes the " +
   "workspace too, and its agent is told what went wrong; exit 75 (or a timeout) is a " +
-  "temporary failure, retried until it has gone on for ten minutes. There is no delete: to " +
+  "temporary failure, retried until it has gone on for ten minutes. A blocking script " +
+  "(hibernate --wakeup-blocking, wakeup set --blocking) instead runs once, from hibernation " +
+  "(and again after an app restart) until it returns, with no poll.timeout: exit 0 wakes " +
+  "the workspace with what it printed as the message (e.g. ch wait-until --deleted x), any " +
+  "other exit wakes it with the failure, exit 75 starts it again next poll. There is no delete: to " +
   "have a workspace deleted, wake it with a message asking its agent to. Any wake clears " +
   "the wakeup.";
 
@@ -100,6 +104,7 @@ export function toWakeupScript(input: {
 /** The wakeup fields of an entry's input, after parsing. */
 export interface WakeupInput {
   readonly script?: string | undefined;
+  readonly blocking?: boolean | undefined;
   readonly shell?: "bash" | "powershell" | "cmd" | undefined;
   readonly env?: readonly string[] | undefined;
   readonly timeout?: string | undefined;
@@ -107,13 +112,21 @@ export interface WakeupInput {
 
 /** Whether the input gives any wakeup field: then it replaces the wakeup as a whole. */
 export function hasWakeupFields(input: WakeupInput): boolean {
-  return [input.script, input.shell, input.env, input.timeout].some((value) => value !== undefined);
+  return [input.script, input.blocking, input.shell, input.env, input.timeout].some(
+    (value) => value !== undefined
+  );
 }
 
 /** Build a wakeup from an entry's input, refusing one that could never wake anything. */
 export function toWakeup(input: WakeupInput): Wakeup {
-  if (input.script === undefined && (input.shell !== undefined || input.env !== undefined)) {
-    throw new ApiError("usage", "shell and env describe a wakeup script: pass the script too");
+  if (
+    input.script === undefined &&
+    (input.shell !== undefined || input.env !== undefined || input.blocking === true)
+  ) {
+    throw new ApiError(
+      "usage",
+      "shell, env and blocking describe a wakeup script: pass the script too"
+    );
   }
   const timeoutSeconds = input.timeout === undefined ? undefined : parseTimeout(input.timeout);
   if (input.script === undefined && typeof timeoutSeconds !== "number") {
@@ -122,6 +135,7 @@ export function toWakeup(input: WakeupInput): Wakeup {
   return {
     ...(input.script !== undefined &&
       toWakeupScript({ script: input.script, shell: input.shell, env: input.env })),
+    ...(input.script !== undefined && input.blocking === true && { blocking: true }),
     ...(timeoutSeconds !== undefined && { timeoutSeconds }),
   };
 }
@@ -197,6 +211,13 @@ export function wakeupEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
     input: z.object({
       ...targetFields,
       script: z.string().optional().describe("The script body, in its shell"),
+      blocking: z
+        .boolean()
+        .optional()
+        .describe(
+          "Run the script once, from hibernation until it returns, instead of every poll: " +
+            "its return wakes the workspace"
+        ),
       ...wakeupOptionFields,
     }),
     requiresWorkspace: true,
@@ -225,7 +246,8 @@ export function wakeupEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
     kind: "command",
     description: "Show a workspace's wakeup and how its script last ran.",
     instructions:
-      "Null when it has none. timeoutSeconds is the timeout in effect (null for none) and " +
+      "Null when it has none. blocking marks a blocking script, runningSince since when it " +
+      "runs; timeoutSeconds is the timeout in effect (null for none) and " +
       "deadline, while it is hibernated, when it wakes at the latest; lastRun is the " +
       "script's last run since it was set; error is its current failure, with the failed " +
       "run's log file.",
