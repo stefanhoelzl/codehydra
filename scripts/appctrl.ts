@@ -157,7 +157,8 @@ interface ProcessEntry {
 }
 
 const PROCESS_TABLE_QUERY =
-  'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CreationDate.Ticks)`t$($_.Name)" }';
+  // Only the columns read: the full objects take CIM far longer to build.
+  'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CreationDate.Ticks)`t$($_.Name)" }';
 
 /**
  * The OS process table, or `[]` when it cannot be read.
@@ -301,12 +302,15 @@ const LEFTOVER_GRACE_MS = 2_000;
  * termination is asynchronous there, and the handles go only once the process has.
  */
 export async function killLeftovers(captured: readonly ProcessEntry[]): Promise<ProcessEntry[]> {
-  let leftovers = stillRunning(captured);
+  // By pid alone while waiting: reading the process table starts a PowerShell on
+  // Windows. Only what outlasts the grace is checked for being a recycled pid.
   const graceEnd = Date.now() + LEFTOVER_GRACE_MS;
-  while (leftovers.length > 0 && Date.now() < graceEnd) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    leftovers = stillRunning(leftovers);
+  let waiting = captured.filter((entry) => pidAlive(entry.pid));
+  while (waiting.length > 0 && Date.now() < graceEnd) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    waiting = waiting.filter((entry) => pidAlive(entry.pid));
   }
+  const leftovers = stillRunning(waiting);
   if (leftovers.length === 0) return [];
 
   const names = leftovers.map((entry) => `${entry.name} (${entry.pid})`).join(", ");
@@ -840,7 +844,7 @@ export function createDriver() {
         return uiPage();
       } catch (err) {
         if (Date.now() >= deadline) throw err;
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await new Promise((resolve) => setTimeout(resolve, 25));
       }
     }
   }

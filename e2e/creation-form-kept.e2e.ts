@@ -8,9 +8,9 @@
  * edited form; the agent's switch reports `switched: false` with a reason.
  */
 import { expect, test } from "@playwright/test";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import { chAsync, json } from "./ch";
 import {
+  createRepo,
   baseBranchField,
   nameField,
   openProject,
@@ -24,7 +24,7 @@ const app = useApp();
 let repo: { path: string; cleanup: () => Promise<void> };
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
 });
 
 test.afterAll(async () => {

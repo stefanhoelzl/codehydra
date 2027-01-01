@@ -11,9 +11,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import { projectAgent } from "./env";
 import {
+  createRepo,
   HOME_ROOT,
   createWorkspace,
   launchApp,
@@ -29,7 +29,7 @@ let repo: { path: string; cleanup: () => Promise<void> };
 let releaseDir: string;
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
   releaseDir = mkdtempSync(join(tmpdir(), "ch-e2e-release-"));
 });
 

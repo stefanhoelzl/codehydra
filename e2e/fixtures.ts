@@ -5,10 +5,12 @@
  * (`pnpm -s appctrl`) exposes to agents, so what you debug interactively is what CI runs.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { join } from "node:path";
 import { projectDirName } from "../src/boundaries/platform/paths";
 import { Path } from "../src/utils/path/path";
+import { createTempDir, createTestGitRepo } from "../src/utils/testing/test-utils";
 import {
   DEV_ELECTRON,
   DRIVER_APP_ARGS,
@@ -387,7 +389,10 @@ function mainProcessLog(since: number): LogEntry[] {
   for (const file of readdirSync(logsDir).filter(
     (f) => f.endsWith(".log") && f !== "electron.log"
   )) {
-    for (const line of readFileSync(join(logsDir, file), "utf-8").split("\n")) {
+    const path = join(logsDir, file);
+    // An earlier app's log: nothing in it is newer than its last write.
+    if (statSync(path).mtimeMs < since) continue;
+    for (const line of readFileSync(path, "utf-8").split("\n")) {
       if (line.trim() === "") continue;
       let entry: LogEntry;
       try {
@@ -564,11 +569,46 @@ export async function resetToColdStart(): Promise<void> {
  * callback here is a file check, a `ch` call or a CDP frame lookup — cheap
  * enough to run four times a second.
  *
- * Locator assertions (`toBeVisible`, `toBeHidden`) have that same schedule
- * hard-coded, so a long wait on a locator uses `locator.waitFor()` instead,
- * which probes at least every 500ms.
+ * Locators cannot be given a schedule: their actions, assertions and
+ * `waitFor()` all back off to one probe per 500ms. A step every spec goes
+ * through waits with `waitUntil` first.
  */
 export const POLL_INTERVALS = [100, 250];
+
+/** For a probe that only asks the page: a few milliseconds each. */
+const PAGE_POLL_INTERVALS = [50, 100];
+
+/** Wait for a cheap condition on the page, noticing it within 100ms. */
+async function waitUntil(
+  condition: () => Promise<boolean>,
+  message: string,
+  timeout = 15_000
+): Promise<void> {
+  await expect.poll(condition, { intervals: PAGE_POLL_INTERVALS, timeout, message }).toBe(true);
+}
+
+/** This worker's `createRepo` template, once built. */
+let repoTemplate: string | undefined;
+
+/**
+ * A git repository of its own for a spec: `main` with one commit.
+ *
+ * A copy of one built once per worker, since building takes five git processes
+ * and nearly every spec needs one. The template lives under the root, which
+ * the global teardown removes.
+ */
+export async function createRepo(): Promise<{ path: string; cleanup: () => Promise<void> }> {
+  if (repoTemplate === undefined) {
+    const built = await createTestGitRepo();
+    const template = join(ROOT_DIR, `repo-template-${process.pid}`);
+    await cp(built.path, template, { recursive: true });
+    await built.cleanup();
+    repoTemplate = template;
+  }
+  const copy = await createTempDir();
+  await cp(repoTemplate, copy.path, { recursive: true });
+  return copy;
+}
 
 // =============================================================================
 // UI helpers
@@ -617,9 +657,15 @@ export function baseBranchField(ui: Page): Locator {
 export async function openProject(driver: AppDriver, repoPath: string): Promise<void> {
   const ui = driver.uiPage();
   await driver.mockDialog([repoPath]);
-  await ui.getByRole("button", { name: "Open project folder" }).click();
+  const open = ui.getByRole("button", { name: "Open project folder" });
+  await waitUntil(() => open.isVisible(), "the creation panel never showed");
+  await open.click();
   // The name field is disabled until a project is selected.
-  await expect(nameField(ui)).toBeEnabled();
+  const field = nameField(ui);
+  await waitUntil(
+    async () => (await field.isVisible()) && (await field.isEnabled()),
+    "the name field stayed disabled after opening the project"
+  );
 }
 
 /**
@@ -641,7 +687,12 @@ export async function createWorkspace(driver: AppDriver, name: string): Promise<
 
   // The form stays disabled until the repo's branches have loaded into the base-branch
   // field. With opencode this takes noticeably longer than with claude.
-  await expect(baseBranchField(ui)).not.toHaveValue("", { timeout: 60_000 });
+  const branch = baseBranchField(ui);
+  await waitUntil(
+    async () => (await branch.isVisible()) && (await branch.inputValue()) !== "",
+    "the repository's branches never loaded",
+    60_000
+  );
 
   // fill() focuses and dispatches `input` in one step. click()+type() races the
   // dropdown opening, and any keystroke that lands before focus settles is lost —
@@ -663,12 +714,17 @@ export async function createWorkspace(driver: AppDriver, name: string): Promise<
   // Generous timeout: with opencode the form stays disabled until the agent's
   // launch options (permission modes) have loaded.
   const create = panel.getByRole("button", { name: "Create" });
-  await expect(create).not.toHaveAttribute("disabled", /.*/, { timeout: 60_000 });
+  await waitUntil(
+    async () => (await create.isVisible()) && (await create.getAttribute("disabled")) === null,
+    "the Create button stayed disabled",
+    60_000
+  );
   await create.click();
 
   // Creating a worktree, booting the IDE server, and (for opencode) waiting on a
   // 30s agent health check all happen before the row settles.
-  await expect(workspaceRow(ui, name)).toBeVisible({ timeout: 180_000 });
+  const row = workspaceRow(ui, name);
+  await waitUntil(() => row.isVisible(), `no sidebar row for workspace ${name}`, 180_000);
   await waitForWorkspaceFrame(driver, name);
 }
 
@@ -724,7 +780,7 @@ export async function waitForWorkspaceFrame(
 ): Promise<void> {
   await expect
     .poll(async () => (await driver.findTarget("workspace").catch(() => null))?.frame.url() ?? "", {
-      intervals: POLL_INTERVALS,
+      intervals: PAGE_POLL_INTERVALS,
       timeout,
     })
     .toContain(`${name}.code-workspace`);

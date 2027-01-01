@@ -15,9 +15,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import { ch } from "./ch.ts";
 import {
+  createRepo,
   appLogEntries,
   createWorkspace,
   openProject,
@@ -34,7 +34,7 @@ let repo: { path: string; cleanup: () => Promise<void> };
 let site: string;
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
 
   // A page that needs every piece to work: a stylesheet and a module script
   // (served with the wrong type, neither applies) and a relative link.

@@ -8,15 +8,14 @@
  * Alt+X chord is out of CDP input's reach.
  */
 import { expect, test } from "@playwright/test";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
-import { createWorkspace, expandSidebar, openProject, useApp } from "./fixtures";
+import { createRepo, createWorkspace, expandSidebar, openProject, useApp } from "./fixtures";
 
 const app = useApp();
 
 let repo: { path: string; cleanup: () => Promise<void> };
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
 });
 
 test.afterAll(async () => {

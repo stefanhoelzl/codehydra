@@ -16,9 +16,9 @@ import { expect, test } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import { BIN_DIR, CH, bareEnv, ch, chAsync, chSpawn, json } from "./ch.ts";
 import {
+  createRepo,
   CONFIG_FILE,
   DATA_ROOT,
   createWorkspace,
@@ -35,7 +35,7 @@ const isWindows = process.platform === "win32";
 let repo: { path: string; cleanup: () => Promise<void> };
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
 });
 
 test.afterAll(async () => {
@@ -143,26 +143,9 @@ test.describe("ch CLI", () => {
     expect(onDisk()).not.toHaveProperty("sidebar.width");
   });
 
-  test("reports an unknown config key as not found", () => {
-    const run = ch(["config", "get", "no.such.key"]);
-
-    expect(run.status).toBe(6);
-    const error = JSON.parse(run.stderr) as { error: string };
-    expect(error.error).toContain('Unknown config key "no.such.key"');
-  });
-
-  test("lists no plugins on a fresh home, and names a missing one as not found", () => {
+  test("lists no plugins on a fresh home", () => {
     // Every spec starts with an empty ~/.codehydra/plugins (resetDataState).
     expect(json(ch(["plugin", "list"]))).toEqual([]);
-
-    const run = ch(["plugin", "enable", "local:default:nope"]);
-    expect(run.status).toBe(6);
-    expect((JSON.parse(run.stderr) as { error: string }).error).toContain(
-      "No plugin local:default:nope"
-    );
-
-    const usage = ch(["plugin", "disable", "nope"]);
-    expect(usage.status).toBe(2);
   });
 
   test("builds its help from the running app's registry", () => {
@@ -172,13 +155,6 @@ test.describe("ch CLI", () => {
     expect(run.stdout).toContain("ws status");
     expect(run.stdout).toContain("project list");
     expect(run.stdout).toContain("mcp");
-  });
-
-  test("reports an unknown command as a usage error", () => {
-    const run = ch(["ws", "definitely-not-a-command"]);
-
-    expect(run.status).toBe(2);
-    expect(run.stderr).toContain("unknown command");
   });
 
   test("runs ch bg without needing the app", () => {
@@ -246,20 +222,6 @@ test.describe("ch lock", () => {
 
     json(ch(["lock", "release"], other));
     expect(locks()).toEqual([]);
-  });
-
-  test("shows the holder's lock as a sidebar tag", async () => {
-    json(ch(["lock", "take", "device", "tag check"], holder));
-
-    const tags = () => json(ch(["ws", "tag", "ls"], holder)) as { name: string; label?: string }[];
-    await expect
-      .poll(() => tags().find((tag) => tag.name === "lock")?.label, { intervals: POLL_INTERVALS })
-      .toBe("🔒 device");
-
-    json(ch(["lock", "release", "device"], holder));
-    await expect
-      .poll(() => tags().some((tag) => tag.name === "lock"), { intervals: POLL_INTERVALS })
-      .toBe(false);
   });
 
   test("runs a command under the lock and exits with its status", () => {

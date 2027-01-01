@@ -21,7 +21,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { projectDirName } from "../src/boundaries/platform/paths";
 import { Path } from "../src/utils/path/path";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import {
   AGENT_PROMPT,
   AGENT_SESSION_TITLE,
@@ -32,6 +31,7 @@ import {
 } from "./agent-mock.ts";
 import { chAsync, json } from "./ch.ts";
 import {
+  createRepo,
   appLogEntries,
   DATA_ROOT,
   type LogEntry,
@@ -57,7 +57,7 @@ test.describe.configure({ mode: "serial", timeout: TURN_TIMEOUT_MS + 120_000 });
 let repo: { path: string; cleanup: () => Promise<void> };
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
 });
 
 test.afterAll(async () => {
@@ -296,27 +296,30 @@ test("a message from outside reaches the running agent, and --wake brings a clos
   const agent = currentAgent();
   const ui = app().uiPage();
 
-  // A workspace of its own, launched without a prompt and — for Claude — in the
-  // default permission mode: a session that bypasses permission prompts holds
-  // a message from outside for its user's approval, which the turn workspace
-  // above runs in. A message that needs no tool never meets a permission prompt.
-  const created = await chAsync([
-    "ws",
-    "create",
-    MESSAGE_WORKSPACE_NAME,
-    "--project",
-    repo.path,
-    "--agent",
-    agent,
-  ]);
-  expect(created.status, `ch ws create failed: ${created.stderr}`).toBe(0);
+  // Claude needs a workspace of its own, in the default permission mode: a
+  // session that bypasses permission prompts holds a message from outside for
+  // its user's approval, which the turn workspace above runs in. A message that
+  // needs no tool never meets a permission prompt. OpenCode has no such mode,
+  // so its turn workspace takes the messages.
+  const ownWorkspace = agent === "claude";
+  const workspaceName = ownWorkspace ? MESSAGE_WORKSPACE_NAME : WORKSPACE_NAME;
+  if (ownWorkspace) {
+    const created = await chAsync([
+      "ws",
+      "create",
+      workspaceName,
+      "--project",
+      repo.path,
+      "--agent",
+      agent,
+    ]);
+    expect(created.status, `ch ws create failed: ${created.stderr}`).toBe(0);
+  }
 
   // Created in the background, it is not the one shown: its idle row reads as
   // new since the last visit.
   const idleRow = ui.getByRole("button", {
-    name: new RegExp(
-      `^${MESSAGE_WORKSPACE_NAME} in .* - 1 agent idle(, finished since your last visit)?$`
-    ),
+    name: new RegExp(`^${workspaceName} in .* - 1 agent idle(, finished since your last visit)?$`),
   });
   await expect(idleRow, "the agent never came up idle").toBeVisible({ timeout: TURN_TIMEOUT_MS });
 
@@ -338,14 +341,7 @@ test("a message from outside reaches the running agent, and --wake brings a clos
 
   // `chAsync`: the mock in this process has to answer the turn the message starts.
   const first = `${MESSAGE_PROBE} one — the build is green`;
-  const sent = await chAsync([
-    "ws",
-    "agent",
-    "message",
-    "--workspace",
-    MESSAGE_WORKSPACE_NAME,
-    first,
-  ]);
+  const sent = await chAsync(["ws", "agent", "message", "--workspace", workspaceName, first]);
   expect(sent.status, `ch ws agent message failed: ${sent.stderr}`).toBe(0);
   await expect
     .poll(() => delivered(first), {
@@ -359,12 +355,12 @@ test("a message from outside reaches the running agent, and --wake brings a clos
   });
 
   // Close the agent terminal: no agent to take a message, until --wake reopens it.
-  const closed = await chAsync(["ws", "agent", "close", "--workspace", MESSAGE_WORKSPACE_NAME]);
+  const closed = await chAsync(["ws", "agent", "close", "--workspace", workspaceName]);
   expect(closed.status, `ch ws agent close failed: ${closed.stderr}`).toBe(0);
   await expect
     .poll(
       async () => {
-        const status = await chAsync(["ws", "status", "--workspace", MESSAGE_WORKSPACE_NAME]);
+        const status = await chAsync(["ws", "status", "--workspace", workspaceName]);
         return (json(status) as { agent: { type: string } }).agent.type;
       },
       {
@@ -376,14 +372,7 @@ test("a message from outside reaches the running agent, and --wake brings a clos
     .toBe("none");
 
   const second = `${MESSAGE_PROBE} two — pick this back up`;
-  const refused = await chAsync([
-    "ws",
-    "agent",
-    "message",
-    "--workspace",
-    MESSAGE_WORKSPACE_NAME,
-    second,
-  ]);
+  const refused = await chAsync(["ws", "agent", "message", "--workspace", workspaceName, second]);
   // Not found: there is no agent to take it. Reported, not logged as a fault.
   expect(refused.status, "a message to a closed agent terminal must fail").toBe(6);
 
@@ -392,7 +381,7 @@ test("a message from outside reaches the running agent, and --wake brings a clos
     "agent",
     "message",
     "--workspace",
-    MESSAGE_WORKSPACE_NAME,
+    workspaceName,
     "--wake",
     second,
   ]);
@@ -413,14 +402,16 @@ test("a message from outside reaches the running agent, and --wake brings a clos
     "the agent made a call no fixture anticipated"
   ).toEqual([]);
 
-  const deleted = await chAsync([
-    "ws",
-    "delete",
-    "--workspace",
-    MESSAGE_WORKSPACE_NAME,
-    "--ignore-warnings",
-  ]);
-  expect(deleted.status, `ch ws delete failed: ${deleted.stderr}`).toBe(0);
+  if (ownWorkspace) {
+    const deleted = await chAsync([
+      "ws",
+      "delete",
+      "--workspace",
+      workspaceName,
+      "--ignore-warnings",
+    ]);
+    expect(deleted.status, `ch ws delete failed: ${deleted.stderr}`).toBe(0);
+  }
 });
 
 test("a workspace frame reloaded after its renderer died runs one agent, not two", async () => {
@@ -456,16 +447,18 @@ test("a workspace frame reloaded after its renderer died runs one agent, not two
     }
   };
 
+  // The last one has to be running: under OpenCode the test before this closed
+  // the terminal and had it reopened, and its server takes a message before the
+  // new terminal is up — until that reports, the last pid is the closed one's.
   await expect
-    .poll(() => reportedShells().length, {
+    .poll(() => reportedShells().slice(-1).some(alive), {
       intervals: POLL_INTERVALS,
       timeout: 60_000,
-      message: "the agent terminal never reported its shell's pid",
+      message: "no running agent terminal reported its shell's pid",
     })
-    .toBeGreaterThan(0);
+    .toBe(true);
   const before = reportedShells();
   const old = before[before.length - 1]!;
-  expect(alive(old), "the agent terminal's shell is not running").toBe(true);
 
   // Every workspace frame shares one renderer process (one site: the IDE
   // server's port). Killing it is a window that goes without a word to the

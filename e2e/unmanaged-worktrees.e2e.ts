@@ -15,9 +15,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createTestGitRepo } from "../src/utils/testing/test-utils";
 import { projectAgent, type Agent } from "./env";
-import { launchApp, nameField, useApp, workspaceRow, workspacesDir } from "./fixtures";
+import { createRepo, launchApp, nameField, useApp, workspaceRow, workspacesDir } from "./fixtures";
 
 const app = useApp();
 
@@ -39,7 +38,7 @@ function git(...args: string[]): void {
 }
 
 test.beforeAll(async () => {
-  repo = await createTestGitRepo();
+  repo = await createRepo();
   strayDir = mkdtempSync(join(tmpdir(), "ch-stray-"));
 
   // What an agent leaves behind: a worktree on a detached HEAD.
