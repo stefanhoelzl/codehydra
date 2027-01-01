@@ -194,6 +194,9 @@ export function createRowMotion(deps: RowMotionDeps): RowMotion {
   function arrive(node: HTMLElement, params: { key: string }): () => TransitionConfig {
     // Deferred: the departure of the same row (from the other list) is seen first.
     return () => {
+      // A row that comes back while it is still departing keeps its element,
+      // which `flyToMoon` hid for its flight.
+      node.style.visibility = "";
       const now = deps.row(params.key);
       if (!deps.enabled() || now === undefined || now.hibernated) return { duration: 0 };
       const from = before.get(params.key);

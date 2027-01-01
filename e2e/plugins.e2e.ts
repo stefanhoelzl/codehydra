@@ -644,6 +644,20 @@ test("an event wakes the hibernated workspace it matches", async () => {
   expect(hibernatedFlag("ev-42")).toBe("true");
   const ui = app().uiPage();
   await hibernatedRow(ui, "ev-42").waitFor({ state: "attached", timeout: CREATE_TIMEOUT });
+  // The command returns while the teardown still runs, and an event that lands
+  // during it is skipped for good. Nothing outside the app shows its end.
+  await expect
+    .poll(
+      () =>
+        appLogEntries().some(
+          (entry) =>
+            entry.message === "hook" &&
+            entry.scope?.["ws"] === "ev-42" &&
+            entry.context?.["op"] === "event:workspace:hibernated"
+        ),
+      { intervals: POLL_INTERVALS, timeout: 60_000 }
+    )
+    .toBe(true);
 
   writeArmed(evArmed, [eventItem("ev-42", "nudged")]);
 
