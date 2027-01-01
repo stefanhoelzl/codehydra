@@ -182,15 +182,17 @@ Projects can be created by cloning from a git URL. A "remote" (managed) project 
 - **Estimated ends.** An alive timestamp is saved every minute. A period left open by a crash, or spanning a sleep, ends at the last one, with `estimated` set.
 - **Readers**: the statistics dialog (a `stats` form section, queried by change events) and the `stats.*` registry entries.
 
-### Wakeup Scripts
+### Wakeups
 
-A workspace may carry one wakeup script (`src/modules/wakeup-module.ts`) that decides when it wakes from hibernation, usually set by its own agent before it goes to sleep ("wake me when CI on PR #12 finishes").
+A workspace may carry one wakeup (`src/modules/wakeup-module.ts`) that decides when it wakes from hibernation, usually set by its own agent before it goes to sleep: a script ("wake me when CI on PR #12 finishes"), always bounded by a timeout counted from `hibernated-at` (default 14 days, `--timeout <duration>|never`), so a wakeup that never comes cannot leave a workspace asleep and forgotten. A timeout alone is a wakeup too; a hibernation without any wakeup has none.
 
-- **Set / clear / show.** `ch ws wakeup set` or `ch ws hibernate --wakeup` (MCP `workspace_set_wakeup` / `workspace_hibernate`'s `wakeup`; automation items too) sets it; `ch ws wakeup clear` (MCP `workspace_clear_wakeup`) removes it. It is stored as JSON `{script, shell, env}` in the protected `wakeup` metadata key, so it survives a restart; the sidebar lists such a hibernated workspace as automated (after the other hibernated ones, in its own color). Older versions also set a `tags.wakeup` (⏰) tag; it is no longer written, never shown, and cleared with the script.
-- **Running.** While the workspace is hibernated, the poll (`poll:tick`) runs the script every tick in the worktree. Stdout `{"action":"wake","message"?}` wakes it in place (no switch) and sends the message, if any, to its agent signed `CodeHydra · wakeup`. Empty output or `{"action":"keep"}` keeps it asleep. A failure (or output that is not that JSON) never wakes it; the poll module reports it.
+- **Set / clear / show.** `ch ws wakeup set` or `ch ws hibernate` with `--wakeup <script>` and/or `--timeout` (MCP `workspace_set_wakeup` / `workspace_hibernate`; automation items too) sets it, replacing the old one as a whole; `ch ws wakeup clear` (MCP `workspace_clear_wakeup`) removes it. It is stored as JSON `{script?, shell?, env?, timeoutSeconds?}` (`timeoutSeconds` absent: the default; null: none) in the protected `wakeup` metadata key, so it survives a restart; the sidebar lists such a hibernated workspace as automated (after the other hibernated ones, in its own color) with a one-line description as its tooltip. Older versions also set a `tags.wakeup` (⏰) tag; it is no longer written, never shown, and cleared with the wakeup.
+- **Running the script.** While the workspace is hibernated, the poll (`poll:tick`) runs the script in the worktree: every tick for its first day asleep (from `hibernated-at`), then every 15 minutes, then every 2 hours after a week — a script not due is left out of the tick and reported as waiting (`markWaiting`), so its failure stands; one just set (or after a restart) runs on the next tick. Stdout `{"action":"wake","message"?}` wakes it in place (no switch) and sends the message, if any, to its agent signed `CodeHydra · wakeup`. Empty output or `{"action":"keep"}` keeps it asleep. A failure (or output that is not that JSON) wakes it too, telling its agent the failure, the end of its output and its log directory — a broken script must not leave a workspace asleep for good; a temporary failure (exit 75, a timeout) does so only once it has gone on for the poll module's ten-minute grace. The poll module still reports the failure.
+- **Timeout.** Checked in every tick's `collect`: a hibernated workspace whose `hibernated-at` plus its timeout has passed is woken (its script not run), its agent told so.
+- **Wakes run detached.** A wake with a message waits for the woken agent to come up (a minute or more); the poll tick does not wait with it.
 - **No delete action, by design.** A script that decides the workspace is done wakes it with a message asking its agent to delete it.
-- **One-shot.** Any `workspace:woken` (the script's, the user's, an automation's) clears the script and its tag.
-- **Status.** The last run is kept in memory and shown by `ch ws wakeup show` and in `ch ws status`.
+- **One-shot.** Any `workspace:woken` (the wakeup's own, the user's, an automation's) clears the wakeup and its tag.
+- **Status.** The script's last run is kept in memory and shown by `ch ws wakeup show` and in `ch ws status`.
 
 ## View Architecture
 
