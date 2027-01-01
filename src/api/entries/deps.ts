@@ -287,12 +287,40 @@ export interface WakeupStatus extends Omit<Wakeup, "timeoutSeconds"> {
   readonly error?: { readonly message: string; readonly logPath?: string };
 }
 
+/** The states one workspace can wait for another workspace to be in. */
+export const WATCH_STATES = ["deleted", "hibernated", "woken"] as const;
+export type WatchState = (typeof WATCH_STATES)[number];
+
+/** One workspace waited on, and the state it is waited for. */
+export interface WorkspaceWatch {
+  readonly workspace: WorkspaceRef;
+  readonly until: WatchState;
+}
+
+/** How a wait ended: every condition it needed met, or not (timed out, canceled). */
+export type WaitOutcome =
+  | { readonly reached: true; readonly message: string }
+  | { readonly reached: false; readonly waitingFor: string };
+
 /** The wakeups, owned by the wakeup module. */
 export interface Wakeups {
   /** Set a workspace's wakeup, replacing any it had; null clears it. */
   set(workspace: WorkspaceRef, wakeup: Wakeup | null): Promise<void>;
   /** A workspace's wakeup and how its script last went; null when it has none. */
   show(workspace: WorkspaceRef): Promise<WakeupStatus | null>;
+  /**
+   * Wait until the watched workspaces are in their states — any one of them,
+   * or every one with `all` — and say how they got there. Ends unreached after
+   * `timeoutMs` (null: never) or once `signal` aborts.
+   */
+  waitUntil(
+    watches: readonly WorkspaceWatch[],
+    options: {
+      readonly all: boolean;
+      readonly timeoutMs: number | null;
+      readonly signal: AbortSignal;
+    }
+  ): Promise<WaitOutcome>;
 }
 
 /** CPU, memory and count over a set of processes. */

@@ -23,6 +23,10 @@ import type {
   OperationSchemas,
 } from "../intents/lib/operation";
 import { EVENT_APP_STARTED } from "../intents/app-ready";
+import { APP_SHUTDOWN_OPERATION_ID } from "../intents/app-shutdown";
+import { EVENT_WORKSPACE_DELETED } from "../intents/delete-workspace";
+import { EVENT_PROJECT_CLOSED } from "../intents/close-project";
+import type { HookContext } from "../intents/lib/operation";
 import { INTENT_LIST_PROJECTS, type ListProjectsIntent } from "../intents/list-projects";
 import { INTENT_GET_METADATA, type GetMetadataIntent } from "../intents/get-metadata";
 import { INTENT_SET_METADATA, type SetMetadataIntent } from "../intents/set-metadata";
@@ -319,19 +323,22 @@ function createSetup(options?: { secrets?: SecretsProvider }) {
     },
     SILENT_LOGGER
   );
+  /** Call an operation as a caller in `workspace` (null: in none) would. */
+  const invoke = (
+    name: OperationName,
+    workspace: WorkspaceRef | null,
+    input: Record<string, unknown> = {},
+    signal: AbortSignal = new AbortController().signal
+  ): Promise<unknown> => {
+    const ctx: EntryContext = { workspaceRef: workspace, cwd: null, signal };
+    return registry.invoke(registry.get(name), ctx, input);
+  };
   /** Call an operation as the agent of `workspace` would. */
   const call = (
     name: OperationName,
     workspace: WorkspaceRef,
     input: Record<string, unknown> = {}
-  ): Promise<unknown> => {
-    const ctx: EntryContext = {
-      workspaceRef: workspace,
-      cwd: null,
-      signal: new AbortController().signal,
-    };
-    return registry.invoke(registry.get(name), ctx, input);
-  };
+  ): Promise<unknown> => invoke(name, workspace, input);
 
   return {
     dispatcher,
@@ -340,6 +347,7 @@ function createSetup(options?: { secrets?: SecretsProvider }) {
     add,
     get,
     call,
+    invoke,
     prints,
     requests,
     wakeOp,
@@ -354,6 +362,31 @@ function createSetup(options?: { secrets?: SecretsProvider }) {
       await poll.events![EVENT_APP_STARTED]!.handler({ type: EVENT_APP_STARTED, payload: {} });
     },
     tick: () => vi.advanceTimersByTimeAsync(MINUTE),
+    /** Delete a workspace: gone from the list, then the event (a real deletion, or a project's teardown). */
+    remove: async (workspace: StoredWorkspace, worktreeRemoved = true): Promise<void> => {
+      workspaces.delete(workspace.ref);
+      await wakeup.events![EVENT_WORKSPACE_DELETED]!.handler({
+        type: EVENT_WORKSPACE_DELETED,
+        payload: {
+          projectId: "project-1" as ProjectId,
+          workspaceName: workspace.name as WorkspaceName,
+          workspaceRef: workspace.ref,
+          projectRef: PROJECT_REF,
+          worktreeRemoved,
+        },
+      });
+    },
+    /** The project closed (its workspaces already gone from the list). */
+    closeProject: async (): Promise<void> => {
+      await wakeup.events![EVENT_PROJECT_CLOSED]!.handler({
+        type: EVENT_PROJECT_CLOSED,
+        payload: { projectId: "project-1" as ProjectId, projectRef: PROJECT_REF },
+      } as never);
+    },
+    /** The app starts quitting: app:shutdown's "drain". */
+    quit: async (): Promise<void> => {
+      await wakeup.hooks![APP_SHUTDOWN_OPERATION_ID]!["drain"]!.handler({} as HookContext);
+    },
     /** The texts sent to agents, by workspace name. */
     sent: (): { name: string; text: string }[] =>
       messageOp.dispatched.map((intent) => ({
@@ -859,5 +892,169 @@ describe("wakeup scripts: cadence", () => {
     await setup.call("workspace.wakeup.set", ws.ref, { script: "new", timeout: "never" });
     await setup.tick();
     expect(setup.requests.map((request) => request.script)).toEqual(["old", "new"]);
+  });
+});
+
+describe("ch wait-until", () => {
+  /** Start a wait as a shell in `from` would; its outcome, once it has one. */
+  function waitUntil(
+    setup: ReturnType<typeof createSetup>,
+    input: Record<string, unknown>,
+    from: WorkspaceRef | null = null,
+    signal = new AbortController().signal
+  ) {
+    const outcome: { value?: unknown; error?: unknown } = {};
+    const promise = setup.invoke("workspace.wait-until", from, input, signal).then(
+      (value) => {
+        outcome.value = value;
+      },
+      (error: unknown) => {
+        outcome.error = error;
+      }
+    );
+    return { outcome, promise };
+  }
+
+  it("returns at once for a state a workspace is in already", async () => {
+    const setup = createSetup();
+    setup.add("sleeping", { hibernated: "true" });
+    setup.add("awake");
+
+    await expect(
+      setup.invoke("workspace.wait-until", null, { hibernated: ["sleeping"] })
+    ).resolves.toBe("sleeping is hibernated.");
+    await expect(setup.invoke("workspace.wait-until", null, { woken: ["awake"] })).resolves.toBe(
+      "awake is awake."
+    );
+  });
+
+  it("waits until a workspace is deleted, and says so", async () => {
+    const setup = createSetup();
+    const closer = setup.add("closer");
+    const wait = waitUntil(setup, { deleted: ["closer"] });
+    await setup.settle();
+    expect(wait.outcome).toEqual({});
+
+    await setup.remove(closer);
+    await wait.promise;
+    expect(wait.outcome.value).toBe("closer was deleted (or its project closed).");
+  });
+
+  it("leaves a project's teardown to project:closed", async () => {
+    const setup = createSetup();
+    const closer = setup.add("closer");
+    const wait = waitUntil(setup, { deleted: ["closer"] });
+
+    await setup.remove(closer, false);
+    expect(wait.outcome).toEqual({});
+    await setup.closeProject();
+    await wait.promise;
+    expect(wait.outcome.value).toBe("closer was deleted (or its project closed).");
+  });
+
+  it("waits until a workspace hibernates, or a hibernated one wakes", async () => {
+    const setup = createSetup();
+    const other = setup.add("other");
+    const sleeping = setup.add("sleeping", { hibernated: "true" });
+    const caller = setup.add("caller");
+    const hibernates = waitUntil(setup, { hibernated: ["other"] }, caller.ref);
+    const wakes = waitUntil(setup, { woken: ["sleeping"] }, caller.ref);
+    await setup.settle();
+    expect([hibernates.outcome, wakes.outcome]).toEqual([{}, {}]);
+
+    await setup.call("workspace.hibernate", other.ref);
+    await hibernates.promise;
+    expect(hibernates.outcome.value).toBe("other is hibernated.");
+
+    await setup.call("workspace.wake", sleeping.ref);
+    await wakes.promise;
+    expect(wakes.outcome.value).toBe("sleeping is awake.");
+  });
+
+  it("with all, waits for every one, counting one that left its state again", async () => {
+    const setup = createSetup();
+    const a = setup.add("a");
+    const b = setup.add("b");
+    const wait = waitUntil(setup, { hibernated: ["a", "b"], all: true });
+
+    await setup.call("workspace.hibernate", a.ref);
+    await setup.call("workspace.wake", a.ref);
+    await setup.settle();
+    expect(wait.outcome).toEqual({});
+
+    await setup.call("workspace.hibernate", b.ref);
+    await wait.promise;
+    expect(wait.outcome.value).toBe("a is hibernated; b is hibernated.");
+  });
+
+  it("without all, the first one wins, and mixes states", async () => {
+    const setup = createSetup();
+    const a = setup.add("a");
+    setup.add("b");
+    const wait = waitUntil(setup, { hibernated: ["b"], deleted: ["a"] });
+
+    await setup.remove(a);
+    await wait.promise;
+    expect(wait.outcome.value).toBe("a was deleted (or its project closed).");
+  });
+
+  it("counts a full ref that is no longer open as gone, but refuses an unknown name", async () => {
+    const setup = createSetup();
+    const gone = workspaceRefIn(PROJECT_PATH, "gone");
+
+    await expect(setup.invoke("workspace.wait-until", null, { hibernated: [gone] })).resolves.toBe(
+      "gone is gone (deleted, or its project closed)."
+    );
+    await expect(
+      setup.invoke("workspace.wait-until", null, { deleted: ["gone"] })
+    ).rejects.toMatchObject({ category: "not-found" });
+  });
+
+  it("gives up after its timeout, saying what it still waits for", async () => {
+    const setup = createSetup();
+    setup.add("a");
+    const wait = waitUntil(setup, { hibernated: ["a"], timeout: "2m" });
+
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    await wait.promise;
+    expect(wait.outcome.error).toMatchObject({
+      category: "failed",
+      message: "Timed out after 2m, still waiting until a hibernates.",
+    });
+  });
+
+  it("ends when its caller goes away", async () => {
+    const setup = createSetup();
+    setup.add("a");
+    const caller = new AbortController();
+    const wait = waitUntil(setup, { deleted: ["a"] }, null, caller.signal);
+
+    caller.abort();
+    await wait.promise;
+    expect(wait.outcome.error).toMatchObject({ category: "failed" });
+  });
+
+  it("refuses waiting for nothing, for itself, or for a timeout that is not a duration", async () => {
+    const setup = createSetup();
+    const self = setup.add("self");
+    setup.add("a");
+
+    for (const input of [{}, { deleted: ["self"] }, { deleted: ["a"], timeout: "soon" }]) {
+      await expect(setup.invoke("workspace.wait-until", self.ref, input)).rejects.toMatchObject({
+        category: "usage",
+      });
+    }
+  });
+
+  it("takes no project's closing for news while the app quits", async () => {
+    const setup = createSetup();
+    const a = setup.add("a");
+    const wait = waitUntil(setup, { deleted: ["a"] });
+
+    await setup.quit();
+    await setup.remove(a, false);
+    await setup.closeProject();
+    await setup.settle();
+    expect(wait.outcome).toEqual({});
   });
 });

@@ -85,7 +85,11 @@ function setup(options: { env?: Record<string, string> } = {}): Setup {
       awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
       locks: createLockModule({ dispatcher: createMockDispatcher(), logger: SILENT_LOGGER }).locks,
       config,
-      wakeups: { set: async () => {}, show: async () => null },
+      wakeups: {
+        set: async () => {},
+        show: async () => null,
+        waitUntil: async () => ({ reached: false, waitingFor: "" }),
+      },
       processes: { list: async () => null },
       pathExists: async () => false,
       readUserGuide: async () => "",

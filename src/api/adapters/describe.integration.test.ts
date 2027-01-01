@@ -26,7 +26,11 @@ function registry() {
       awaitDeletion: () => ({ outcome: new Promise(() => {}), release: () => {} }),
       locks: createLockModule({ dispatcher: createMockDispatcher(), logger: SILENT_LOGGER }).locks,
       config: createMockConfig(),
-      wakeups: { set: async () => {}, show: async () => null },
+      wakeups: {
+        set: async () => {},
+        show: async () => null,
+        waitUntil: async () => ({ reached: false, waitingFor: "" }),
+      },
       processes: { list: async () => null },
       pathExists: async () => false,
       readUserGuide: async () => "",
@@ -299,7 +303,11 @@ suite("describe: git's options from its description", () => {
         locks: createLockModule({ dispatcher: createMockDispatcher(), logger: SILENT_LOGGER })
           .locks,
         config: createMockConfig(),
-        wakeups: { set: async () => {}, show: async () => null },
+        wakeups: {
+          set: async () => {},
+          show: async () => null,
+          waitUntil: async () => ({ reached: false, waitingFor: "" }),
+        },
         processes: { list: async () => null },
         pathExists: async () => false,
         readUserGuide: async () => "",

@@ -8,10 +8,13 @@
 import { z } from "zod/v4";
 import { ApiError } from "../errors";
 import { defineEntry } from "../types";
-import type { AnyOperationEntry } from "../types";
-import type { EntryDeps, Wakeup, WakeupScript } from "./deps";
+import type { AnyOperationEntry, OperationContext } from "../types";
+import type { Dispatcher } from "../../intents/lib/dispatcher";
+import type { WorkspaceRef } from "../../intents/contract";
+import { asWorkspaceRef } from "../../utils/ref";
+import type { EntryDeps, Wakeup, WakeupScript, WatchState, WorkspaceWatch } from "./deps";
 import { DEFAULT_WAKEUP_TIMEOUT_SECONDS } from "./deps";
-import { createTargetResolver, targetFields } from "./target";
+import { createReferenceResolver, createTargetResolver, targetFields } from "./target";
 import { formatDuration, parseDuration } from "../../utils/duration";
 
 /** An environment variable's name: what every shell accepts. */
@@ -123,8 +126,65 @@ export function toWakeup(input: WakeupInput): Wakeup {
   };
 }
 
+const WAITED_REFERENCE =
+  "its name (looked up in your own project first), <project>::<name> or full ref " +
+  "(a full ref that is no longer open counts as gone); repeat for several";
+
+/** The fields that name the workspaces `workspace.wait-until` waits on. */
+const waitFields = {
+  deleted: z
+    .array(z.string().min(1))
+    .optional()
+    .describe(
+      `Wait until this workspace is deleted (or closed with its project): ${WAITED_REFERENCE}`
+    ),
+  hibernated: z
+    .array(z.string().min(1))
+    .optional()
+    .describe(`Wait until this workspace is hibernated: ${WAITED_REFERENCE}`),
+  woken: z
+    .array(z.string().min(1))
+    .optional()
+    .describe(`Wait until this workspace is awake: ${WAITED_REFERENCE}`),
+  all: z
+    .boolean()
+    .optional()
+    .describe(
+      "With several, wait until every one is in its state (one that got there stays counted); " +
+        "default: until the first one is"
+    ),
+  timeout: z
+    .string()
+    .optional()
+    .describe("Give up after this long, as 10d, 12h, 30m, 90s or 2w (default: wait for ever)"),
+};
+
+/**
+ * Turn a workspace reference into its ref the way `--workspace` does — except
+ * that a full ref that is not open is taken as it is: that workspace is gone,
+ * which is an answer, not a mistake (a script started again after a restart
+ * names a workspace deleted meanwhile).
+ */
+function createWatchedResolver(
+  dispatcher: Dispatcher
+): (ctx: OperationContext, reference: string) => Promise<WorkspaceRef> {
+  const resolveReference = createReferenceResolver(dispatcher);
+  return async (ctx, reference) => {
+    try {
+      return await resolveReference(ctx, reference);
+    } catch (error) {
+      const full = reference.startsWith("ch::") ? asWorkspaceRef(reference) : null;
+      if (full !== null && error instanceof ApiError && error.category === "not-found") {
+        return full;
+      }
+      throw error;
+    }
+  };
+}
+
 export function wakeupEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
   const targetOf = createTargetResolver(deps.dispatcher);
+  const watchedOf = createWatchedResolver(deps.dispatcher);
 
   const set = defineEntry({
     name: "workspace.wakeup.set",
@@ -174,5 +234,69 @@ export function wakeupEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
     handler: async (ctx, input) => deps.wakeups.show(await targetOf(ctx, input)),
   });
 
-  return [set, clear, show];
+  const waitUntil = defineEntry({
+    name: "workspace.wait-until",
+    kind: "command",
+    description: "Wait until workspaces are deleted, hibernated or awake.",
+    instructions:
+      "Blocks until the named workspaces are in their states — the first one, or every one " +
+      "with all — and prints how they got there, one sentence. A state they are in already " +
+      "counts at once. A workspace that is gone (deleted, or its project closed) counts as " +
+      "in every state: it never will be now. With timeout, gives up after that long and " +
+      "fails (exit 1) saying what it still waits for. Run it as a background call: waiting " +
+      "is unbounded. A blocking wakeup script (hibernate --wakeup-blocking) built on it " +
+      "wakes its workspace when it returns.",
+    input: z.object(waitFields),
+    requiresWorkspace: false,
+    handler: async (ctx, input) => {
+      const requested: readonly [WatchState, readonly string[] | undefined][] = [
+        ["deleted", input.deleted],
+        ["hibernated", input.hibernated],
+        ["woken", input.woken],
+      ];
+      const watches: WorkspaceWatch[] = [];
+      for (const [until, references] of requested) {
+        for (const reference of references ?? []) {
+          const workspace = await watchedOf(ctx, reference);
+          if (workspace === ctx.workspaceRef) {
+            throw new ApiError("usage", "A workspace cannot wait for itself.");
+          }
+          if (!watches.some((w) => w.workspace === workspace && w.until === until)) {
+            watches.push({ workspace, until });
+          }
+        }
+      }
+      if (watches.length === 0) {
+        throw new ApiError(
+          "usage",
+          "Nothing to wait for: name workspaces with deleted, hibernated or woken."
+        );
+      }
+      let timeoutMs: number | null = null;
+      if (input.timeout !== undefined) {
+        const seconds = parseDuration(input.timeout);
+        if (seconds === undefined) {
+          throw new ApiError(
+            "usage",
+            `timeout "${input.timeout}" is not a duration like 10d, 12h, 30m, 90s or 2w`
+          );
+        }
+        timeoutMs = seconds * 1000;
+      }
+      const outcome = await deps.wakeups.waitUntil(watches, {
+        all: input.all === true,
+        timeoutMs,
+        signal: ctx.signal,
+      });
+      if (!outcome.reached) {
+        throw new ApiError(
+          "failed",
+          `${ctx.signal.aborted ? "Canceled" : `Timed out after ${input.timeout ?? ""}`}, still waiting until ${outcome.waitingFor}.`
+        );
+      }
+      return outcome.message;
+    },
+  });
+
+  return [set, clear, show, waitUntil];
 }
