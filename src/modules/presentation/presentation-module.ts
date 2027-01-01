@@ -612,7 +612,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
   // user-toggled runtime preference (the card's header bar), so it lives in
   // state.json, not config. Closing a project drops its ref, so it reopens
   // expanded. Creating a workspace in a project expands it, also in the
-  // background. The active workspace's project is never collapsed: arriving in
+  // background, and so does one of its agents finishing. The active workspace's project is never collapsed: arriving in
   // one expands it, and automatic landings skip them. Read at snapshot-build
   // time and when navigating (the arrows skip collapsed projects), so flipping
   // it re-pushes.
@@ -674,6 +674,7 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
   /** Agent status by workspace ref. */
   const agents = createWorkspaceStatusCache((ref, previous, next) => {
     trackFresh(ref, previous, next);
+    expandOnFinish(ref, previous, next);
     scheduleUpdate();
   });
   /**
@@ -707,6 +708,22 @@ export function createPresentationModule(deps: PresentationModuleDeps): UiPresen
       fresh.add(ref);
       seenIdle.delete(ref);
     }
+  }
+
+  /**
+   * A workspace that stops working waits for the user, so its row must be seen.
+   * Only from busy or mixed: an agent that connects idle (every one does at
+   * startup) leaves the project as the user saved it.
+   */
+  function expandOnFinish(
+    ref: WorkspaceRef,
+    previous: AggregatedAgentStatus | undefined,
+    next: AggregatedAgentStatus | undefined
+  ): void {
+    if (next?.status !== "idle") return;
+    if (previous?.status !== "busy" && previous?.status !== "mixed") return;
+    const project = model.find(ref)?.project;
+    if (project !== undefined) expandProject(project);
   }
 
   /** The active workspace, in a focused window, is seen: it is not fresh. */
