@@ -4653,6 +4653,47 @@ describe("PresentationModule - fresh idle rows", () => {
     expect(await isFresh(deps, "feat")).toBe(true);
   });
 
+  describe("in a collapsed project", () => {
+    /** Nothing active, alpha collapsed after `before` was reported for feat. */
+    async function collapsed(
+      deps: Deps,
+      before?: typeof IDLE | typeof BUSY | typeof MIXED
+    ): Promise<UiPresenter> {
+      const module = await startModule(deps);
+      await emit(module, EVENT_PROJECT_OPENED, { project: makeProject([main, feat]) });
+      if (before !== undefined) await report(module, feat, before);
+      emitUiEvent(deps, { kind: "toggle-project-collapsed", projectId: PROJECT_ID });
+      expect(stateValue(deps)).toEqual([PROJECT_REF]);
+      return module;
+    }
+
+    it.each([
+      ["busy", BUSY],
+      ["mixed", MIXED],
+    ])("a workspace turning idle from %s expands it", async (_, before) => {
+      const deps = createDeps();
+      const module = await collapsed(deps, before);
+      await report(module, feat, IDLE);
+      await flush();
+
+      expect(stateValue(deps)).toEqual([]);
+      expect(lastSnapshot(deps).sidebar.projects[0]!.collapsed).toBe(false);
+    });
+
+    it.each([
+      ["an agent connecting idle", undefined, IDLE],
+      ["a repeated idle report", IDLE, IDLE],
+      ["one of several agents finishing", BUSY, MIXED],
+      ["an agent starting to work", IDLE, BUSY],
+    ])("%s keeps it collapsed", async (_, before, next) => {
+      const deps = createDeps();
+      const module = await collapsed(deps, before);
+      await report(module, feat, next);
+
+      expect(stateValue(deps)).toEqual([PROJECT_REF]);
+    });
+  });
+
   it("waits for the last busy session: mixed is still working", async () => {
     const deps = createDeps();
     const module = await onMain(deps);
