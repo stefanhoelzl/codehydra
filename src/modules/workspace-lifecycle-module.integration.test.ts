@@ -15,6 +15,8 @@
  * - surfaced on workspace:resolve
  * - active-workspace tracking (moved here from view-module): switch records it,
  *   resolve and get-active-workspace report it, delete and hibernate clear it
+ * - app shutdown: waits for deletions and for opens in flight, and cancels the
+ *   opens a project still has queued
  */
 
 import { AsyncLogScopeStore } from "../boundaries/platform/log-scope";
@@ -63,6 +65,14 @@ import {
   INTENT_APP_SHUTDOWN,
   type AppShutdownIntent,
 } from "../intents/app-shutdown";
+import {
+  OpenWorkspaceOperation,
+  OPEN_WORKSPACE_OPERATION_ID,
+  INTENT_OPEN_WORKSPACE,
+  type OpenWorkspaceIntent,
+} from "../intents/open-workspace";
+import { createBehavioralLogger } from "../boundaries/platform/logging.test-utils";
+import { gitProjectRef } from "../modules/git/ref";
 import { createWindowTitleModule } from "./window-title-module";
 import { ShellError } from "../shared/errors/shell-errors";
 import { testProjectTypes } from "../intents/project-type-options.test-utils";
@@ -511,6 +521,152 @@ describe("WorkspaceLifecycleModule", () => {
       await shutdown();
 
       expect(window.destroyed).toBe(true);
+    });
+
+    describe("while a project's workspaces are opening", () => {
+      /**
+       * An agent like Claude's: "setup" starts a workspace's server, and
+       * "stop" takes it away from under a setup still running.
+       * `duringSetup` runs while the workspace's server is starting.
+       */
+      function withOpens(options: {
+        duringSetup: (workspaceName: string) => Promise<void>;
+        openDrainTimeoutMs?: number;
+      }) {
+        const logger = createBehavioralLogger();
+        const dispatcher = new Dispatcher({ logger, logScope: new AsyncLogScopeStore() });
+        dispatcher.registerOperation(new OpenWorkspaceOperation(testProjectTypes()));
+        dispatcher.registerOperation(new AppShutdownOperation());
+        registerTestInfrastructure(dispatcher, {
+          workspaces: {},
+          projects: { [PROJECT_PATH]: { projectId: "test-project-12345678" as ProjectId } },
+        });
+        const agent = { stopped: false, started: [] as string[] };
+        dispatcher.registerModule({
+          name: "test-agent",
+          hooks: {
+            [OPEN_WORKSPACE_OPERATION_ID]: {
+              create: {
+                handler: async (ctx: HookContext) => {
+                  const { existingWorkspace } = (ctx.intent as OpenWorkspaceIntent).payload;
+                  return {
+                    result: { workspacePath: existingWorkspace!.path, metadata: {} },
+                  };
+                },
+              },
+              setup: {
+                handler: async (ctx: HookContext) => {
+                  const { workspaceName } = (ctx.intent as OpenWorkspaceIntent).payload;
+                  await options.duringSetup(workspaceName);
+                  if (agent.stopped) throw new Error("agent stopped during setup");
+                  agent.started.push(workspaceName);
+                  return { result: { agentType: "claude" } };
+                },
+              },
+              finalize: {
+                handler: async () => ({ result: { workspaceUrl: "http://127.0.0.1/" } }),
+              },
+            },
+            [APP_SHUTDOWN_OPERATION_ID]: {
+              stop: {
+                handler: async (): Promise<void> => {
+                  agent.stopped = true;
+                },
+              },
+            },
+          },
+        });
+        dispatcher.registerModule(
+          createWorkspaceLifecycleModule({
+            logger: SILENT_LOGGER,
+            ...(options.openDrainTimeoutMs !== undefined && {
+              openDrainTimeoutMs: options.openDrainTimeoutMs,
+            }),
+          })
+        );
+        const open = (name: string) =>
+          dispatcher.dispatch<OpenWorkspaceIntent>({
+            type: INTENT_OPEN_WORKSPACE,
+            payload: {
+              workspaceName: name,
+              projectRef: gitProjectRef(PROJECT_PATH),
+              existingWorkspace: {
+                path: wsPath(`/test/project/.worktrees/${name}`),
+                name: name as WorkspaceName,
+                metadata: {},
+              },
+              stealFocus: false,
+              source: "open-project",
+            },
+          });
+        const shutdown = async (): Promise<void> => {
+          await dispatcher.dispatch({
+            type: INTENT_APP_SHUTDOWN,
+            payload: {},
+          } as AppShutdownIntent);
+        };
+        const errors = () => logger.getMessagesByLevel("error");
+        return { agent, open, shutdown, errors };
+      }
+
+      it("lets the one in flight finish and does not start the queued one", async () => {
+        // The race behind "Hook settings generated before the bridge server
+        // started": quitting stopped the agents while the startup was still
+        // opening workspaces.
+        let shutdownDone: Promise<void> = Promise.resolve();
+        const { agent, open, shutdown, errors } = withOpens({
+          duringSetup: async () => {
+            shutdownDone = shutdown();
+            await settle(10);
+          },
+        });
+
+        const first = await open("feature-1");
+        const queued = await open("feature-2");
+        await shutdownDone;
+
+        expect(first?.name).toBe("feature-1");
+        expect(queued).toBeUndefined();
+        expect(agent.started).toEqual(["feature-1"]);
+        expect(agent.stopped).toBe(true);
+        expect(errors()).toEqual([]);
+      });
+
+      it("does not wait for an open that failed", async () => {
+        const { agent, open, shutdown } = withOpens({
+          duringSetup: async () => {
+            throw new Error("no agent");
+          },
+          openDrainTimeoutMs: 60_000,
+        });
+
+        await expect(open("feature-1")).rejects.toThrow("no agent");
+        await shutdown();
+
+        expect(agent.stopped).toBe(true);
+      });
+
+      it("stops waiting for an open that does not finish in time", async () => {
+        let finishSetup = (): void => {};
+        const setupHangs = new Promise<void>((resolve) => {
+          finishSetup = resolve;
+        });
+        const { agent, open, shutdown } = withOpens({
+          duringSetup: () => setupHangs,
+          openDrainTimeoutMs: 10,
+        });
+
+        const opening = open("feature-1").then(
+          () => "opened",
+          () => "failed"
+        );
+        await settle(0);
+        await shutdown();
+
+        expect(agent.stopped).toBe(true);
+        finishSetup();
+        expect(await opening).toBe("failed");
+      });
     });
   });
 });
