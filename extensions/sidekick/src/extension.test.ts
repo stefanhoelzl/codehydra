@@ -5,6 +5,9 @@
  * { event: "open" } and closing it emits { event: "close" } over the API server
  * socket (replacing the wrapper's WrapperStart/WrapperEnd POSTs).
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   createdTerminals,
@@ -14,6 +17,8 @@ import {
   env as vscodeEnv,
   resetVscodeFake,
   shellExecutionStartHandlers,
+  TerminalExitReason,
+  Uri,
   window as vscodeWindow,
   type FakeTerminal,
 } from "../../../__mocks__/vscode";
@@ -345,6 +350,90 @@ describe("sidekick agent lifecycle emits", () => {
       "api:workspace:agentLifecycle",
       expect.objectContaining({ event: "close" })
     );
+  });
+});
+
+// Whether the next window opens the agent: not when the user had closed it.
+describe("sidekick agent terminal after a reload", () => {
+  let dir: string;
+  const RELOAD_CONFIG = { ...CONFIG, resetWorkspace: false };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetVscodeFake();
+    process.env._CH_API_PORT = "8123";
+    dir = mkdtempSync(join(tmpdir(), "ch-sidekick-"));
+  });
+
+  afterEach(() => {
+    deactivate();
+    delete process.env._CH_API_PORT;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * A new extension host on the workspace's storage. Its `workspaceState` holds
+   * only `saved`: what the one before it stored died with the renderer.
+   */
+  async function startWindow(config: typeof CONFIG, saved?: boolean): Promise<void> {
+    deactivate();
+    resetVscodeFake();
+    const context = {
+      ...makeContext(),
+      // VS Code names the directory; creating it is up to the extension.
+      storageUri: Uri.file(join(dir, "codehydra.sidekick")),
+      workspaceState: {
+        get: (_key: string, fallback: unknown) => saved ?? fallback,
+        update: vi.fn(),
+      },
+    } as unknown as Parameters<typeof activate>[0];
+    activate(context);
+    await getSocket()._handlers.config!(config);
+  }
+
+  function closeTerminal(reason: number): void {
+    const terminal = createdTerminals[createdTerminals.length - 1]!;
+    terminal.exitStatus = { code: undefined, reason };
+    closeHandlers.forEach((handler) => handler(terminal));
+  }
+
+  it("opens when it was closed and reopened right before the renderer died", async () => {
+    await startWindow(CONFIG);
+    closeTerminal(TerminalExitReason.Process);
+    const open = vi
+      .mocked(commands.registerCommand)
+      .mock.calls.filter(([id]) => id === "codehydra.openAgent")
+      .pop();
+    open![1]();
+    expect(createdTerminals).toHaveLength(2);
+
+    await startWindow(RELOAD_CONFIG, false);
+
+    expect(createdTerminals).toHaveLength(1);
+  });
+
+  it("stays closed when it was closed", async () => {
+    await startWindow(CONFIG);
+    closeTerminal(TerminalExitReason.User);
+
+    await startWindow(RELOAD_CONFIG);
+
+    expect(createdTerminals).toHaveLength(0);
+  });
+
+  it("opens when it closed only because its window went away", async () => {
+    await startWindow(CONFIG);
+    closeTerminal(TerminalExitReason.Shutdown);
+
+    await startWindow(RELOAD_CONFIG);
+
+    expect(createdTerminals).toHaveLength(1);
+  });
+
+  it("follows what an earlier version saved while there is no file", async () => {
+    await startWindow(RELOAD_CONFIG, false);
+
+    expect(createdTerminals).toHaveLength(0);
   });
 });
 

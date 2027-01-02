@@ -348,7 +348,7 @@ export function activate(context: vscode.ExtensionContext): { codehydra: typeof 
   state.context = context;
 
   // Set up terminal close listener for singleton management
-  initAgentTerminal(context.workspaceState);
+  initAgentTerminal(context);
 
   registerAgentCommands(context);
   registerWorkspaceCommands(context);
