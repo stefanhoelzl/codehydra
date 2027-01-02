@@ -669,21 +669,22 @@
 <svelte:window onresize={() => (winWidth = window.innerWidth)} onkeydown={handleWindowKeydown} />
 
 <nav
-  class="sidebar"
-  class:expanded={isExpanded || dragging}
-  class:dragging
-  class:docked
+  class={["sidebar", { expanded: isExpanded || dragging, dragging, docked }]}
   style="--ch-sidebar-width: {effectiveWidth}px"
   aria-label="Projects"
   onmouseenter={handleMouseEnter}
   onmouseleave={handleMouseLeave}
 >
   <aside
-    class="sb"
-    class:collapsed={!(isExpanded || dragging)}
-    class:peek={!docked && isExpanded}
-    class:searching={view.find !== null}
-    class:instant={instant || !animate}
+    class={[
+      "sb",
+      {
+        collapsed: !(isExpanded || dragging),
+        peek: !docked && isExpanded,
+        searching: view.find !== null,
+        instant: instant || !animate,
+      },
+    ]}
   >
     <div class="sb-head">
       <div class="search">
@@ -730,7 +731,7 @@
         />
       {/if}
       {#each split.active as project (project.id)}
-        <div class="cl projf" class:open={projectShown(project, view)}>
+        <div class={["cl projf", { open: projectShown(project, view) }]}>
           <div class="clin">
             <ProjectCard
               {project}
@@ -759,7 +760,7 @@
       {/if}
     </div>
 
-    <div class="notes" class:empty={bottomNotes.length === 0}>
+    <div class={["notes", { empty: bottomNotes.length === 0 }]}>
       {#each bottomNotes as note (note.id)}
         <div in:noteIn={{ enabled: animate }} out:noteOut={{ enabled: animate }}>
           <NoteCard {note} {animate} />
@@ -769,8 +770,7 @@
 
     <!-- Always in the page so toggling the summary folds it open or closed. -->
     <div
-      class="cl procf"
-      class:open={processOn}
+      class={["cl procf", { open: processOn }]}
       inert={!processOn}
       aria-hidden={processOn ? undefined : "true"}
     >
@@ -803,8 +803,7 @@
       <span class="vsep"></span>
       <button
         type="button"
-        class="ib"
-        class:on={processOn}
+        class={["ib", { on: processOn }]}
         title={pulseHint}
         aria-label={processOn ? "Hide process summary" : "Show process summary"}
         aria-pressed={processOn}
@@ -827,8 +826,7 @@
       </button>
       <button
         type="button"
-        class="ib"
-        class:on={docked}
+        class={["ib", { on: docked }]}
         title={`${docked ? "Undock" : "Dock"} sidebar (Alt+X, D)`}
         aria-label={docked ? "Undock sidebar" : "Dock sidebar"}
         aria-pressed={docked}
@@ -839,8 +837,7 @@
       </button>
       <button
         type="button"
-        class="ib"
-        class:on={!silent}
+        class={["ib", { on: !silent }]}
         title={`${silent ? "Unmute" : "Mute"} chime (Alt+X, M)`}
         aria-label={silent ? "Unmute chime" : "Mute chime"}
         aria-pressed={!silent}
@@ -889,10 +886,10 @@
             </span>{#if group.offRail}<span class="rn"></span>{/if}
           </span>
           {#each group.shown as row (row.key)}
-            {@const glyph = rowGlyph(row)}
-            <div class="r-ws" class:active={row.active}>
+            {const glyph = $derived(rowGlyph(row))}
+            <div class={["r-ws", { active: row.active }]}>
               {#if glyph === "busy"}<Spinner tone="busy" />
-              {:else if glyph === "idle"}<span class="dot idle" class:fresh={row.fresh}></span>
+              {:else if glyph === "idle"}<span class={["dot idle", { fresh: row.fresh }]}></span>
               {:else if glyph === "none"}<span class="dot none"></span>
               {:else if glyph === "pending"}<Spinner class="pending" />
               {:else if glyph === "failed"}<span class="failed-icon">
@@ -906,7 +903,7 @@
       {/each}
       <div class="rspacer"></div>
       {#each bottomNotes as note (note.id)}
-        {@const type = note.config.type}
+        {const type = $derived(note.config.type)}
         <div class="rnote {type === 'spinner' ? 'info' : type}" title={note.config.title}>
           {#if type === "spinner" || type === "question"}<Spinner />
           {:else}<SidebarIcon name={NOTE_RAIL_ICON[type]} />{/if}
@@ -917,8 +914,7 @@
 
   {#if isExpanded || dragging}
     <div
-      class="resize-handle"
-      class:dragging
+      class={["resize-handle", { dragging }]}
       aria-hidden="true"
       title="Drag to resize"
       onmousedown={handleResizeStart}

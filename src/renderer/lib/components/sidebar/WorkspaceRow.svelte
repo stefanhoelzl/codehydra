@@ -119,11 +119,16 @@
 </script>
 
 <div
-  class="ws {stateClass}"
-  class:auto={automated}
-  class:active={row.active}
-  class:sel={selected}
-  class:has-key={row.secretsMissing !== undefined}
+  class={[
+    "ws",
+    stateClass,
+    {
+      auto: automated,
+      active: row.active,
+      sel: selected,
+      "has-key": row.secretsMissing !== undefined,
+    },
+  ]}
   data-key={row.key}
   title={tip}
   aria-current={row.active ? "true" : undefined}
@@ -141,8 +146,7 @@
       />
     {:else if glyph === "idle"}
       <span
-        class="dot idle"
-        class:fresh={row.fresh}
+        class={["dot idle", { fresh: row.fresh }]}
         title={row.fresh ? "Agent finished since your last visit" : "Agent waiting for you"}
       ></span>
     {:else if glyph === "none"}

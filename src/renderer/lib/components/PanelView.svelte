@@ -50,9 +50,7 @@
 </script>
 
 <section
-  class="panel-view"
-  class:above={kind === "modeless"}
-  class:below={kind === "panel"}
+  class={["panel-view", { above: kind === "modeless", below: kind === "panel" }]}
   aria-label={heading}
 >
   <div class="panel-card">

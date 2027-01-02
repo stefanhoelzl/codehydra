@@ -63,8 +63,7 @@
 </script>
 
 <div
-  class="note {tone}"
-  class:in-row={inRow}
+  class={["note", tone, { "in-row": inRow }]}
   data-note-id={note.id}
   role={question ? "dialog" : "status"}
   aria-label={count > 1 ? `${config.title} (${count})` : config.title}
@@ -96,7 +95,7 @@
       {#if config.progress !== undefined}
         <div class="nprog">
           {#if config.progress === true}
-            <div class="bar indet"><i use:spinClock></i></div>
+            <div class="bar indet"><i {@attach spinClock}></i></div>
           {:else}
             <div class="bar"><i style:width={`${Math.round(config.progress * 100)}%`}></i></div>
             <span class="pct">{Math.round(config.progress * 100)}%</span>
@@ -108,7 +107,7 @@
           {#each config.actions as action (action.id)}
             <button
               type="button"
-              class:primary={action.variant === "primary"}
+              class={{ primary: action.variant === "primary" }}
               disabled={action.disabled === true || action.busy === true}
               onclick={() => act(action)}
             >

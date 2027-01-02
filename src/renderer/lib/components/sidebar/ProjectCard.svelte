@@ -131,12 +131,11 @@
 </script>
 
 {#snippet rowFold(row: UiWorkspaceRow)}
-  {@const hidden = rowHidden(project, row, view)}
+  {const hidden = $derived(rowHidden(project, row, view))}
   <!-- A folded row stays in the page (so it can animate) but is out of reach:
        not focusable, and not there for assistive tech. -->
   <div
-    class="cl rowf"
-    class:open={on(row)}
+    class={["cl rowf", { open: on(row) }]}
     inert={hidden}
     aria-hidden={hidden ? "true" : undefined}
     in:arrive={{ key: row.key }}
@@ -159,8 +158,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
-  class="proj"
-  class:closed={!folds.expanded}
+  class={["proj", { closed: !folds.expanded }]}
   style:--pc={color}
   data-project-id={project.id}
   onclick={handleClick}
@@ -214,7 +212,7 @@
     </button>
     <SidebarIcon name="chev" class="chev" />
   </div>
-  <div class="body-wrap" class:open={folds.bodyOpen}>
+  <div class={["body-wrap", { open: folds.bodyOpen }]}>
     <div class="body-inner">
       {#if hibernated.length + automated.length > 0}
         <HibernatedList

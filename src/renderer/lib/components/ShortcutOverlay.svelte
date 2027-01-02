@@ -65,27 +65,29 @@
   Dynamic sr-only text announces state changes for aria-live region.
   Hidden hints use display:none for dynamic sizing (elements don't change while overlay is visible).
 -->
-<div class="shortcut-overlay" class:active role="status" aria-live="polite" aria-hidden={!active}>
+<div
+  class={["shortcut-overlay", { active }]}
+  role="status"
+  aria-live="polite"
+  aria-hidden={!active}
+>
   {#if active}
     <span class="ch-visually-hidden">Shortcut mode active.</span>
   {/if}
   <span
-    class="shortcut-hint"
-    class:shortcut-hint--hidden={!showNavigation}
+    class={["shortcut-hint", { "shortcut-hint--hidden": !showNavigation }]}
     aria-label="Up and Down arrows to navigate"
   >
     <vscode-badge>↑↓</vscode-badge> Navigate
   </span>
   <span
-    class="shortcut-hint"
-    class:shortcut-hint--hidden={!showIdleNavigation}
+    class={["shortcut-hint", { "shortcut-hint--hidden": !showIdleNavigation }]}
     aria-label="Left and Right arrows to jump to idle"
   >
     <vscode-badge>←→</vscode-badge> Idle
   </span>
   <span
-    class="shortcut-hint"
-    class:shortcut-hint--hidden={!showJump}
+    class={["shortcut-hint", { "shortcut-hint--hidden": !showJump }]}
     aria-label="Number keys 1 through 0 to jump"
   >
     <vscode-badge>1-0</vscode-badge> Jump
@@ -94,15 +96,13 @@
     <vscode-badge>F</vscode-badge> Find
   </span>
   <span
-    class="shortcut-hint"
-    class:shortcut-hint--hidden={!showDelete}
+    class={["shortcut-hint", { "shortcut-hint--hidden": !showDelete }]}
     aria-label="Delete key to remove workspace"
   >
     <vscode-badge>⌫</vscode-badge> Del
   </span>
   <span
-    class="shortcut-hint"
-    class:shortcut-hint--hidden={!showNew}
+    class={["shortcut-hint", { "shortcut-hint--hidden": !showNew }]}
     aria-label="Enter key to create new workspace"
   >
     <vscode-badge>⏎</vscode-badge> New
@@ -111,8 +111,7 @@
     <vscode-badge>⇧⏎</vscode-badge> Scratch
   </span>
   <span
-    class="shortcut-hint"
-    class:shortcut-hint--hidden={!hasActiveWorkspace}
+    class={["shortcut-hint", { "shortcut-hint--hidden": !hasActiveWorkspace }]}
     aria-label={activeHibernated
       ? "H key to wake the active workspace"
       : "H key to toggle hibernation on the active workspace"}
@@ -121,8 +120,7 @@
     {activeHibernated ? "Wake" : "Hibernate"}
   </span>
   <span
-    class="shortcut-hint"
-    class:shortcut-hint--hidden={hibernatedView === null}
+    class={["shortcut-hint", { "shortcut-hint--hidden": hibernatedView === null }]}
     aria-label={hibernatedView === null
       ? undefined
       : `T key: ${NEXT_HIBERNATED_LABEL[hibernatedView].toLowerCase()} workspaces`}
@@ -131,8 +129,7 @@
     {hibernatedView === null ? "" : NEXT_HIBERNATED_LABEL[hibernatedView]}
   </span>
   <span
-    class="shortcut-hint"
-    class:shortcut-hint--hidden={activeCollapsed === null}
+    class={["shortcut-hint", { "shortcut-hint--hidden": activeCollapsed === null }]}
     aria-label={activeCollapsed === null
       ? undefined
       : `C key: ${activeCollapsed ? "expand" : "collapse"} the active project`}

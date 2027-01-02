@@ -172,7 +172,7 @@
 </script>
 
 {#snippet numbers(summary: UiProcessSummary | undefined, icons: boolean)}
-  {@const parts = processBadgeParts(summary)}
+  {const parts = $derived(processBadgeParts(summary))}
   <span class="nums">
     <span class="pm" data-part="cpu">
       {#if icons}<SidebarIcon name="cpu" size={12} />{/if}<span class="v cpu">{parts.cpu}</span>
@@ -195,7 +195,7 @@
   depth: number,
   hasChildren: boolean
 )}
-  {@const open = !folded.has(key)}
+  {const open = $derived(!folded.has(key))}
   <div
     class="row grp"
     role="treeitem"
@@ -214,7 +214,7 @@
       }
     }}
   >
-    <span class="tw" class:open class:none={!hasChildren}>
+    <span class={["tw", { open, none: !hasChildren }]}>
       <SidebarIcon name="chev" size={10} />
     </span>
     <span class="lbl">{label}</span>
@@ -223,9 +223,9 @@
 {/snippet}
 
 {#snippet processRow(node: UiProcessNode, depth: number, killable: boolean)}
-  {@const key = processKey(node)}
-  {@const open = !folded.has(key)}
-  {@const hasChildren = node.children.length > 0}
+  {const key = $derived(processKey(node))}
+  {const open = $derived(!folded.has(key))}
+  {const hasChildren = $derived(node.children.length > 0)}
   <div
     class="row"
     role="treeitem"
@@ -247,15 +247,14 @@
       if (confirming === key) confirming = null;
     }}
   >
-    <span class="tw" class:open class:none={!hasChildren}>
+    <span class={["tw", { open, none: !hasChildren }]}>
       <SidebarIcon name="chev" size={10} />
     </span>
     <span class="lbl">{node.name}<span class="pid">{node.pid}</span></span>
     {#if killable}
       <button
         type="button"
-        class="kill"
-        class:confirm={confirming === key}
+        class={["kill", { confirm: confirming === key }]}
         title={confirming === key
           ? `Click again to kill ${node.name} and what it started`
           : `Kill ${node.name} and what it started`}
@@ -295,7 +294,7 @@
         {#if tree === undefined}
           <div class="pending">Not measured yet</div>
         {:else}
-          {@const workspacesTotal = sum(tree.projects.map((project) => project.total))}
+          {const workspacesTotal = $derived(sum(tree.projects.map((project) => project.total)))}
           {@render group(
             "g:workspaces",
             "Workspaces",
@@ -305,11 +304,11 @@
           )}
           {#if !folded.has("g:workspaces")}
             {#each tree.projects as project (project.id)}
-              {@const projectKey = `p:${project.id}`}
+              {const projectKey = $derived(`p:${project.id}`)}
               {@render group(projectKey, project.name, project.total, 1, true)}
               {#if !folded.has(projectKey)}
                 {#each project.workspaces as workspace (workspace.key)}
-                  {@const workspaceKey = `w:${workspace.key}`}
+                  {const workspaceKey = $derived(`w:${workspace.key}`)}
                   {@render group(workspaceKey, workspace.name, workspace.total, 2, true)}
                   {#if !folded.has(workspaceKey)}
                     {#each workspace.processes as node (processKey(node))}
@@ -358,8 +357,7 @@
       {#each LEVELS as option (option.level)}
         <button
           type="button"
-          class="lv"
-          class:on={level === option.level}
+          class={["lv", { on: level === option.level }]}
           title={option.label}
           aria-label={option.label}
           aria-pressed={level === option.level}

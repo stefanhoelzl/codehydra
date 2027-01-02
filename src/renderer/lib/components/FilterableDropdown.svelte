@@ -417,8 +417,7 @@
     aria-haspopup="listbox"
     aria-invalid={invalid ? "true" : undefined}
     aria-describedby={describedBy}
-    class:invalid
-    class:select-like={!searchable}
+    class={{ invalid, "select-like": !searchable }}
     value={displayText}
     {disabled}
     readonly={!searchable || undefined}
@@ -433,8 +432,7 @@
   {#if listShown && (inline || dropdownPosition !== null) && (filteredSelectableOptions.length > 0 || !allowFreeText)}
     <ul
       id={listboxId}
-      class="dropdown-listbox"
-      class:inline
+      class={["dropdown-listbox", { inline }]}
       role="listbox"
       style={!inline && dropdownPosition !== null
         ? `top: ${dropdownPosition.top}px; left: ${dropdownPosition.left}px; width: ${dropdownPosition.width}px;`
@@ -449,13 +447,12 @@
               {option.label}
             </li>
           {:else}
-            {@const selectableIdx = getSelectableIndex(option)}
-            {@const isHighlighted = highlightedIndex === selectableIdx}
+            {const selectableIdx = $derived(getSelectableIndex(option))}
+            {const isHighlighted = $derived(highlightedIndex === selectableIdx)}
             <li
               id={`${baseId}-option-${option.value.replace(/[^a-zA-Z0-9-]/g, "-")}`}
               role="option"
-              class="dropdown-option"
-              class:highlighted={isHighlighted}
+              class={["dropdown-option", { highlighted: isHighlighted }]}
               aria-selected={isHighlighted}
               onmousedown={(e: MouseEvent) => handleOptionMouseDown(e, option.value)}
             >

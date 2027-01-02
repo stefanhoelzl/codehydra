@@ -43,7 +43,7 @@
 </script>
 
 <FieldShell label={section.label} labelFor={firstField ? labelTargetOf(firstField) : undefined}>
-  <div class="group-row align-{align}" class:reverse={section.reverse}>
+  <div class={["group-row", `align-${align}`, { reverse: section.reverse }]}>
     {#each section.items as item, itemIndex (itemIndex)}
       {#if item.type === "button"}
         {@render renderItem(item)}

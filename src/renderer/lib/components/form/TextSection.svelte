@@ -15,9 +15,9 @@
 </script>
 
 {#if section.style === "heading"}
-  <h1 class="section-heading" class:has-icon={!!section.icon}>
+  <h1 class={["section-heading", { "has-icon": !!section.icon }]}>
     {#if section.icon}
-      <span class="heading-icon" class:icon-error={section.icon === "error"}>
+      <span class={["heading-icon", { "icon-error": section.icon === "error" }]}>
         <Icon name={section.icon} size={20} />
       </span>
     {/if}

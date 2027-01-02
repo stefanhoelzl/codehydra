@@ -160,9 +160,9 @@
         <text x={label.x} y={label.y}>{label.text}</text>
       {/each}
       {#each buckets as bucket, index (`${bucket.from}:${bucket.hour ?? ""}`)}
-        {@const { x, y, width } = layout.at(index)}
-        {@const value = bucket[metric]}
-        {@const level = levelOf(value, max)}
+        {const { x, y, width } = $derived(layout.at(index))}
+        {const value = $derived(bucket[metric])}
+        {const level = $derived(levelOf(value, max))}
         <rect
           class="square l{level}"
           {x}

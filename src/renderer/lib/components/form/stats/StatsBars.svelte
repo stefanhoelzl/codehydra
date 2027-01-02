@@ -57,12 +57,12 @@
     aria-label={`Your time, agent time, busy time and shell-only time per ${series.unit}`}
   >
     {#each ticks as tick (tick)}
-      {@const y = TOP + PLOT - heightOf(tick * HOUR)}
+      {const y = $derived(TOP + PLOT - heightOf(tick * HOUR))}
       <line x1={LEFT} x2={WIDTH} y1={y} y2={y} />
       <text x="0" y={y + 4}>{tick}h</text>
     {/each}
     {#each buckets as bucket, index (bucket.from)}
-      {@const center = LEFT + slot * (index + 0.5)}
+      {const center = $derived(LEFT + slot * (index + 0.5))}
       {#each METRICS as { id }, position (id)}
         <path
           class={id}

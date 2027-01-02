@@ -29,9 +29,7 @@
 
 <FieldShell fieldId={section.id} label={section.label} error={section.error}>
   <div
-    class="radio-cards"
-    class:layout-form={layout === "form"}
-    class:errored={!!section.error}
+    class={["radio-cards", { "layout-form": layout === "form", errored: !!section.error }]}
     role="radiogroup"
     aria-label={section.label ?? "Selection"}
     aria-describedby={section.error ? fieldErrorId(section.id) : undefined}
@@ -39,8 +37,7 @@
     {#each section.options as option, optionIndex (option.id)}
       <button
         type="button"
-        class="radio-card"
-        class:selected={value === option.id}
+        class={["radio-card", { selected: value === option.id }]}
         role="radio"
         aria-checked={value === option.id}
         tabindex={value === option.id ? 0 : -1}

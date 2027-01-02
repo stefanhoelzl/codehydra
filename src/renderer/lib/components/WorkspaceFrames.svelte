@@ -59,6 +59,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
+  import type { Attachment } from "svelte/attachments";
   import type { UIMode } from "@shared/ipc";
   import { createLogger } from "$lib/logging";
 
@@ -93,12 +94,12 @@
 
   const frameEls = new SvelteMap<string, HTMLIFrameElement>();
 
-  function registerFrame(el: HTMLIFrameElement, key: string): { destroy(): void } {
-    frameEls.set(key, el);
-    return {
-      destroy() {
+  function registerFrame(key: string): Attachment<HTMLIFrameElement> {
+    return (el) => {
+      frameEls.set(key, el);
+      return () => {
         frameEls.delete(key);
-      },
+      };
     };
   }
 
@@ -338,12 +339,14 @@
 
 <div class="workspace-frames">
   {#each frames as frame (frame.key)}
+    <!-- Derived, so a new snapshot with the same key does not re-register the frame. -->
+    {const key = $derived(frame.key)}
     <iframe
-      use:registerFrame={frame.key}
+      {@attach registerFrame(key)}
       src={frame.url}
       title="Workspace {frame.title}"
       data-key={frame.key}
-      class:active={frame.key === activeKey}
+      class={{ active: frame.key === activeKey }}
       allow="clipboard-read; clipboard-write; fullscreen; cross-origin-isolated; autoplay"
       allowfullscreen
     ></iframe>

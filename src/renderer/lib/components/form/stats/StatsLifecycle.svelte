@@ -60,7 +60,7 @@
       <text x="0" y={base - 4}>Created</text>
       <text x="0" y={base + 12}>Deleted</text>
       {#each weeks as week, index (week.from)}
-        {@const center = LEFT + slot * (index + 0.5)}
+        {const center = $derived(LEFT + slot * (index + 0.5))}
         <path d={barPath(center - bar / 2, base - 1, bar, week.created * unit)} />
         <path
           class="deleted"
