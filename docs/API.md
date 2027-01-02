@@ -362,7 +362,7 @@ interface WorkspaceTag {
   readonly color?: string;
   /** Shown instead of the name — any UTF-8, typically an emoji. */
   readonly label?: string;
-  /** Sidebar hover text, shown instead of the name in the tooltip. */
+  /** Sidebar hover text, shown after the label (or name) in the workspace tooltip. */
   readonly description?: string;
 }
 

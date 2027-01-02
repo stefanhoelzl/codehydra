@@ -150,7 +150,9 @@ export function metadataEntries(deps: EntryDeps): readonly AnyOperationEntry[] {
       description: z
         .string()
         .optional()
-        .describe("Hover text, shown instead of the tag name in the tooltip. Trimmed"),
+        .describe(
+          "Hover text, shown after the label (or tag name) in the workspace tooltip. Trimmed"
+        ),
     }),
     requiresWorkspace: true,
     handler: async (ctx, input) => {

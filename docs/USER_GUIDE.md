@@ -299,11 +299,11 @@ A workspace row shows its title, or else the title of its agent's session (see
 [Session titles](#session-titles)), or else its name; with a title, the
 second line shows the workspace's subtitle — for a git project the branch it
 has checked out, after a branch icon — or its name when it has none (a detached
-HEAD). Tags follow, each in its color and with its label,
-and its description on hover. With the process summary on, every awake row has
+HEAD). Tags follow, each in its color and with its label. With the process summary on, every awake row has
 a second line, ending in the workspace's CPU and memory at the row's right edge;
 the subtitle and tags clip to leave them room. Find matches the subtitle too. A title that does not fit ends in
-"…". The end of the first line shows how long the agent has been working while it works — `42s`, then
+"…"; hover the row for its full title, its branch and all its tags with their
+descriptions. The end of the first line shows how long the agent has been working while it works — `42s`, then
 `5m`, `1h 5m`, counted from when it last started (hover the spinner for the
 start time) — and for a hibernated workspace how long it has slept. The count
 restarts whenever the agent stops to wait for you, a permission prompt included. Hovering a row shows its actions: hibernate

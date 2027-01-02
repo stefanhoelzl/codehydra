@@ -3,6 +3,7 @@ import { PROJECT_COLOR_COUNT, type UiProjectRow } from "@shared/ui-state";
 import { inactiveProjects, sampleProjects } from "../components/sidebar-fixture";
 import { makeUiWorkspaceRow } from "../test-utils";
 import {
+  describeRow,
   describeRowCounts,
   highlightParts,
   isInactive,
@@ -185,6 +186,28 @@ describe("sidebar-model", () => {
   it("marks nothing without a match", () => {
     expect(highlightParts("abc", "")).toEqual([{ text: "abc", marked: false }]);
     expect(highlightParts("abc", "x")).toEqual([{ text: "abc", marked: false }]);
+  });
+
+  describe("describeRow", () => {
+    it("names title, branch and every tag with its label and description", () => {
+      const row = makeUiWorkspaceRow("login", {
+        title: "Switch login to PKCE",
+        subtitle: "feat/oauth-pkce",
+        subtitleIcon: "branch",
+        tags: [{ name: "security" }, { name: "pr", label: "PR 12", description: "Checks running" }],
+      });
+      expect(describeRow(row)).toBe(
+        "Switch login to PKCE\nBranch: feat/oauth-pkce\nTags: security, PR 12 (Checks running)"
+      );
+    });
+
+    it("falls back to the name, once, and labels only a branch as one", () => {
+      expect(describeRow(makeUiWorkspaceRow("login"))).toBe("login");
+      expect(describeRow(makeUiWorkspaceRow("login", { title: "Log in" }))).toBe("Log in\nlogin");
+      expect(describeRow(makeUiWorkspaceRow("login", { subtitle: "/srv/login" }))).toBe(
+        "login\n/srv/login"
+      );
+    });
   });
 
   describe("inactive projects", () => {

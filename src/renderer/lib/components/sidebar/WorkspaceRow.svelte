@@ -11,6 +11,7 @@
 <script lang="ts">
   import type { UiNotification, UiWorkspaceRow } from "@shared/ui-state";
   import {
+    describeRow,
     isAutomated,
     rowGlyph,
     rowStatusText,
@@ -108,14 +109,16 @@
     retry: "refresh",
     "retry-secrets": "key-off",
   } as const;
-  // The process summary's spelled-out form is the row's tooltip.
-  const tip = $derived(
+  // The row's tooltip: all it may show clipped, then what wakes it or the
+  // process summary spelled out.
+  const detail = $derived(
     automated && row.hibernated && row.wakeupScript !== undefined
       ? `Wakes automatically: ${row.wakeupScript}`
       : row.processes !== undefined
         ? describeProcessSummary(row.processes)
         : undefined
   );
+  const tip = $derived([describeRow(row), ...(detail === undefined ? [] : [detail])].join("\n"));
 </script>
 
 <div
@@ -207,11 +210,8 @@
             </span>
           {/if}
           {#each row.tags as tag (tag.name)}
-            <span
-              class="tagp"
-              style:--c={tag.color ?? "var(--ch-sb-fg-3)"}
-              title={tag.description ?? undefined}
-            >
+            <!-- No title of its own: it would hide the row's, which has every tag in full. -->
+            <span class="tagp" style:--c={tag.color ?? "var(--ch-sb-fg-3)"}>
               <Highlighted text={tag.label ?? tag.name} {query} />
             </span>
           {/each}
