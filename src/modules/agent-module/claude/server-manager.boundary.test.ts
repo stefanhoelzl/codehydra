@@ -90,6 +90,24 @@ describe("a turn that uses a tool", () => {
   });
 });
 
+describe("the user's /compact", () => {
+  let run: ScenarioRun;
+  beforeAll(async () => {
+    run = await runScenario("plain", {
+      until: (r) => seen(r, "Stop"),
+      followUp: { prompt: "/compact", until: (r) => seen(r, "SessionStart", 2) },
+    });
+  }, SCENARIO_TIMEOUT_MS);
+
+  it("is busy while it compacts", () => {
+    expect(run.statusAcross("PreCompact")).toEqual({ before: "idle", after: "busy" });
+  });
+
+  it("is idle again once it is done", () => {
+    expect(run.statusAcross("SessionStart", 1)).toEqual({ before: "busy", after: "idle" });
+  });
+});
+
 describe("a background shell, over its whole life", () => {
   let run: ScenarioRun;
   beforeAll(async () => {

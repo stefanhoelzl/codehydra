@@ -160,7 +160,9 @@ changed between none, idle and working (busy or mixed), as `changedAt` in
 `ch ws status` — the time a busy row counts from.
 
 You'll hear a sound when an agent goes idle, so you can stay productive
-without constantly checking the screen. On macOS and Windows the app icon
+without constantly checking the screen. When a Claude Code turn ends, the
+workspace goes idle about a second later: if the agent goes straight on, say
+because a background task just finished, it stays busy and there is no sound. On macOS and Windows the app icon
 carries a badge: ● when every agent is busy, ◐ when some are done (no badge on
 Linux).
 

@@ -120,6 +120,11 @@ export interface ScenarioOptions {
    * is a request rather than a hook.
    */
   readonly until: (records: readonly HookRecord[], progress: ScenarioProgress) => boolean;
+  /** Once `until` is met, send this prompt too and wait for the recording to satisfy `until`. */
+  readonly followUp?: {
+    readonly prompt: string;
+    readonly until: (records: readonly HookRecord[], progress: ScenarioProgress) => boolean;
+  };
   /** Extra PATH entries for the spawned agent (the `ch-bg` scenario needs one). */
   readonly pathPrefix?: readonly string[];
   /**
@@ -210,11 +215,11 @@ const PROMPT = "do the thing";
  * Reading stdin, Claude stays alive after the turn, so every hook completes.
  * The scenario ends when the recording says so and we kill the agent ourselves.
  */
-function sendStreamJsonPrompt(child: ChildProcess): void {
+function sendStreamJsonPrompt(child: ChildProcess, text: string): void {
   child.stdin?.write(
     JSON.stringify({
       type: "user",
-      message: { role: "user", content: PROMPT },
+      message: { role: "user", content: text },
       parent_tool_use_id: null,
       session_id: "codehydra-boundary-test",
     }) + "\n"
@@ -802,7 +807,7 @@ async function runScenarioInner(
     pathProvider,
     fileSystem: new DefaultFileSystemBoundary(SILENT_LOGGER),
     logger: SILENT_LOGGER,
-    config: { hookHandlerPath: HOOK_HANDLER_PATH, hookPort: tap.port },
+    config: { hookHandlerPath: HOOK_HANDLER_PATH, hookPort: tap.port, idleSettleMs: 0 },
   });
   disposables.cleanups.push(() => manager.dispose());
 
@@ -851,6 +856,10 @@ async function runScenarioInner(
       suggestionForkStartedAt === undefined ? undefined : Date.now() - suggestionForkStartedAt,
   });
   await waitForRecording(records, options.until, agent, progress);
+  if (options.followUp !== undefined) {
+    await agent.sendPrompt(options.followUp.prompt);
+    await waitForRecording(records, options.followUp.until, agent, progress);
+  }
 
   let deliveredMessage: string | undefined;
   if (options.message !== undefined) {
@@ -886,8 +895,8 @@ async function runScenarioInner(
 
 /** A running `claude`, however it was started. */
 interface AgentHandle {
-  /** Deliver {@link PROMPT}. Resolves once it has been handed over. */
-  sendPrompt(): Promise<void>;
+  /** Deliver a prompt ({@link PROMPT} by default). Resolves once it has been handed over. */
+  sendPrompt(text?: string): Promise<void>;
   /** End the session the way its user would. */
   endSession(): void;
   /** Stop it. Scenarios never need a clean exit — only the hooks it already sent. */
@@ -1127,8 +1136,8 @@ function spawnHeadlessAgent(options: SpawnAgentOptions): AgentHandle {
 
   return {
     state,
-    sendPrompt: () => {
-      sendStreamJsonPrompt(child);
+    sendPrompt: (text = PROMPT) => {
+      sendStreamJsonPrompt(child, text);
       return Promise.resolve();
     },
     endSession: () => child.stdin?.end(),
@@ -1250,10 +1259,10 @@ function spawnTuiAgent(options: SpawnAgentOptions): AgentHandle {
 
   return {
     state,
-    sendPrompt: async () => {
+    sendPrompt: async (text = PROMPT) => {
       const deadline = Date.now() + TUI_READY_TIMEOUT_MS;
-      const ready = (text: string): boolean =>
-        text.includes(TUI_READY_MARKER) && !text.includes(TUI_DIALOG_MARKER);
+      const ready = (shown: string): boolean =>
+        shown.includes(TUI_READY_MARKER) && !shown.includes(TUI_DIALOG_MARKER);
       while (!ready(screen())) {
         if (state.exited || Date.now() > deadline) {
           throw new Error(
@@ -1263,7 +1272,7 @@ function spawnTuiAgent(options: SpawnAgentOptions): AgentHandle {
         }
         await new Promise((done) => setTimeout(done, 100));
       }
-      pty.write(PROMPT);
+      pty.write(text);
       // Typed text and Enter in one write read as a paste, which the TUI
       // inserts rather than submits.
       await new Promise((done) => setTimeout(done, 300));

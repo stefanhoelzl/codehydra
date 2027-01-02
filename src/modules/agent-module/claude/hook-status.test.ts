@@ -79,8 +79,8 @@ describe("trackWorkingAgents", () => {
     const subagents = new Map([["a", undefined]]);
     expect(countWorkingAgents(INITIAL_WORKING_AGENTS, waiting)).toBe(0);
     expect(countWorkingAgents({ main: false, subagents }, waiting)).toBe(1);
-    // A compaction is the main agent's work.
-    const compacting = { ...waiting, ignoreNextSessionStart: true };
+    // The user's /compact is the main agent's work.
+    const compacting = { ...waiting, manualCompaction: true };
     expect(countWorkingAgents(INITIAL_WORKING_AGENTS, compacting)).toBe(1);
   });
 
@@ -266,40 +266,53 @@ describe("deriveStatus", () => {
   });
 
   describe("compaction", () => {
-    it("remembers a PreCompact that arrives while busy", () => {
-      expect(derive(input("busy"), "PreCompact").flags.ignoreNextSessionStart).toBe(true);
+    const compacted = { source: "compact" };
+
+    it.each(["idle", "busy"] as const)(
+      "an automatic PreCompact changes nothing while %s",
+      (from) => {
+        const result = derive(input(from), "PreCompact", { trigger: "auto" });
+        expect(result).toMatchObject({ status: null, flags: { manualCompaction: false } });
+      }
+    );
+
+    it.each(["idle", "busy"] as const)("an automatic one leaves the status %s", (from) => {
+      expect(derive(input(from), "SessionStart", compacted).status).toBeNull();
     });
 
-    it("does not remember a manual /compact (from idle)", () => {
-      const result = derive(input("idle"), "PreCompact");
-      expect(result).toMatchObject({ status: "busy", flags: { ignoreNextSessionStart: false } });
+    it("the user's /compact is busy until its SessionStart", () => {
+      const started = derive(input("idle"), "PreCompact", { trigger: "manual" });
+      expect(started).toMatchObject({ status: "busy", flags: { manualCompaction: true } });
+      const ended = derive({ ...input("busy"), flags: started.flags }, "SessionStart", compacted);
+      expect(ended).toMatchObject({ status: "idle", flags: { manualCompaction: false } });
     });
 
-    it.each(["Stop", "StopFailure"] as const)("suppresses %s during compaction", (hookName) => {
-      const result = derive(input("busy", { ignoreNextSessionStart: true }), hookName);
-      expect(result.status).toBeNull();
-      expect(result.flags.ignoreNextSessionStart).toBe(true);
+    it("the user's /compact beside running background tasks stays busy", () => {
+      const flags = { manualCompaction: true, busyForBackgroundTasks: true };
+      expect(derive(input("busy", flags), "SessionStart", compacted).status).toBeNull();
     });
 
-    it("keeps the SessionStart that ends compaction busy, and forgets it", () => {
-      const result = derive(input("busy", { ignoreNextSessionStart: true }), "SessionStart");
-      expect(result).toMatchObject({ status: "busy", flags: { ignoreNextSessionStart: false } });
+    it("any other SessionStart goes idle", () => {
+      expect(derive(input("busy"), "SessionStart", { source: "clear" }).status).toBe("idle");
     });
 
-    it.each(["WrapperEnd", "SessionEnd"] as const)("forgets compaction on %s", (hookName) => {
-      const result = derive(input("busy", { ignoreNextSessionStart: true }), hookName);
-      expect(result).toMatchObject({ status: "none", flags: { ignoreNextSessionStart: false } });
-    });
+    it.each(["UserPromptSubmit", "Stop", "StopFailure", "WrapperEnd", "SessionEnd"] as const)(
+      "forgets a /compact on %s",
+      (hookName) => {
+        const result = derive(input("busy", { manualCompaction: true }), hookName);
+        expect(result.flags.manualCompaction).toBe(false);
+      }
+    );
   });
 
   describe("Notification", () => {
     it.each(["idle_prompt", "permission_prompt", "elicitation_dialog"])(
       "turns %s idle and ends a stuck compaction",
       (type) => {
-        const result = derive(input("busy", { ignoreNextSessionStart: true }), "Notification", {
+        const result = derive(input("busy", { manualCompaction: true }), "Notification", {
           notification_type: type,
         });
-        expect(result).toMatchObject({ status: "idle", flags: { ignoreNextSessionStart: false } });
+        expect(result).toMatchObject({ status: "idle", flags: { manualCompaction: false } });
       }
     );
 
@@ -466,13 +479,6 @@ describe("deriveStatus", () => {
       });
     });
 
-    it("does not count a Stop held back by compaction", () => {
-      const result = derive(input("busy", { ignoreNextSessionStart: true }), "Stop", {
-        background_tasks: [bgAgent],
-      });
-      expect(result).toMatchObject({ status: null, flags: { idleBesideBackgroundAgents: false } });
-    });
-
     it.each(["PostToolUse", "PermissionRequest", "Notification", "SubagentStop"] as const)(
       "ignores a sub-agent's %s while idle beside them",
       (hookName) => {
@@ -595,13 +601,6 @@ describe("deriveStatus", () => {
         expect(derive(held("busy"), hookName).flags.holdBusy).toBe(false);
       }
     );
-
-    it("survives a Stop held back by compaction, for the real Stop after it", () => {
-      const result = derive(held("busy", { ignoreNextSessionStart: true }), "Stop", {
-        background_tasks: [bgAgent],
-      });
-      expect(result).toMatchObject({ status: null, flags: { holdBusy: true } });
-    });
 
     it("stays armed through the turn's own tool calls", () => {
       const result = derive(held("busy"), "PostToolUse", { tool_name: "Bash" });

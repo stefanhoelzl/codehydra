@@ -60,6 +60,13 @@ export interface ClaudeCodeHookPayload {
    * (checked on 2.1.332).
    */
   readonly tool_response?: unknown;
+  /**
+   * What started the session, for SessionStart: `startup`, `resume`, `clear` or
+   * `compact` (checked on 2.1.358).
+   */
+  readonly source?: string;
+  /** What asked for the compaction, for PreCompact: `manual` or `auto` (checked on 2.1.358). */
+  readonly trigger?: string;
   /** Notification type for Notification hook */
   readonly notification_type?: string;
   /** Sub-agent ID for SubagentStart/SubagentStop hooks */
@@ -191,7 +198,7 @@ const HOOK_SPEC: Readonly<Record<ClaudeCodeHookName, HookSpec>> = {
   PostToolUseFailure: { status: null, register: {} },
   // Informational only (no change)
   Notification: { status: null, register: {} },
-  // Compacting context, agent working
+  // Compacting context, agent working (the user's /compact only, see hook-status.ts)
   PreCompact: { status: "busy", register: {} },
   // Subagent spawned: counted as working (no status change)
   SubagentStart: { status: null, register: {} },
