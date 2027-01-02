@@ -26,3 +26,21 @@ steps:
 sync:
   delete: true
   exclude: [.git, node_modules, out, dist, app-data, e2e/.output, native/target]
+---
+name: linux
+runs-on: ubuntu-24.04
+checkout: true
+stop-after: 120
+idle-timeout: 30
+steps:
+  - uses: ./.github/actions/setup
+  - name: Install the Claude CLI
+    uses: ./.github/actions/install-claude
+  # Xvfb for e2e and the demo; jq for the demo's stand-in `gh --jq`.
+  - name: Install Xvfb and jq
+    run: |
+      sudo apt-get update
+      sudo apt-get install -y xvfb jq
+sync:
+  delete: true
+  exclude: [.git, node_modules, out, dist, app-data, e2e/.output, native/target]
