@@ -25,6 +25,8 @@ export interface FakeTerminal {
   creationOptions: unknown;
   /** Pid of the terminal's shell, as VS Code reports it. */
   processId: Promise<number | undefined>;
+  /** Set once the terminal closed. */
+  exitStatus?: { code: number | undefined; reason: number };
   show: ReturnType<typeof vi.fn>;
   sendText: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
@@ -134,6 +136,14 @@ function createQuickInput(kind: "pick" | "input"): FakeQuickInput {
 // --- classes / enums (static, unaffected by mockReset) ---------------------
 
 export const StatusBarAlignment = { Left: 1, Right: 2 } as const;
+
+export const TerminalExitReason = {
+  Unknown: 0,
+  Shutdown: 1,
+  Process: 2,
+  User: 3,
+  Extension: 4,
+} as const;
 
 export const ViewColumn = { Active: 1, One: 1, Two: 2, Beside: -2 } as const;
 

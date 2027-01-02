@@ -7,7 +7,9 @@
  * Also the shutdown helper that kills every terminal of the window.
  */
 import * as vscode from "vscode";
+import * as fs from "fs";
 import * as path from "path";
+import { getErrorMessage } from "../../../src/shared/error-utils";
 import { connectedSocket, log } from "./connection";
 import type { AgentType } from "./types";
 
@@ -27,7 +29,13 @@ const AGENT_CLOSE_SIGNAL_INTERVAL_MS = 500;
  */
 const AGENT_CLOSE_SIGNAL_DEADLINE_MS = 6000;
 
-/** workspaceState key remembering whether the agent terminal was open. */
+/**
+ * File in the extension's workspace storage holding whether the agent terminal
+ * was open (JSON `true` / `false`) — see saveTerminalOpen.
+ */
+const AGENT_TERMINAL_OPEN_FILE = "agent-terminal-open.json";
+
+/** workspaceState key earlier versions kept the same preference under. */
 const AGENT_TERMINAL_OPEN_KEY = "agentTerminalOpen";
 
 interface AgentTerminalState {
@@ -43,6 +51,8 @@ interface AgentTerminalState {
   agentType: AgentType | null;
   agentEnv: Record<string, string> | null;
   /** Where the open/closed preference survives a restart. */
+  openFile: string | null;
+  /** Where earlier versions kept it; only read, while there is no file yet. */
   workspaceState: vscode.Memento | null;
   closeListener: vscode.Disposable | null;
   startListener: vscode.Disposable | null;
@@ -55,11 +65,43 @@ const state: AgentTerminalState = {
   launched: null,
   agentType: null,
   agentEnv: null,
+  openFile: null,
   workspaceState: null,
   closeListener: null,
   startListener: null,
   shellPid: null,
 };
+
+/**
+ * Remember whether the agent terminal is open, for the next extension host.
+ *
+ * A file written here, not `workspaceState`: VS Code web keeps that in the
+ * renderer and flushes it with a delay, so a renderer that died just after the
+ * terminal was reopened left the old "closed" behind, and the reloaded window
+ * opened no agent. Synchronous, so writes keep their order and are done when
+ * this returns.
+ */
+function saveTerminalOpen(open: boolean): void {
+  if (state.openFile === null) return;
+  try {
+    fs.mkdirSync(path.dirname(state.openFile), { recursive: true });
+    fs.writeFileSync(state.openFile, JSON.stringify(open));
+  } catch (err: unknown) {
+    log.warn("Could not save whether the agent terminal is open", { error: getErrorMessage(err) });
+  }
+}
+
+/** Whether the agent terminal was open last; true when nothing is known. */
+function wasTerminalOpen(): boolean {
+  if (state.openFile !== null) {
+    try {
+      return JSON.parse(fs.readFileSync(state.openFile, "utf-8")) !== false;
+    } catch {
+      // No file yet (or an unreadable one): fall back to the earlier place.
+    }
+  }
+  return state.workspaceState?.get<boolean>(AGENT_TERMINAL_OPEN_KEY, true) ?? true;
+}
 
 /**
  * Report an agent terminal lifecycle transition to the main process: "open",
@@ -202,8 +244,8 @@ function openAgentTerminal(
     }
 
     // Respect user preference: if they closed the terminal before restart, don't recreate
-    const wasOpen = state.workspaceState?.get<boolean>(AGENT_TERMINAL_OPEN_KEY, true) ?? true;
-    if (!wasOpen) {
+    if (!wasTerminalOpen()) {
+      log.debug("Agent terminal was closed before; not opening it");
       return;
     }
   }
@@ -218,7 +260,7 @@ function openAgentTerminal(
 
   terminal.show();
   terminal.sendText(command);
-  void state.workspaceState?.update(AGENT_TERMINAL_OPEN_KEY, true);
+  saveTerminalOpen(true);
 
   // Agent terminal created → agent is starting (replaces wrapper's WrapperStart).
   emitAgentLifecycle("open");
@@ -232,8 +274,13 @@ function openAgentTerminal(
  * reporting "close") and its shell's first execution (the launch line).
  * Idempotent.
  */
-export function initAgentTerminal(workspaceState: vscode.Memento): void {
-  state.workspaceState = workspaceState;
+export function initAgentTerminal(
+  context: Pick<vscode.ExtensionContext, "storageUri" | "workspaceState">
+): void {
+  state.openFile = context.storageUri
+    ? path.join(context.storageUri.fsPath, AGENT_TERMINAL_OPEN_FILE)
+    : null;
+  state.workspaceState = context.workspaceState;
   if (state.closeListener) {
     return;
   }
@@ -241,7 +288,10 @@ export function initAgentTerminal(workspaceState: vscode.Memento): void {
   state.closeListener = vscode.window.onDidCloseTerminal((terminal) => {
     if (terminal === state.terminal) {
       state.terminal = null;
-      void state.workspaceState?.update(AGENT_TERMINAL_OPEN_KEY, false);
+      // A window going away takes the terminal with it; nobody closed the agent.
+      if (terminal.exitStatus?.reason !== vscode.TerminalExitReason.Shutdown) {
+        saveTerminalOpen(false);
+      }
       // Agent terminal closed → agent gone (replaces wrapper's WrapperEnd).
       emitAgentLifecycle("close", state.shellPid ?? undefined);
       state.shellPid = null;
@@ -361,6 +411,7 @@ export function resetAgentTerminal(): void {
   state.shellPid = null;
   state.agentType = null;
   state.agentEnv = null;
+  state.openFile = null;
   state.workspaceState = null;
 }
 
