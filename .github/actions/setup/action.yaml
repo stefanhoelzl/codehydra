@@ -66,7 +66,7 @@ runs:
     # it when a pnpm major changes the format: restore-keys would otherwise bring
     # back the old format's files, and main would save them again forever.
     - id: pnpm-store
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
         key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-v11-${{ hashFiles('**/pnpm-lock.yaml') }}
@@ -80,7 +80,7 @@ runs:
       shell: bash
 
     - if: github.ref == 'refs/heads/main' && steps.pnpm-store.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
         key: ${{ steps.pnpm-store.outputs.cache-primary-key }}
@@ -110,7 +110,7 @@ runs:
 
     - id: pkg-cache
       if: runner.os == 'Windows'
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/pkg-cache
         key: ${{ runner.os }}-${{ runner.arch }}-pkg-cache-${{ steps.pkg-cache-key.outputs.NODE_MAJOR }}-pkg${{ steps.pkg-cache-key.outputs.PKG_VERSION }}
@@ -129,7 +129,7 @@ runs:
         pnpm exec pkg "$RUNNER_TEMP/pkg-warmup.js" --target host --output "$RUNNER_TEMP/pkg-warmup/warmup.exe"
 
     - if: runner.os == 'Windows' && github.ref == 'refs/heads/main' && steps.pkg-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/pkg-cache
         key: ${{ steps.pkg-cache.outputs.cache-primary-key }}

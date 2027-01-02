@@ -5,8 +5,6 @@ packages:
 # reads that field too, treats the value as an error, and then refuses any command
 # in this directory (`npm pkg set` in build.yaml) on another Node version.
 runtimeOnFail: download
-overrides:
-  electron-builder-squirrel-windows: "26.8.1"
 allowBuilds:
   electron: true
   esbuild: true

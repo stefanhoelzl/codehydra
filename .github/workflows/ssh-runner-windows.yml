@@ -157,7 +157,7 @@ jobs:
           Write-Host "ssh-runner session ready on $found"
 
       - name: Publish the session descriptor
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: session-${{ inputs.session_id }}
           path: ${{ runner.temp }}/ssh-runner/session.json

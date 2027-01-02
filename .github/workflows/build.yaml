@@ -48,7 +48,7 @@ jobs:
         os: ${{ fromJSON(inputs.linux-only && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-2025", "macos-26"]') }}
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
 
       # wrapper.boundary.test.ts executes dist/bin/*.cjs and throws without it,
@@ -113,7 +113,7 @@ jobs:
       is_base_version: ${{ steps.version.outputs.is_base_version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -219,7 +219,7 @@ jobs:
             tar: true
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup
         uses: ./.github/actions/setup
@@ -285,7 +285,7 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup
         uses: ./.github/actions/setup
