@@ -875,11 +875,16 @@ export function createDriver() {
     if (target === "workspace") {
       const frames = page.frames().filter((f) => isWorkspaceUrl(f.url()));
       if (frames.length === 0) throw new Error("No workspace frames found");
-      // Prefer the visible workspace (its <iframe> has the .active class)
+      // The visible workspace: its <iframe> has the .active class.
       for (const f of frames) {
         if (await isActiveFrame(f)) return { page, frame: f, isWorkspaceFrame: true };
       }
-      return { page, frame: frames[0]!, isWorkspaceFrame: true };
+      // Never another workspace's frame instead: it would hide that the visible
+      // one has not loaded (its URL is still blank, so it is not in `frames`).
+      throw new Error(
+        "No visible workspace frame: it has not loaded, or no workspace is shown. " +
+          `Loaded but hidden: ${frames.map((f) => f.url()).join(", ")}`
+      );
     }
 
     // URL substring match across all frames (main frame included)
