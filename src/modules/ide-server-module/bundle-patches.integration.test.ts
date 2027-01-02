@@ -4,7 +4,7 @@
  * carries, and the registry that runs them.
  *
  * The fixtures are the real minified expressions from the VSCodium reh-web
- * bundle (1.126.04524) — a patch has to survive the shape it actually ships in,
+ * bundle (1.143.17232) — a patch has to survive the shape it actually ships in,
  * not a tidied-up stand-in.
  */
 
@@ -27,29 +27,31 @@ const WORKBENCH = testPath("/bundle/out/vs/code/browser/workbench/workbench.js")
 
 /** The clipboard-addon wiring exactly as the shipped bundle minifies it. */
 const REAL_WIRING =
-  'this._xtermAddonLoader.importAddon("clipboard").then(b=>{this._store.isDisposed||(this._clipboardAddon=this._instantiationService.createInstance(b,void 0,' +
-  '{async readText(y){return g.readText(y==="p"?"selection":"clipboard")},' +
-  'async writeText(y,w){return g.writeText(w,y==="p"?"selection":"clipboard")}}),' +
-  "this.raw.loadAddon(this._clipboardAddon))});";
+  'this._xtermAddonLoader.importAddon("clipboard").then(k=>{this._store.isDisposed||(this._clipboardAddon=this._instantiationService.createInstance(k,void 0,' +
+  '{async readText(_){return g.readText(_==="p"?"selection":"clipboard")},' +
+  'async writeText(_,R){return g.writeText(R,_==="p"?"selection":"clipboard")}}),' +
+  "this.raw.loadAddon(this._clipboardAddon))}),";
 
 /** The workbench bootstrap's secretStorageProvider wiring, as shipped. */
 const REAL_SECRET_WIRING =
-  'const s=Xe.document.getElementById("vscode-workbench-web-configuration"),' +
-  'e=s?s.getAttribute("data-settings"):void 0;const t=JSON.parse(e),i=ldo("vscode-secret-key-path"),' +
-  "n=i&&Yns.supported()?new Yns(i):new odo;sdo(Xe.document.body,{...t," +
-  "urlCallbackProvider:new rdo(t.callbackRoute)," +
-  "secretStorageProvider:t.remoteAuthority&&!i?void 0:new Qns(n)})})();";
+  'let s=gt.document.getElementById("vscode-workbench-web-configuration"),' +
+  'o=s?s.getAttribute("data-settings"):void 0;' +
+  'if(!s||!o)throw new Error("Missing web configuration element");' +
+  'let e=JSON.parse(o),t=NTs("vscode-secret-key-path"),' +
+  "i=t&&M0i.supported()?new M0i(t):new LWo;AWo(gt.document.body,{...e," +
+  "workspaceProvider:OWo.create(e),urlCallbackProvider:new NWo(e.callbackRoute)," +
+  "secretStorageProvider:e.remoteAuthority&&!t?void 0:new PWo(i)})})();";
 
 /** The tail of `TerminalInstance._createXterm`, as shipped. */
 const REAL_CREATE_XTERM_TAIL =
-  "this._pathService.userHome().then(r=>{this._userHome=r.fsPath}),this._isVisible&&this._open(),i}" +
+  "this._pathService.userHome().then(a=>{this._userHome=a.fsPath}),this._isVisible&&this._open(),i}" +
   "_refreshShellIntegrationInfoStatus(e){";
 
 /** The remote terminal backend's contribution and, further down, its registration, as shipped. */
 const REAL_TERMINAL_BACKEND =
-  'var BHe=class{static{this.ID="remoteTerminalBackend"}constructor(e,t,i){const n=t.getConnection();}};' +
-  "BHe=__decorate([__param(0,V),__param(1,yn),__param(2,Vw)],BHe);" +
-  "Ct(sAe.ID,sAe,3),De(Kjn,dFt,1),Ct(YHe.ID,YHe,1),Ct(BHe.ID,BHe,3),FQs(),Ct(IUe.ID,IUe,3);";
+  'var pNe=class{static{this.ID="remoteTerminalBackend"}constructor(o,e,t){let i=e.getConnection();}};' +
+  "pNe=I([m(0,W),m(1,sn),m(2,kb)],pNe);" +
+  "ke(Lve,pet,1);vt(yNe.ID,yNe,ft.BlockStartup);vt(pNe.ID,pNe,ft.AfterRestored);jtn();vt(TNe.ID,TNe,ft.AfterRestored);";
 
 /** The license header `workbench.js` opens with, as shipped. */
 const REAL_WORKBENCH_HEADER =
@@ -114,7 +116,7 @@ describe("OSC 52 clipboard patch", () => {
 
     expect(fsLayer).toHaveFileContaining(
       WORKBENCH,
-      'async writeText(y,w){return g.writeText(w,y==="p"?"selection":void 0)}'
+      'async writeText(_,R){return g.writeText(R,_==="p"?"selection":void 0)}'
     );
   });
 
@@ -125,7 +127,7 @@ describe("OSC 52 clipboard patch", () => {
 
     expect(fsLayer).toHaveFileContaining(
       WORKBENCH,
-      'async readText(y){return g.readText(y==="p"?"selection":"clipboard")}'
+      'async readText(_){return g.readText(_==="p"?"selection":"clipboard")}'
     );
   });
 
@@ -173,8 +175,8 @@ describe("secret storage persistence patch", () => {
 
     // Without this, the provider is `void 0` under reh-web (which always sets a
     // remoteAuthority) and every secret lives only in the iframe's heap.
-    expect(fsLayer).toHaveFileContaining(WORKBENCH, "secretStorageProvider:new Qns(n)");
-    expect(fsLayer).not.toHaveFileContaining(WORKBENCH, "?void 0:new Qns(n)");
+    expect(fsLayer).toHaveFileContaining(WORKBENCH, "secretStorageProvider:new PWo(i)");
+    expect(fsLayer).not.toHaveFileContaining(WORKBENCH, "?void 0:new PWo(i)");
   });
 
   it("keeps the crypto the bootstrap already built", async () => {
@@ -182,9 +184,9 @@ describe("secret storage persistence patch", () => {
 
     await applyBundlePatches(deps(fsLayer), testPath("/bundle").toNative());
 
-    // `n` is the cookie-less bootstrap's transparent crypto — secrets persist as
+    // `i` is the cookie-less bootstrap's transparent crypto — secrets persist as
     // plaintext in localStorage, shared across every same-origin workspace.
-    expect(fsLayer).toHaveFileContaining(WORKBENCH, "n=i&&Yns.supported()?new Yns(i):new odo;");
+    expect(fsLayer).toHaveFileContaining(WORKBENCH, "i=t&&M0i.supported()?new M0i(t):new LWo;");
   });
 
   it("matches regardless of the minifier's identifiers", async () => {
@@ -201,7 +203,7 @@ describe("secret storage persistence patch", () => {
 
       await applyBundlePatches(deps(fsLayer, platform), testPath("/bundle").toNative());
 
-      expect(fsLayer).toHaveFileContaining(WORKBENCH, "secretStorageProvider:new Qns(n)");
+      expect(fsLayer).toHaveFileContaining(WORKBENCH, "secretStorageProvider:new PWo(i)");
     }
   });
 });
@@ -220,7 +222,7 @@ describe("terminal open-detached patch", () => {
     // rejects its ready promise, so every later terminal focus fails.
     expect(fsLayer).toHaveFileContaining(
       WORKBENCH,
-      "{this._userHome=r.fsPath}),this._isVisible&&this._container?.isConnected&&this._open(),i}"
+      "{this._userHome=a.fsPath}),this._isVisible&&this._container?.isConnected&&this._open(),i}"
     );
   });
 
@@ -260,11 +262,11 @@ describe("terminal backend early patch", () => {
     // callbacks, and its agent starts tens of seconds late.
     expect(fsLayer).toHaveFileContaining(
       WORKBENCH,
-      "Ct(sAe.ID,sAe,3),De(Kjn,dFt,1),Ct(YHe.ID,YHe,1),Ct(BHe.ID,BHe,2),FQs(),Ct(IUe.ID,IUe,3);"
+      "vt(yNe.ID,yNe,ft.BlockStartup);vt(pNe.ID,pNe,2);jtn();vt(TNe.ID,TNe,ft.AfterRestored);"
     );
   });
 
-  it("matches regardless of the minifier's identifiers", async () => {
+  it("matches a build whose minifier inlined the phase, whatever its identifiers", async () => {
     const fsLayer = bundle(
       '$a=class{static{this.ID="remoteTerminalBackend"}};$r(b$a.ID,b$a,3),$r($a.ID,$a,3)'
     );
@@ -283,7 +285,7 @@ describe("terminal backend early patch", () => {
 
       await applyBundlePatches(deps(fsLayer, platform), testPath("/bundle").toNative());
 
-      expect(fsLayer).toHaveFileContaining(WORKBENCH, "Ct(BHe.ID,BHe,2)");
+      expect(fsLayer).toHaveFileContaining(WORKBENCH, "vt(pNe.ID,pNe,2)");
     }
   });
 });
@@ -293,7 +295,8 @@ describe("terminal backend early patch", () => {
 // =============================================================================
 
 /** The first workbench statement after the header, as shipped. */
-const REAL_FIRST_STATEMENT = "var T$e=function(s,e){return T$e=Object.setPrototypeOf";
+const REAL_FIRST_STATEMENT =
+  "\nvar OXn=Object.defineProperty;var FXn=Object.getOwnPropertyDescriptor;";
 
 /** The gate exactly as the previous version prepended it (a frozen copy). */
 const FOCUS_GATE_SCRIPT_V1 =
