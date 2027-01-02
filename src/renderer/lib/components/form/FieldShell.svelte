@@ -39,7 +39,7 @@
   const { fieldId, label, labelFor, error, alignLeft = false, children }: Props = $props();
 </script>
 
-<div class="form-field" class:align-left={alignLeft}>
+<div class={["form-field", { "align-left": alignLeft }]}>
   {#if label}
     <vscode-label for={labelFor}>{label}</vscode-label>
   {/if}

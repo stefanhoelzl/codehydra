@@ -151,6 +151,27 @@ describe("InputSection component", () => {
     });
   });
 
+  it("seeds the cursor once: a new snapshot of the section leaves it alone", async () => {
+    const section: InputSectionConfig = {
+      type: "input",
+      id: "desc",
+      multiline: true,
+      initialValue: "hello world",
+      selectInitialValue: true,
+    };
+    const props = { value: "hello world", onInput: vi.fn(), onSubmit: vi.fn() };
+    const { rerender } = render(InputSection, { props: { ...props, section } });
+    const textarea = document.querySelector("textarea") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.selectionEnd).toBe("hello world".length));
+
+    textarea.setSelectionRange(5, 5);
+    await rerender({ section: { ...section } });
+    await Promise.resolve();
+
+    expect(textarea.selectionStart).toBe(5);
+    expect(textarea.selectionEnd).toBe(5);
+  });
+
   it("re-focuses the textarea on Alt keyup when focus was lost to body", async () => {
     renderInput(
       {

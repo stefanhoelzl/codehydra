@@ -37,7 +37,7 @@
   depth: number,
   only: boolean
 )}
-  {@const open = toggled[key] ?? only}
+  {const open = $derived(toggled[key] ?? only)}
   <tr>
     <td style:padding-left={`${depth * INDENT}px`}>
       <button

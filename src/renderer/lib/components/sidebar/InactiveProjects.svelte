@@ -147,10 +147,10 @@
 </script>
 
 {#snippet line(project: UiProjectRow)}
-  {@const shown = unfolded(project)}
-  {@const lineCounts = sleepingCounts(rowCounts(project.workspaces))}
-  {@const sleepers = lineCounts.hibernated + lineCounts.automated > 0}
-  {@const listOpen = project.hibernatedView !== "hidden"}
+  {const shown = $derived(unfolded(project))}
+  {const lineCounts = $derived(sleepingCounts(rowCounts(project.workspaces)))}
+  {const sleepers = $derived(lineCounts.hibernated + lineCounts.automated > 0)}
+  {const listOpen = $derived(project.hibernatedView !== "hidden")}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
     class="iproj"
@@ -204,8 +204,8 @@
 {/snippet}
 
 {#snippet rowFold(project: UiProjectRow, row: UiWorkspaceRow)}
-  {@const on = rowOn(project, row, REST)}
-  <div class="cl rowf" class:open={on} inert={!on} aria-hidden={on ? undefined : "true"}>
+  {const on = $derived(rowOn(project, row, REST))}
+  <div class={["cl rowf", { open: on }]} inert={!on} aria-hidden={on ? undefined : "true"}>
     <div class="clin">
       <WorkspaceRow
         {row}
@@ -222,7 +222,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="inact" class:open onmouseenter={clearLeave} onmouseleave={handleLeave}>
+<div class={["inact", { open }]} onmouseenter={clearLeave} onmouseleave={handleLeave}>
   <button
     type="button"
     class="inact-h"
@@ -241,7 +241,7 @@
     <span class="spacer"></span>
     <SidebarIcon name="chev" class="chev" />
   </button>
-  <div class="body-wrap" class:open inert={!open}>
+  <div class={["body-wrap", { open }]} inert={!open}>
     <div class="body-inner">
       {#each projects as project (project.id)}{@render line(project)}{/each}
     </div>

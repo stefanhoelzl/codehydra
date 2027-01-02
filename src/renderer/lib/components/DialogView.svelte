@@ -45,14 +45,12 @@
   const statsLayout = $derived(config.sections.some((section) => section.type === "stats"));
 </script>
 
-<div class="dialog-view" class:stats={statsLayout} role="dialog" aria-label={heading}>
+<div class={["dialog-view", { stats: statsLayout }]} role="dialog" aria-label={heading}>
   <div class="backdrop" aria-hidden="true">
     <Logo />
   </div>
   <div
-    class="card"
-    class:scroll-layout={scrollLayout || statsLayout}
-    class:stats-layout={statsLayout}
+    class={["card", { "scroll-layout": scrollLayout || statsLayout, "stats-layout": statsLayout }]}
   >
     <!-- Wall off the form, as PanelView does: a render error in it degrades to
          a fallback inside the card. DialogHost's per-dialog boundary still

@@ -55,8 +55,7 @@
     {/if}
     <button
       type="button"
-      class="ch-icon-button setting-reset"
-      class:hidden={!section.resetId}
+      class={["ch-icon-button setting-reset", { hidden: !section.resetId }]}
       aria-label="Reset to default"
       title="Reset to default"
       disabled={!section.resetId}

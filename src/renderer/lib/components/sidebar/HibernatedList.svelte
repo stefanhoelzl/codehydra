@@ -35,12 +35,12 @@
   const automated = $derived(project.workspaces.filter((ws) => rowGroup(ws) === "automated"));
 </script>
 
-<div class="hib-group" class:open class:indented inert={!open}>
+<div class={["hib-group", { open, indented }]} inert={!open}>
   <div class="hib-inner">
     {#each hibernated as ws (ws.key)}{@render row(ws)}{/each}
     {#each automated as ws (ws.key)}{@render row(ws)}{/each}
     {#if delimiter !== undefined}
-      <div class="cl" class:open={delimiter}>
+      <div class={["cl", { open: delimiter }]}>
         <div class="clin"><div class="hib-delim"><span></span></div></div>
       </div>
     {/if}

@@ -19,7 +19,7 @@
 </script>
 
 <vscode-button
-  class:icon-button={!button.label}
+  class={{ "icon-button": !button.label }}
   secondary={button.variant === "secondary" || undefined}
   disabled={button.disabled || button.busy || undefined}
   data-autofocus={button.autofocus || undefined}
@@ -29,7 +29,7 @@
   {...button.title ? { title: button.title } : {}}
 >
   {#if button.icon}
-    <span class="button-icon" class:icon-only={!button.label}>
+    <span class={["button-icon", { "icon-only": !button.label }]}>
       <Icon name={button.icon} spin={!!button.busy && !button.label} />
     </span>
   {/if}

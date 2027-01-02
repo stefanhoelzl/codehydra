@@ -46,7 +46,7 @@
 
 <div class="progress-container" role="status" aria-live="polite" aria-atomic="false">
   {#each section.items as item, itemIndex (item.id)}
-    <div class="progress-row" class:progress-row-error={item.status === "error"}>
+    <div class={["progress-row", { "progress-row-error": item.status === "error" }]}>
       <div class="progress-row-header">
         <span class="progress-status {getStatusClass(item.status)}">
           <Icon name={getStatusIcon(item.status)} spin={item.status === "running"} />
@@ -65,8 +65,9 @@
             <vscode-progress-bar indeterminate={true} aria-label="{item.label} progress"
             ></vscode-progress-bar>
           {:else}
-            {@const value =
-              item.status === "done" ? 100 : item.status === "pending" ? 0 : (item.progress ?? 0)}
+            {const value = $derived(
+              item.status === "done" ? 100 : item.status === "pending" ? 0 : (item.progress ?? 0)
+            )}
             <vscode-progress-bar
               {value}
               aria-label="{item.label} progress"

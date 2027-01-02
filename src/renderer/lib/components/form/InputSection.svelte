@@ -7,6 +7,7 @@
   onInput; Enter in a single-line field reports onSubmit.
 -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import FieldShell, { fieldErrorId } from "./FieldShell.svelte";
   import type { InputSectionConfig } from "./types";
   import { isPlainEnter } from "$lib/utils/keyboard";
@@ -29,19 +30,17 @@
    * activates the window menu and pulls focus out of the WebContents, which
    * after Alt+X+B would otherwise leave the dialog with no caret. (Electron
    * #37336 prevents us from suppressing Alt at the keyDown layer.)
+   *
+   * Seeds once, on mount: the section is read untracked, because an attachment
+   * re-runs when state it read changes, and every snapshot replaces the section.
    */
-  function seedCursor(
-    node: HTMLTextAreaElement,
-    params: {
-      initialValue: string | undefined;
-      selectInitialValue: boolean | undefined;
-    }
-  ): { destroy: () => void } | void {
-    if (params.initialValue === undefined) return;
-    const length = params.initialValue.length;
+  function seedCursor(node: HTMLTextAreaElement): (() => void) | void {
+    const { initialValue, selectInitialValue } = untrack(() => section);
+    if (initialValue === undefined) return;
+    const length = initialValue.length;
     queueMicrotask(() => {
       node.focus();
-      if (params.selectInitialValue) {
+      if (selectInitialValue) {
         node.setSelectionRange(0, length);
       }
       node.scrollTop = 0;
@@ -58,20 +57,16 @@
       });
     };
     window.addEventListener("keyup", onKeyUp, true);
-    return {
-      destroy(): void {
-        window.removeEventListener("keyup", onKeyUp, true);
-      },
-    };
+    return () => window.removeEventListener("keyup", onKeyUp, true);
   }
 
   /**
    * Enter in a single-line input activates the primary action (same as Enter
    * in a dropdown). The action snapshot carries the typed value, so a pending
-   * debounced change is irrelevant. Attached as an action because the
+   * debounced change is irrelevant. An attachment because the
    * vscode-textfield custom element is opaque to the a11y template checks.
    */
-  function submitOnEnter(node: HTMLElement): { destroy(): void } {
+  function submitOnEnter(node: HTMLElement): () => void {
     const handler = (e: KeyboardEvent): void => {
       // Plain Enter submits the single-line field; Cmd/Ctrl+Enter is the
       // form-global gesture, handled by Form (let it fall through here).
@@ -81,20 +76,17 @@
       }
     };
     node.addEventListener("keydown", handler);
-    return {
-      destroy(): void {
-        node.removeEventListener("keydown", handler);
-      },
-    };
+    return () => node.removeEventListener("keydown", handler);
   }
 </script>
 
 <FieldShell fieldId={section.id} label={section.label} labelFor={section.id} error={section.error}>
   {#if section.multiline}
     <textarea
-      class="input-textarea"
-      class:errored={!!section.error}
-      class:fixed-rows={section.rows !== undefined}
+      class={[
+        "input-textarea",
+        { errored: !!section.error, "fixed-rows": section.rows !== undefined },
+      ]}
       id={section.id}
       rows={section.rows}
       placeholder={section.placeholder ?? ""}
@@ -104,15 +96,12 @@
       aria-invalid={section.error ? "true" : undefined}
       aria-describedby={section.error ? fieldErrorId(section.id) : undefined}
       {value}
-      use:seedCursor={{
-        initialValue: section.initialValue,
-        selectInitialValue: section.selectInitialValue,
-      }}
+      {@attach seedCursor}
       oninput={(e) => {
         onInput(e.currentTarget.value);
       }}></textarea>
   {:else}
-    <div class="input-row" class:masked={section.masked}>
+    <div class={["input-row", { masked: section.masked }]}>
       <vscode-textfield
         class="input-textfield"
         id={section.id}
@@ -128,7 +117,7 @@
         oninput={(e: Event) => {
           onInput((e.currentTarget as HTMLInputElement).value);
         }}
-        use:submitOnEnter
+        {@attach submitOnEnter}
       ></vscode-textfield>
       {#if section.masked}
         <button

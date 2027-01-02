@@ -32,13 +32,7 @@
   }: Props = $props();
 </script>
 
-<span
-  class="ring {extra}"
-  class:busy={tone === "busy"}
-  class:small
-  class:still
-  {title}
-  use:spinClock
+<span class={["ring", extra, { busy: tone === "busy", small, still }]} {title} {@attach spinClock}
 ></span>
 
 <style>

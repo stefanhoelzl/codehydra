@@ -20,13 +20,13 @@ function pin(el: Element): void {
 }
 
 /**
- * Svelte action: keep the element's CSS animations on the shared clock. A
+ * Svelte attachment: keep the element's CSS animations on the shared clock. A
  * restarted animation (its `animation` turned off and on, e.g. `still`) is a
  * new one, so it is pinned again when it starts.
  */
-export function spinClock(el: Element): { destroy: () => void } {
+export function spinClock(el: Element): () => void {
   pin(el);
   const onStart = (): void => pin(el);
   el.addEventListener("animationstart", onStart);
-  return { destroy: () => el.removeEventListener("animationstart", onStart) };
+  return () => el.removeEventListener("animationstart", onStart);
 }

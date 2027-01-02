@@ -734,10 +734,10 @@
 <!-- role="none": the form root is pure layout; the keydown handler is the
      form-global keyboard contract, not a widget interaction. -->
 <div
-  class="form"
-  class:layout-form={layout === "form"}
-  class:split-footer={splitFooter}
-  class:fills-card={fillsCard}
+  class={[
+    "form",
+    { "layout-form": layout === "form", "split-footer": splitFooter, "fills-card": fillsCard },
+  ]}
   role="none"
   tabindex="-1"
   bind:this={formRef}

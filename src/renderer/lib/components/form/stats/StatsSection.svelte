@@ -207,7 +207,7 @@
     style:top={`${Math.max(MARGIN, tip.y - tipHeight - 10)}px`}
   >
     {#each tip.lines as line, index (index)}
-      <div class:title={index === 0}>{line}</div>
+      <div class={{ title: index === 0 }}>{line}</div>
     {/each}
   </div>
 {/if}
