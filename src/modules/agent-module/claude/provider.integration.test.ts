@@ -83,6 +83,7 @@ describe("ClaudeCodeProvider integration", () => {
       logger: SILENT_LOGGER,
       config: {
         hookHandlerPath: testPath("/mock/hook-handler.js").toNative(),
+        idleSettleMs: 0,
       },
     });
 

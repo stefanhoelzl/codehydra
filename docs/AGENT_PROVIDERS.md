@@ -391,8 +391,7 @@ on a `[bg]` sub-agent would read idle. `agent.status.set busy` therefore dispatc
   shells still running, it stays busy as for any background task (`busyForBackgroundTasks`,
   not `idleBesideBackgroundAgents`, so their hooks count) until the next `UserPromptSubmit`.
   With no `[bg]` work left (`ch bg` shells do not count), the `Stop` goes idle as usual. A
-  `Stop` held back by compaction keeps the hold; a prompt, `StopFailure`, `SessionEnd` or
-  `WrapperEnd` drops it.
+  prompt, `StopFailure`, `SessionEnd` or `WrapperEnd` drops it.
 - **OpenCode**: the client's `holdBusy()`. The root's next busy→idle consumes it: while a
   `[bg]` child session is still busy, the workspace stays busy until the root turns busy
   again or no `[bg]` child is busy any more. The root turning busy first drops it.
@@ -432,6 +431,27 @@ turn branch that asks it, and the first branch then ends the turn): no question 
 the turn, and a `Stop` that lifts a park while background tasks keep the workspace busy goes
 busy instead of leaving it parked idle. Pinned against a real TUI by the `suggestionfork`
 scenario in `claude/server-manager.boundary.test.ts`.
+
+### Holding Back a Stop's Idle (Claude Code)
+
+A background task that finishes just before the turn ends is missing from the `Stop`'s
+`background_tasks`, but Claude has its notification queued and starts the next turn at once
+(`UserPromptSubmit` within 0.5 s in every case logged). So the server manager reports the
+idle a `Stop` leads to only after `IDLE_SETTLE_MS` (1 s), and not at all when the agent goes
+on before that: no chime, badge or notification for a workspace that is busy again. The
+reducer sees the workspace idle at once; only the report waits (`idleTimer`). Every other
+idle (a permission prompt, a question, `StopFailure`) is reported immediately, as is the
+edge below.
+
+### Compaction (Claude Code)
+
+A `SessionStart` with `source: "compact"` ends every compaction (checked on 2.1.358).
+
+- **Automatic** (`PreCompact` with `trigger: "auto"`): Claude prepares it ahead of time, so
+  `PreCompact` can come many minutes and several turns before the `SessionStart`. It changes
+  nothing, turns in between end as usual, and the `SessionStart` keeps the status as it is.
+- **The user's `/compact`** (`trigger: "manual"`): busy from `PreCompact` to `SessionStart`
+  (`manualCompaction`), then idle, unless background tasks keep the workspace busy.
 
 ### Busy→Idle Edge for Untracked Turns (Claude Code)
 

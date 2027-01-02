@@ -40,8 +40,11 @@ export interface HookFlags {
    * bridge are suppressed so the workspace stays idle until the user answers.
    */
   readonly awaitingUserInputResolution: boolean;
-  /** PreCompact arrived while busy (compaction mid-turn); cleared on SessionStart. */
-  readonly ignoreNextSessionStart: boolean;
+  /**
+   * The user's `/compact` runs: busy until the SessionStart that ends it. An
+   * automatic compaction sets nothing (see the compaction rules in deriveStatus).
+   */
+  readonly manualCompaction: boolean;
   /**
    * The last Stop was suppressed because background tasks keep the workspace
    * busy — running shells and/or background sub-agents, read from the Stop
@@ -88,7 +91,7 @@ export interface HookFlags {
 export const INITIAL_HOOK_FLAGS: HookFlags = {
   busyOnWrapperStart: false,
   awaitingUserInputResolution: false,
-  ignoreNextSessionStart: false,
+  manualCompaction: false,
   busyForBackgroundTasks: false,
   idleBesideBackgroundAgents: false,
   holdBusy: false,
@@ -284,9 +287,9 @@ export function trackWorkingAgents(
  */
 export function countWorkingAgents(
   { main, subagents }: WorkingAgents,
-  flags: Pick<HookFlags, "busyForBackgroundTasks" | "ignoreNextSessionStart">
+  flags: Pick<HookFlags, "busyForBackgroundTasks" | "manualCompaction">
 ): number {
-  const waiting = flags.busyForBackgroundTasks && !flags.ignoreNextSessionStart;
+  const waiting = flags.busyForBackgroundTasks && !flags.manualCompaction;
   return Math.max(waiting ? 0 : 1, (main ? 1 : 0) + subagents.size);
 }
 
@@ -413,7 +416,7 @@ export function deriveStatus(
   let {
     busyOnWrapperStart,
     awaitingUserInputResolution,
-    ignoreNextSessionStart,
+    manualCompaction,
     busyForBackgroundTasks,
     idleBesideBackgroundAgents,
     holdBusy,
@@ -486,22 +489,30 @@ export function deriveStatus(
     status = "busy";
   }
 
-  // Compaction:
-  // PreCompact while busy sets the flag (automatic compaction mid-turn).
-  // Stop/StopFailure between PreCompact and SessionStart is suppressed so the
-  // workspace doesn't blip to idle while compaction is running.
-  // SessionStart during compaction stays busy instead of going idle.
-  // Manual /compact starts from idle, so the flag is NOT set and SessionStart goes idle normally.
-  // Terminal hooks (WrapperEnd, SessionEnd) clear the flag as defensive cleanup.
-  if (hookName === "PreCompact" && current === "busy") {
-    ignoreNextSessionStart = true;
-  } else if ((hookName === "Stop" || hookName === "StopFailure") && ignoreNextSessionStart) {
-    status = null;
-  } else if (hookName === "SessionStart" && ignoreNextSessionStart) {
-    ignoreNextSessionStart = false;
-    status = "busy";
-  } else if ((hookName === "WrapperEnd" || hookName === "SessionEnd") && ignoreNextSessionStart) {
-    ignoreNextSessionStart = false;
+  // Compaction (checked on 2.1.358): a SessionStart with source "compact" ends
+  // it. PreCompact says nothing about when: Claude prepares an automatic
+  // compaction ahead of time, so its PreCompact (trigger "auto") can come many
+  // minutes and several turns before the SessionStart. It therefore changes
+  // nothing, turns in between end as usual, and the SessionStart leaves the
+  // status as it is: busy in the middle of a turn.
+  // The user's /compact (trigger "manual") runs at once, outside a turn: busy
+  // from its PreCompact to its SessionStart, which goes idle unless background
+  // tasks keep the workspace busy.
+  if (hookName === "PreCompact") {
+    if (payload.trigger === "manual") manualCompaction = true;
+    else status = null;
+  } else if (hookName === "SessionStart" && payload.source === "compact") {
+    if (!manualCompaction || busyForBackgroundTasks) status = null;
+  }
+  if (
+    hookName === "SessionStart" ||
+    hookName === "UserPromptSubmit" ||
+    hookName === "Stop" ||
+    hookName === "StopFailure" ||
+    hookName === "WrapperEnd" ||
+    hookName === "SessionEnd"
+  ) {
+    manualCompaction = false;
   }
 
   if (
@@ -520,7 +531,7 @@ export function deriveStatus(
       suppressed.push({ reason: "background-tasks" });
     } else {
       status = "idle";
-      ignoreNextSessionStart = false;
+      manualCompaction = false;
     }
   }
 
@@ -574,12 +585,9 @@ export function deriveStatus(
         isOptedOutWorkflow(task) ||
         isOptedOutShell(task, input.optedOutShells)
     );
-    // Idle beside them (a Stop held back by compaction does not go idle, so it
-    // does not count).
-    idleBesideBackgroundAgents =
-      busyTasks.length === 0 && !ignoreNextSessionStart && optedOutTasks.length > 0;
+    idleBesideBackgroundAgents = busyTasks.length === 0 && optedOutTasks.length > 0;
     const backgroundTasks = [...busyTasks, ...optedOutTasks];
-    noticePending = holdBusy && holdNotify && !ignoreNextSessionStart && backgroundTasks.length > 0;
+    noticePending = holdBusy && holdNotify && backgroundTasks.length > 0;
     if (noticePending) {
       // `ch ws status set busy --notify`: the turn ended on an update for the
       // user while work runs on, unmarked or `[bg]`. Go idle so the update
@@ -606,11 +614,9 @@ export function deriveStatus(
       status = "busy";
       suppressed.push({ reason: "held-busy", tasks: optedOutTasks.map(describeTask).join(", ") });
     }
-    // This Stop consumes the hold, unless compaction holds the Stop back.
-    if (!ignoreNextSessionStart) {
-      holdBusy = false;
-      holdNotify = false;
-    }
+    // This Stop consumes the hold.
+    holdBusy = false;
+    holdNotify = false;
   } else if (hookName === "StopFailure") {
     busyForBackgroundTasks = false;
     idleBesideBackgroundAgents = false;
@@ -671,7 +677,7 @@ export function deriveStatus(
     flags: {
       busyOnWrapperStart,
       awaitingUserInputResolution,
-      ignoreNextSessionStart,
+      manualCompaction,
       busyForBackgroundTasks,
       idleBesideBackgroundAgents,
       holdBusy,

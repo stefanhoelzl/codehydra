@@ -91,6 +91,7 @@ describe("ClaudeCodeServerManager integration", () => {
       logger: SILENT_LOGGER,
       config: {
         hookHandlerPath: testPath("/mock/hook-handler.js").toNative(),
+        idleSettleMs: 0,
       },
     });
   });
@@ -712,7 +713,7 @@ describe("ClaudeCodeServerManager integration", () => {
       {
         hookName: "PreCompact",
         setupHooks: ["SessionStart"],
-        extraPayload: {},
+        extraPayload: { trigger: "manual" },
         expectedChanges: ["idle", "busy"],
         finalStatus: "busy",
       },
@@ -785,107 +786,39 @@ describe("ClaudeCodeServerManager integration", () => {
       expect(statusChanges).toEqual(["idle", "none"]);
     });
 
-    it("SessionStart during automatic compaction stays busy", async () => {
+    it("an automatic compaction mid-turn stays busy, however early its PreCompact came", async () => {
       const { port, statusChanges } = await startCapturing(FEATURE_A);
+      const send = (hookName: string, payload: Record<string, unknown> = {}): Promise<Response> =>
+        sendHook(port, hookName, { workspaceRef: FEATURE_A, ...payload });
 
-      // Agent is working (busy)
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-      // Automatic compaction mid-turn: PreCompact while busy sets flag
-      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A });
-      // SessionStart after compaction should stay busy (flag consumed)
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
+      await send("SessionStart", { source: "startup" });
+      await send("UserPromptSubmit");
+      await send("PreCompact", { trigger: "auto" });
+      // The turn ends before the prepared compaction is used: idle at once.
+      await send("Stop");
+      expect(statusChanges).toEqual(["idle", "busy", "idle"]);
 
-      // No false idle transition — status stays busy throughout
-      expect(statusChanges).toEqual(["idle", "busy"]);
+      await send("UserPromptSubmit");
+      await send("SessionStart", { source: "compact" });
+      expect(statusChanges).toEqual(["idle", "busy", "idle", "busy"]);
     });
 
-    it("Stop between PreCompact and SessionStart stays busy", async () => {
+    it("the user's /compact is busy until it is done", async () => {
       const { port, statusChanges } = await startCapturing(FEATURE_A);
 
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-      // Automatic compaction mid-turn: PreCompact while busy sets flag
-      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A });
-      // Inner session ends (Stop) while compaction is in progress — must not go idle
-      await sendHook(port, "Stop", { workspaceRef: FEATURE_A });
-      // Compaction continues with a fresh SessionStart, still busy
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-
-      expect(statusChanges).toEqual(["idle", "busy"]);
-    });
-
-    it("StopFailure between PreCompact and SessionStart stays busy", async () => {
-      const { port, statusChanges } = await startCapturing(FEATURE_A);
-
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A });
-      // Auto-compaction wrapper observes a non-zero exit during the swap
-      await sendHook(port, "StopFailure", { workspaceRef: FEATURE_A });
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-
-      expect(statusChanges).toEqual(["idle", "busy"]);
-    });
-
-    it("manual compact: SessionStart goes idle normally", async () => {
-      const { port, statusChanges } = await startCapturing(FEATURE_A);
-
-      // Agent is idle (waiting for user), user runs /compact
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      // PreCompact while idle does NOT set flag
-      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A });
-      // SessionStart after compaction should go idle normally
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
+      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A, source: "startup" });
+      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A, trigger: "manual" });
+      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A, source: "compact" });
 
       expect(statusChanges).toEqual(["idle", "busy", "idle"]);
     });
 
-    it("compacting flag cleared after use", async () => {
+    it("Notification(idle_prompt) recovers from a failed /compact", async () => {
       const { port, statusChanges } = await startCapturing(FEATURE_A);
 
-      // Automatic compaction mid-turn
       await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A });
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-
-      // Agent finishes, stops
-      await sendHook(port, "Stop", { workspaceRef: FEATURE_A });
-
-      // Next SessionStart should go idle normally (flag was consumed)
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-
-      expect(statusChanges).toEqual(["idle", "busy", "idle"]);
-    });
-
-    it("WrapperEnd clears ignoreNextSessionStart flag", async () => {
-      const { port, statusChanges } = await startCapturing(FEATURE_A);
-
-      // Automatic compaction sets flag
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A });
-
-      // Claude exits before SessionStart (abnormal exit clears flag)
-      serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperEnd");
-
-      // New session should go idle (flag was defensively cleared)
-      serverManager.triggerWrapperLifecycle(FEATURE_A, "WrapperStart");
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-
-      expect(statusChanges).toEqual(["idle", "busy", "none", "idle"]);
-    });
-
-    it("Notification(idle_prompt) recovers from failed compaction", async () => {
-      const { port, statusChanges } = await startCapturing(FEATURE_A);
-
-      // Automatic compaction: busy → PreCompact (stays busy, sets flag)
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A });
-
-      // Compaction fails — no SessionStart follows, only a Notification
+      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A, trigger: "manual" });
+      // No SessionStart follows, only a Notification
       await sendHook(port, "Notification", {
         workspaceRef: FEATURE_A,
         notification_type: "idle_prompt",
@@ -894,25 +827,85 @@ describe("ClaudeCodeServerManager integration", () => {
       expect(statusChanges).toEqual(["idle", "busy", "idle"]);
     });
 
-    it("Notification(idle_prompt) clears ignoreNextSessionStart flag", async () => {
-      const { port, statusChanges } = await startCapturing(FEATURE_A);
+    describe("a Stop's idle is held back for a moment", () => {
+      let port: number;
+      let statusChanges: AgentActivity[];
+      const send = (hookName: string, payload: Record<string, unknown> = {}): Promise<Response> =>
+        sendHook(port, hookName, { workspaceRef: FEATURE_A, ...payload });
 
-      // Automatic compaction sets flag
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-      await sendHook(port, "PreCompact", { workspaceRef: FEATURE_A });
-
-      // idle_prompt clears the flag
-      await sendHook(port, "Notification", {
-        workspaceRef: FEATURE_A,
-        notification_type: "idle_prompt",
+      beforeEach(async () => {
+        serverManager = new ClaudeCodeServerManager({
+          localSocketClient: mockSockets,
+          portManager: mockPortManager,
+          pathProvider: mockPathProvider,
+          fileSystem: mockFileSystem,
+          logger: SILENT_LOGGER,
+          config: { hookHandlerPath: testPath("/mock/hook-handler.js").toNative() },
+        });
+        ({ port, statusChanges } = await startCapturing(FEATURE_A));
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await send("UserPromptSubmit");
       });
 
-      // Next SessionStart should go idle normally (flag was cleared)
-      await sendHook(port, "UserPromptSubmit", { workspaceRef: FEATURE_A });
-      await sendHook(port, "SessionStart", { workspaceRef: FEATURE_A });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
 
-      expect(statusChanges).toEqual(["idle", "busy", "idle", "busy", "idle"]);
+      it("is never reported when a queued notification starts the next turn", async () => {
+        await send("Stop");
+        vi.advanceTimersByTime(500);
+        await send("UserPromptSubmit");
+        vi.advanceTimersByTime(60_000);
+
+        expect(statusChanges).toEqual(["busy"]);
+      });
+
+      it("is reported once when nothing follows", async () => {
+        const active = vi.fn();
+        serverManager.setMarkActiveHandler(active);
+        await send("Stop");
+        vi.advanceTimersByTime(999);
+        expect(statusChanges).toEqual(["busy"]);
+        expect(active).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(1);
+        expect(statusChanges).toEqual(["busy", "idle"]);
+        expect(active).toHaveBeenCalledTimes(1);
+      });
+
+      it("gives way to the session ending", async () => {
+        await send("Stop");
+        await send("SessionEnd");
+        vi.advanceTimersByTime(60_000);
+
+        expect(statusChanges).toEqual(["busy", "none"]);
+      });
+
+      it("is reported by a restart, which resets the status", async () => {
+        await send("Stop");
+        await serverManager.restartServer(FEATURE_A);
+        vi.advanceTimersByTime(60_000);
+
+        expect(statusChanges).toEqual(["busy", "idle"]);
+      });
+
+      it("keeps a notice pending until it was shown", async () => {
+        serverManager.holdBusy(FEATURE_A, true);
+        await send("Stop", {
+          background_tasks: [{ type: "subagent", status: "running", description: "review" }],
+        });
+        serverManager.noticeSeen(FEATURE_A);
+        vi.advanceTimersByTime(1_000);
+        expect(statusChanges).toEqual(["busy", "idle"]);
+
+        serverManager.noticeSeen(FEATURE_A);
+        expect(statusChanges).toEqual(["busy", "idle", "busy"]);
+      });
+
+      it("does not hold back a question to the user", async () => {
+        await send("PermissionRequest");
+        expect(statusChanges).toEqual(["busy", "idle"]);
+      });
     });
 
     it("Notification(permission_prompt) transitions to idle", async () => {
@@ -2441,7 +2434,10 @@ describe("ClaudeCodeServerManager integration", () => {
         pathProvider: mockPathProvider,
         fileSystem: mockFileSystem,
         logger: SILENT_LOGGER,
-        config: { hookHandlerPath: testPath("/mock/hook-handler.js").toNative() },
+        config: {
+          hookHandlerPath: testPath("/mock/hook-handler.js").toNative(),
+          idleSettleMs: 0,
+        },
       });
     }
 

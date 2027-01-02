@@ -312,6 +312,11 @@ export interface WorkspaceState {
    */
   startupTimer?: ReturnType<typeof setTimeout>;
   /**
+   * Armed when a Stop turns the workspace idle: `status` is idle already, but the
+   * subscribers still see busy until it fires (see {@link IDLE_SETTLE_MS}).
+   */
+  idleTimer?: ReturnType<typeof setTimeout>;
+  /**
    * Called by the first SessionStart after the initial prompt file was written:
    * the session the wrapper launched with the prompt is up.
    */
@@ -394,6 +399,11 @@ export interface ClaudeCodeServerManagerConfig {
    * The boundary tests put a recording proxy in front of the bridge.
    */
   readonly hookPort?: number;
+  /**
+   * Overrides {@link IDLE_SETTLE_MS}; 0 reports a Stop's idle at once. For tests
+   * that look at the status right after a Stop.
+   */
+  readonly idleSettleMs?: number;
 }
 
 /**
@@ -423,6 +433,15 @@ const STARTING_AGENT_WAIT_MS = 30_000;
 const STARTUP_BUSY_TIMEOUT_MS = 60_000;
 
 /**
+ * How long a Stop's idle is held back from the subscribers. A background task
+ * that finishes just before the turn ends is no longer in the Stop's
+ * background_tasks, but its notification is queued and starts the next turn at
+ * once: UserPromptSubmit followed within 0.5 s in every case seen. Reporting
+ * idle in between would chime for a workspace that is busy again.
+ */
+const IDLE_SETTLE_MS = 1_000;
+
+/**
  * Claude Code Server Manager implementation.
  *
  * Key differences from OpenCode:
@@ -438,6 +457,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
   private readonly logger: Logger;
   private readonly hookHandlerPath: string;
   private readonly hookPort: number | undefined;
+  private readonly idleSettleMs: number;
 
   /** Single HTTP server for all workspaces */
   private httpServer: Server | null = null;
@@ -472,6 +492,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     this.pathProvider = deps.pathProvider;
     this.fileSystem = deps.fileSystem;
     this.logger = deps.logger;
+    this.idleSettleMs = deps.config?.idleSettleMs ?? IDLE_SETTLE_MS;
 
     // Default hook handler path uses runtime dir (outside ASAR in production).
     // Native, not POSIX: the command that carries it is quoted, so backslashes
@@ -547,6 +568,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
 
     // Remove workspace
     clearTimeout(state.startupTimer);
+    clearTimeout(state.idleTimer);
     clearTimeout(state.transcript?.recheckTimer);
     this.workspaces.delete(workspaceRef);
     this.inboxWaiters.notify();
@@ -588,6 +610,11 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     const savedInbox = state.inbox;
     const { permissionMode, onPermissionModeChange } = state;
     clearTimeout(state.startupTimer);
+    // The reset below drops the held-back idle, so report it now.
+    if (state.idleTimer !== undefined) {
+      clearTimeout(state.idleTimer);
+      this.reportSettledIdle(workspaceRef, state);
+    }
 
     // Fire stopped callback with isRestart=true
     for (const callback of this.stoppedCallbacks) {
@@ -1152,7 +1179,8 @@ export class ClaudeCodeServerManager implements AgentServerManager {
    */
   noticeSeen(workspaceRef: WorkspaceRef): void {
     const state = this.workspaces.get(workspaceRef);
-    if (state === undefined) return;
+    // An idle still held back was not seen: the user left just before it showed.
+    if (state === undefined || state.idleTimer !== undefined) return;
     const result = deriveNoticeSeen(state.flags);
     if (result === null) return;
     state.flags = result.flags;
@@ -1290,7 +1318,7 @@ export class ClaudeCodeServerManager implements AgentServerManager {
 
     if (newStatus !== null && newStatus !== state.status) {
       this.changeStatus(workspaceRef, state, newStatus, hookName);
-    } else if (result.untrackedTurn) {
+    } else if (result.untrackedTurn && state.idleTimer === undefined) {
       // A turn ran that was never seen to start. Emit a synthetic busy→idle
       // edge so the "agent finished" signal (badge/chime) still fires — the
       // transition is what matters, not the dwell time, so this is a plain
@@ -1424,6 +1452,21 @@ export class ClaudeCodeServerManager implements AgentServerManager {
       .scoped({ workspace: workspaceRef })
       .info("Status changed", { from: oldStatus, to: newStatus, hookName });
 
+    if (hookName === "Stop" && newStatus === "idle" && this.idleSettleMs > 0) {
+      state.idleTimer = setTimeout(
+        () => this.reportSettledIdle(workspaceRef, state),
+        this.idleSettleMs
+      );
+      return;
+    }
+    if (state.idleTimer !== undefined) {
+      clearTimeout(state.idleTimer);
+      delete state.idleTimer;
+      this.logger
+        .scoped({ workspace: workspaceRef })
+        .debug("Idle not reported, the agent went on", { hookName });
+    }
+
     this.notifyStatus(state);
 
     // When status becomes idle, or WrapperStart fires (even if busy due to initial prompt),
@@ -1431,6 +1474,13 @@ export class ClaudeCodeServerManager implements AgentServerManager {
     if (hookName === "WrapperStart" || newStatus === "idle") {
       this.markActiveHandler?.(workspaceRef);
     }
+  }
+
+  /** Report the idle a Stop held back (see {@link IDLE_SETTLE_MS}). */
+  private reportSettledIdle(workspaceRef: WorkspaceRef, state: WorkspaceState): void {
+    delete state.idleTimer;
+    this.notifyStatus(state);
+    this.markActiveHandler?.(workspaceRef);
   }
 
   /**
