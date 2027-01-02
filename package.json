@@ -4,9 +4,16 @@
   "description": "Multi-workspace IDE for parallel AI agent development",
   "type": "module",
   "main": "out/main/index.cjs",
-  "packageManager": "pnpm@10.11.0",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=24"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.14.0",
+      "onFail": "ignore"
+    }
   },
   "scripts": {
     "preinstall": "node scripts/check-path-length.js",

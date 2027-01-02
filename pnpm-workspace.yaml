@@ -1,13 +1,17 @@
 packages:
   - "extensions/*"
-useNodeVersion: "24.14.0"
+# pnpm installs the Node pinned in package.json's devEngines.runtime and runs every
+# script with it. Set here rather than as `onFail: download` in package.json: npm
+# reads that field too, treats the value as an error, and then refuses any command
+# in this directory (`npm pkg set` in build.yaml) on another Node version.
+runtimeOnFail: download
 overrides:
   electron-builder-squirrel-windows: "26.8.1"
-onlyBuiltDependencies:
-  - electron
-  - esbuild
-  - "@vscode/vsce-sign"
-  - keytar
-  - sleep
-  - electron-winstaller
-  - ffmpeg-static
+allowBuilds:
+  electron: true
+  esbuild: true
+  "@vscode/vsce-sign": true
+  keytar: true
+  sleep: true
+  electron-winstaller: true
+  ffmpeg-static: true
