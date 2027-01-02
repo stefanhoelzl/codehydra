@@ -1530,7 +1530,7 @@ out/main/assets/ (ASAR in prod)
 │   ├── code (code.cmd)            # VS Code CLI wrapper
 │   └── opencode (opencode.cmd)    # OpenCode wrapper (redirects to versioned binary)
 ├── vscodium/
-│   └── <version>/                 # e.g., 1.126.04524/
+│   └── <version>/                 # e.g., 1.143.17232/
 │       ├── node[.exe]             # Bundled Node.js — what we spawn
 │       ├── out/server-main.js     # Server entry point
 │       ├── bin/codium-server[.cmd]  # Launcher wrapper (unused; see IdeServer.entryArgs)

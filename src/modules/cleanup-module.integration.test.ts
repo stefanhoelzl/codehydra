@@ -284,11 +284,11 @@ describe("CleanupModule Integration", () => {
         entries: {
           [data("vscodium")]: directory(),
           [data("vscodium/1.120.00001")]: directory(),
-          [data("vscodium/1.126.04524")]: directory(),
-          [data("vscodium/1.126.04524/node")]: file("binary"),
+          [data("vscodium/1.143.17232")]: directory(),
+          [data("vscodium/1.143.17232/node")]: file("binary"),
         },
         rules: [
-          { kind: "bundle", path: "vscodium", keep: () => ["1.126.04524"], packagedOnly: true },
+          { kind: "bundle", path: "vscodium", keep: () => ["1.143.17232"], packagedOnly: true },
         ],
       });
 
@@ -297,7 +297,7 @@ describe("CleanupModule Integration", () => {
       await vi.waitFor(() => {
         expect(exists(fileSystem, data("vscodium/1.120.00001"))).toBe(false);
       });
-      expect(exists(fileSystem, data("vscodium/1.126.04524/node"))).toBe(true);
+      expect(exists(fileSystem, data("vscodium/1.143.17232/node"))).toBe(true);
     });
 
     it("removes every version when the agent runs its system install", async () => {

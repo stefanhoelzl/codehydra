@@ -100,7 +100,7 @@
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/svelte": "^5.4.2",
     "@types/node": "^26.6.12",
-    "@types/vscode": "^1.134.0",
+    "@types/vscode": "~1.140.0",
     "@types/ws": "^8.18.2",
     "@types/yauzl": "^3.4.0",
     "@types/yazl": "^3.3.1",

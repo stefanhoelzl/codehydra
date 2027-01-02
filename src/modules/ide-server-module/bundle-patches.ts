@@ -305,9 +305,10 @@ const TERMINAL_OPEN_DETACHED: TextPatch = {
  * No terminal process starts before the workbench has registered its remote
  * terminal backend. That is a workbench contribution,
  *
- *     class BHe{static{this.ID="remoteTerminalBackend"}…}   …   Ct(BHe.ID,BHe,3)
+ *     class pNe{static{this.ID="remoteTerminalBackend"}…}   …   vt(pNe.ID,pNe,ft.AfterRestored)
  *
- * whose last argument is the startup phase it is created in. Phase 3
+ * whose last argument is the startup phase it is created in (the minifier of older
+ * builds, 1.126 among them, inlined it as `3`; both are matched). Phase 3
  * (`AfterRestored`) contributions are created from a queue run in idle callbacks
  * — a few per callback, in registration order, with this one far down the list.
  * A workspace created in the background is a `display:none` iframe, where
@@ -326,7 +327,7 @@ const TERMINAL_OPEN_DETACHED: TextPatch = {
 const TERMINAL_BACKEND_EARLY: TextPatch = {
   id: "terminal-backend-early",
   file: "out/vs/code/browser/workbench/workbench.js",
-  find: /(([\w$]+)=class\{static\{this\.ID="remoteTerminalBackend"\}[\s\S]*?\(\2\.ID,\2,)3\)/g,
+  find: /(([\w$]+)=class\{static\{this\.ID="remoteTerminalBackend"\}[\s\S]*?\(\2\.ID,\2,)(?:3|[\w$]+\.AfterRestored)\)/g,
   replace: (upToPhase) => `${upToPhase}2)`,
   applied: /([\w$]+)=class\{static\{this\.ID="remoteTerminalBackend"\}[\s\S]*?\(\1\.ID,\1,2\)/,
   whenMissing: "the agent of a workspace created in the background starts tens of seconds late",
