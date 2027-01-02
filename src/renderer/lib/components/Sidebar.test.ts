@@ -184,8 +184,18 @@ describe("Sidebar", () => {
     it("explains an automated row on hover (no icon)", () => {
       const { container } = setup({ projects: sampleProjects() });
       expect(row(container, "codehydra/ci-watch").getAttribute("title")).toBe(
-        "Wakes automatically: gh pr checks 812"
+        "Fix CI once #812 is green\nBranch: ci-watch\nWakes automatically: gh pr checks 812"
       );
+    });
+
+    it("shows the full title, branch and tags on hover, over a tag too", () => {
+      const { container } = setup({ projects: sampleProjects() });
+      const hovered = row(container, "codehydra/redesign-sidebar");
+      expect(hovered.getAttribute("title")).toBe(
+        "Redesign the sidebar\nBranch: redesign-sidebar\nTags: design"
+      );
+      // A title on the tag itself would replace the row's there.
+      expect(hovered.querySelector(".tagp")!.hasAttribute("title")).toBe(false);
     });
 
     it("sums working, loading, idle, no agent, hibernated and automated in the footer", () => {
@@ -846,7 +856,7 @@ describe("Sidebar", () => {
       expect(meta(container, "codehydra/find-workspace-dialog")).toBe("5h");
       expect(rowStats(container, "codehydra/find-workspace-dialog")).toBeNull();
       expect(row(container, "codehydra/hibernation-age").getAttribute("title")).toBe(
-        "10% CPU · 100M memory · 2 processes"
+        "Show hibernation age\nBranch: hibernation-age\nTags: review\n10% CPU · 100M memory · 2 processes"
       );
     });
 

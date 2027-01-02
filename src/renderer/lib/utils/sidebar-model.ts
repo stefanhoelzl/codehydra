@@ -178,6 +178,28 @@ export function rowStatusText(row: UiWorkspaceRow, hibernated: string): string {
   return `${idle} idle, ${busy} busy`;
 }
 
+/**
+ * What a row shows clipped, in full, one line each: its title (or name), its
+ * subtitle (git: the branch; the name when a titled row has none) and its tags
+ * with their descriptions.
+ */
+export function describeRow(row: UiWorkspaceRow): string {
+  const lines = [row.title ?? row.name];
+  if (row.subtitle !== undefined) {
+    lines.push(row.subtitleIcon === "branch" ? `Branch: ${row.subtitle}` : row.subtitle);
+  } else if (row.title !== undefined) {
+    lines.push(row.name);
+  }
+  if (row.tags.length > 0) {
+    const tags = row.tags.map((tag) => {
+      const label = tag.label ?? tag.name;
+      return tag.description ? `${label} (${tag.description})` : label;
+    });
+    lines.push(`Tags: ${tags.join(", ")}`);
+  }
+  return lines.join("\n");
+}
+
 /** An awake, ready row: one that can be hibernated (and counts in the footer summary). */
 export const isAwakeReady = (row: UiWorkspaceRow): boolean =>
   row.status === "ready" && !row.hibernated;
