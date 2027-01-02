@@ -644,7 +644,8 @@ failed panel means Dismiss.
 Deleting closes every terminal of the workspace, the ones you opened as well as
 the agent's. Closing the window or quitting while a deletion runs lets it finish
 first, for up to 30 seconds, so a workspace you deleted does not come back on
-the next start.
+the next start. A workspace that is just opening gets up to 5 seconds to finish;
+the ones still waiting their turn open on the next start.
 
 ### Workspace options
 
@@ -1715,7 +1716,8 @@ deletion stops with Retry and Dismiss. Cancel is not offered while the trust
 question is open.
 
 Quitting CodeHydra first lets deletions already running finish, for up to 30
-seconds, their `before-worktree-deleted` hooks included. Then it cancels every
+seconds, their `before-worktree-deleted` hooks included, and workspaces that are
+opening, for up to 5 seconds, their hooks included. Then it cancels every
 hook still running, `on-` entries included, the same way, and starts no new
 ones — a hook never outlives the app. A deletion whose gate was canceled by the
 quit stays undone; the workspace is still there on the next start.
