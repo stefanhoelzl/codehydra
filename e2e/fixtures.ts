@@ -772,18 +772,100 @@ export async function removeWorkspace(ui: Page, name: string): Promise<void> {
   await collapseSidebar(ui);
 }
 
+/** How long each probe of `describeWorkspaceFrames` gets: what it looks at may be hung. */
+const PROBE_TIMEOUT_MS = 5_000;
+
+/** A probe's answer as JSON, or why there is none. Never throws, never hangs. */
+async function probe(run: () => Promise<unknown>): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve(`no answer in ${PROBE_TIMEOUT_MS}ms`), PROBE_TIMEOUT_MS);
+  });
+  const answer = (async () => JSON.stringify(await run()))().catch(
+    (error: unknown) => `failed: ${String(error)}`
+  );
+  try {
+    return await Promise.race([answer, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Why a workspace's frame is not there, for the failure message: the iframes in
+ * the page, the frames Playwright and Electron see, and whether the IDE server
+ * answers a direct request for the workspace's URL.
+ *
+ * A mounted iframe without a URL means its navigation never committed. If the
+ * server answers, the frame was held up in the browser (Playwright pauses every
+ * new cross-site frame until it has attached to it); if not, the server hangs.
+ */
+async function describeWorkspaceFrames(driver: AppDriver, name: string): Promise<string> {
+  const iframes = (): Promise<{ src: string; active: boolean }[]> =>
+    driver
+      .uiPage()
+      .locator(".workspace-frames > iframe")
+      .evaluateAll((elements) =>
+        elements.map((element) => ({
+          src: (element as HTMLIFrameElement).src,
+          active: element.classList.contains("active"),
+        }))
+      );
+  const [dom, playwright, electron, server] = await Promise.all([
+    probe(iframes),
+    probe(async () =>
+      driver
+        .uiPage()
+        .frames()
+        .map((frame) => frame.url())
+    ),
+    probe(() =>
+      driver.electron().evaluate(({ webContents }) =>
+        webContents.getAllWebContents().flatMap((contents) =>
+          contents.mainFrame.frames.map((frame) =>
+            // `url` throws on a frame whose process died.
+            frame.isDestroyed() ? "(destroyed)" : frame.url
+          )
+        )
+      )
+    ),
+    probe(async () => {
+      const src = (await iframes()).find((f) => f.src.includes(`${name}.code-workspace`))?.src;
+      if (src === undefined) return "not asked: the workspace has no iframe";
+      const response = await fetch(src, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+      await response.body?.cancel();
+      return `HTTP ${response.status}`;
+    }),
+  ]);
+  return [
+    `Frames when waiting for "${name}" gave up:`,
+    `  iframes in the page: ${dom}`,
+    `  Playwright's frames: ${playwright}`,
+    `  Electron's frames:   ${electron}`,
+    `  IDE server:          ${server}`,
+  ].join("\n");
+}
+
 /** Wait for a workspace iframe to attach and become the active target. */
 export async function waitForWorkspaceFrame(
   driver: AppDriver,
   name: string,
   timeout = 120_000
 ): Promise<void> {
-  await expect
-    .poll(async () => (await driver.findTarget("workspace").catch(() => null))?.frame.url() ?? "", {
-      intervals: PAGE_POLL_INTERVALS,
-      timeout,
-    })
-    .toContain(`${name}.code-workspace`);
+  try {
+    await expect
+      .poll(
+        async () => (await driver.findTarget("workspace").catch(() => null))?.frame.url() ?? "",
+        { intervals: PAGE_POLL_INTERVALS, timeout }
+      )
+      .toContain(`${name}.code-workspace`);
+  } catch (error) {
+    // Added to the error itself, so its stack still points at the caller.
+    if (error instanceof Error) {
+      error.message += `\n\n${await describeWorkspaceFrames(driver, name)}`;
+    }
+    throw error;
+  }
 }
 
 /**

@@ -53,7 +53,13 @@ test("two workspaces coexist, each with its own worktree", async () => {
 
 test("switching workspaces swaps the active iframe", async () => {
   const ui = app().uiPage();
-  const activeUrl = async (): Promise<string> => (await app().findTarget("workspace")).frame.url();
+  // Throws while the active frame is still loading; expect.poll would not retry that.
+  const activeUrl = async (): Promise<string> =>
+    (
+      await app()
+        .findTarget("workspace")
+        .catch(() => null)
+    )?.frame.url() ?? "";
 
   // `beta` was created last, so it becomes the active one — but activation lands
   // after the sidebar row does, so poll rather than assume.
