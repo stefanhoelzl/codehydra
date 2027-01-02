@@ -15,3 +15,6 @@ allowBuilds:
   sleep: true
   electron-winstaller: true
   ffmpeg-static: true
+permissions:
+  "@copilotkit/aimock":
+    skills: false
